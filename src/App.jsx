@@ -2220,6 +2220,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey.trim()}` },
           body: JSON.stringify({
             model: 'deepseek-chat',
+            max_tokens: 1024,
             messages: [
               { role: 'system', content: buildSystemPrompt() },
               ...updatedMsgs.slice(-5).map(m => ({ role: m.role, content: m.text }))
@@ -2234,6 +2235,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey.trim()}` },
           body: JSON.stringify({
             model: 'grok-3-mini',
+            max_tokens: 1024,
             messages: [
               { role: 'system', content: buildSystemPrompt() },
               ...updatedMsgs.slice(-5).map(m => ({ role: m.role, content: m.text }))
@@ -2252,6 +2254,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
+            generationConfig: { maxOutputTokens: 1024, temperature: 0.9 },
             contents: updatedMsgs.slice(-5).map(m => ({
               role: m.role === 'assistant' ? 'model' : 'user',
               parts: [{ text: m.text }]
@@ -2269,6 +2272,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            generationConfig: { maxOutputTokens: 1024, temperature: 0.9 },
             contents: [
               { role: 'user', parts: [{ text: `SYSTEM INSTRUCTIONS:\n${buildSystemPrompt()}` }] },
               ...updatedMsgs.slice(-5).map(m => ({
@@ -2377,6 +2381,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey.trim()}` },
           body: JSON.stringify({
             model: 'deepseek-chat',
+            max_tokens: 1024,
             messages: [
               { role: 'system', content: buildSystemPrompt() },
               { role: 'user', content: internalPrompt }
@@ -2391,6 +2396,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey.trim()}` },
           body: JSON.stringify({
             model: 'grok-3-mini',
+            max_tokens: 1024,
             messages: [
               { role: 'system', content: buildSystemPrompt() },
               { role: 'user', content: internalPrompt }
@@ -2407,6 +2413,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
+            generationConfig: { maxOutputTokens: 1024, temperature: 0.9 },
             contents: [{ role: 'user', parts: [{ text: internalPrompt }] }]
           })
         });
@@ -2419,6 +2426,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            generationConfig: { maxOutputTokens: 1024, temperature: 0.9 },
             contents: [
               { role: 'user', parts: [{ text: `SYSTEM INSTRUCTIONS:\n${buildSystemPrompt()}` }] },
               { role: 'user', parts: [{ text: internalPrompt }] }
