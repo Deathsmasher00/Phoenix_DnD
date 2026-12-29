@@ -367,6 +367,22 @@ const WORLD_PACKS = {
   }
 };
 
+const BOOK_OVERRIDES = {
+  'The Hobbit': {
+    guide: 'Gandalf & Thorin Oakenshield',
+    starter: 'Lantern light glows warmly inside Bag End as Bilbo Baggins nervously sets out tea for an unexpected crowd of Dwarves. Gandalf taps his pipe against the mantle while Thorin Oakenshield unfurls an ancient map of the Lonely Mountain before you.'
+  }
+};
+
+const getBookMeta = (worldId, bookTitle) => {
+  const pack = WORLD_PACKS[worldId] || WORLD_PACKS.lotr;
+  const ov = BOOK_OVERRIDES[bookTitle] || {};
+  return {
+    guide: ov.guide || pack.guide,
+    starter: ov.starter || pack.starter
+  };
+};
+
 const WORLD_THEMES = {
   lotr: { glow: 'from-emerald-500/20 via-amber-500/10 to-transparent', accent: 'text-emerald-300', bar: 'bg-emerald-500' },
   got: { glow: 'from-red-600/20 via-slate-500/10 to-transparent', accent: 'text-red-300', bar: 'bg-red-500' },
@@ -1684,7 +1700,11 @@ export default function App() {
   const handleCreateCharacter = (e) => {
     e.preventDefault();
     const pack = WORLD_PACKS[builder.worldId] || WORLD_PACKS.lotr;
-    const guideNames = pack.guide.split('&').map(s => s.trim());
+    const title = builder.worldId === 'custom' && builder.customBookTitle.trim()
+      ? builder.customBookTitle.trim()
+      : (builder.selectedBook || pack.book);
+    const bookMeta = getBookMeta(builder.worldId, title);
+    const guideNames = bookMeta.guide.split('&').map(s => s.trim());
     const draftClass = CLASSES_DB[builder.charClass] || CLASSES_DB.Fighter;
 
     const getBonus = (k) => (builder.bonusPlus2 === k ? 2 : 0) + (builder.bonusPlus1 === k ? 1 : 0);
@@ -1714,10 +1734,6 @@ export default function App() {
         qty: 1,
         equipped: item.category === 'Weapon' || item.category === 'Armor' || item.category === 'Shield'
       }));
-
-    const title = builder.worldId === 'custom' && builder.customBookTitle.trim()
-      ? builder.customBookTitle.trim()
-      : (builder.selectedBook || pack.book);
 
     const fullAppearance = [
       `${builder.hairColor} hair (${builder.hairStyle})`,
@@ -1765,7 +1781,7 @@ export default function App() {
         {
           id: `m-${Date.now()}`,
           role: 'assistant',
-          text: `**[${title} — Chapter 1]**\n${pack.starter}`
+          text: `**[${title} — Chapter 1]**\n${bookMeta.starter}`
         }
       ],
       rollHistory: [],
@@ -2168,6 +2184,7 @@ STRICT CANON RULES:
 - Stay tightly anchored to the original novel's plot, characters, locations, and tone.
 - Current Chapter: ${currentChapter}. If the player strays far off-plot, have the canonical guide gently steer them back toward the chapter's main event.
 - Do NOT invent contradictory facts, resurrect dead characters, or ignore the Chronicle below.
+- FAITHFUL BOOK ADAPTATION: Even if the player has never read "${campaign.title}", clearly introduce the key canonical characters, setting, and major plot events of the current chapter so they get a genuine understanding of the book as they play.
 Active Companions: ${compNames || currentPack.guide}.
 ${p2Enabled ? `Co-op Player 2 (Spouse/Ally): ${p2Name} (${p2Class}) is actively traveling with ${char.name}! Address both players.` : ''}
 Active Quests: ${(campaign.quests || []).join('; ') || 'Follow the canonical plot'}.
@@ -3217,9 +3234,16 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             <div className={`rounded-2xl p-3 border border-slate-800 bg-gradient-to-r ${worldTheme.glow} flex items-center justify-between gap-2`}>
               <div className="min-w-0">
                 <div className={`text-xs font-bold ${worldTheme.accent}`}>{currentChapter}</div>
-                <div className="text-[11px] text-slate-400 truncate">Guide: {currentPack.guide}</div>
+                <div className="text-[11px] text-slate-400 truncate">Guide: {getBookMeta(campaign.worldId, campaign.title).guide}</div>
               </div>
               <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => sendStoryMessage(`Begin a brand-new, unique, canon-faithful Chapter 1 opening scene for "${campaign.title}" featuring the correct characters and setting for this exact book, tailored to my hero (${char.name}, ${char.ancestry} ${char.charClass}). Briefly set the stage so even a first-time reader understands where the story begins.`)}
+                  disabled={isSending}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/50 text-amber-300 text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Sparkles className="w-3 h-3" /> AI Opening
+                </button>
                 <button onClick={advanceChapter} className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-semibold">
                   Next Ch.
                 </button>
