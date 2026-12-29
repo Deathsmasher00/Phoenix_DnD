@@ -1945,7 +1945,12 @@ export default function App() {
   };
 
   const launchHeroFreshForfeit = (entry) => {
-    const freshCamp = createNewCampaign(builder.worldId || 'lotr', builder.customBookTitle || '');
+    const worldId = builder.worldId || 'lotr';
+    const pack = WORLD_PACKS[worldId] || WORLD_PACKS.lotr;
+    const chosenBook = worldId === 'custom'
+      ? (builder.customBookTitle || '').trim() || pack.book
+      : (builder.selectedBook || pack.book);
+    const freshCamp = createNewCampaign(worldId, chosenBook);
     freshCamp.character = {
       ...entry.character,
       rosterId: entry.id,
@@ -1959,7 +1964,7 @@ export default function App() {
     setSelectedRosterHero(null);
     setScreen('game');
     setActiveTab('story');
-    showToast(`Started over with ${entry.name} (Prestige forfeited).`);
+    showToast(`Started over with ${entry.name} in ${chosenBook} (Prestige forfeited).`);
   };
 
   const deleteRosterHero = (id) => {
@@ -2889,6 +2894,47 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   <p className="text-slate-300">
                     This character has an unfinished campaign ({selectedRosterHero.activeCampaign?.title || 'Active Story'}). What would you like to do?
                   </p>
+                  <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 block">
+                      Choose Series &amp; Book for Fresh Run
+                    </span>
+                    <select
+                      value={builder.worldId}
+                      onChange={e => {
+                        const wid = e.target.value;
+                        const wp = WORLD_PACKS[wid] || WORLD_PACKS.lotr;
+                        setBuilder(b => ({
+                          ...b,
+                          worldId: wid,
+                          selectedBook: wp.books?.[0] || wp.book
+                        }));
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                    >
+                      {Object.values(WORLD_PACKS).map(wp => (
+                        <option key={wp.id} value={wp.id}>{wp.name}</option>
+                      ))}
+                    </select>
+                    {builder.worldId !== 'custom' && WORLD_PACKS[builder.worldId]?.books?.length > 0 && (
+                      <select
+                        value={builder.selectedBook}
+                        onChange={e => setBuilder(b => ({ ...b, selectedBook: e.target.value }))}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                      >
+                        {WORLD_PACKS[builder.worldId].books.map(bk => (
+                          <option key={bk} value={bk}>{bk}</option>
+                        ))}
+                      </select>
+                    )}
+                    {builder.worldId === 'custom' && (
+                      <input
+                        value={builder.customBookTitle}
+                        onChange={e => setBuilder(b => ({ ...b, customBookTitle: e.target.value }))}
+                        placeholder="Enter custom book title..."
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                      />
+                    )}
+                  </div>
                   <div className="space-y-2">
                     <button
                       onClick={() => launchHeroContinue(selectedRosterHero)}
@@ -5691,6 +5737,47 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 <p className="text-slate-300">
                   This character has an unfinished campaign ({selectedRosterHero.activeCampaign?.title || 'Active Story'}). What would you like to do?
                 </p>
+                <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 block">
+                    Choose Series &amp; Book for Fresh Run
+                  </span>
+                  <select
+                    value={builder.worldId}
+                    onChange={e => {
+                      const wid = e.target.value;
+                      const wp = WORLD_PACKS[wid] || WORLD_PACKS.lotr;
+                      setBuilder(b => ({
+                        ...b,
+                        worldId: wid,
+                        selectedBook: wp.books?.[0] || wp.book
+                      }));
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                  >
+                    {Object.values(WORLD_PACKS).map(wp => (
+                      <option key={wp.id} value={wp.id}>{wp.name}</option>
+                    ))}
+                  </select>
+                  {builder.worldId !== 'custom' && WORLD_PACKS[builder.worldId]?.books?.length > 0 && (
+                    <select
+                      value={builder.selectedBook}
+                      onChange={e => setBuilder(b => ({ ...b, selectedBook: e.target.value }))}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                    >
+                      {WORLD_PACKS[builder.worldId].books.map(bk => (
+                        <option key={bk} value={bk}>{bk}</option>
+                      ))}
+                    </select>
+                  )}
+                  {builder.worldId === 'custom' && (
+                    <input
+                      value={builder.customBookTitle}
+                      onChange={e => setBuilder(b => ({ ...b, customBookTitle: e.target.value }))}
+                      placeholder="Enter custom book title..."
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                    />
+                  )}
+                </div>
                 <div className="space-y-2">
                   <button
                     onClick={() => launchHeroContinue(selectedRosterHero)}
