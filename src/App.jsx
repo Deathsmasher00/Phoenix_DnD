@@ -899,7 +899,7 @@ const stripHiddenTags = (text = '') =>
   String(text)
     .replace(/\[(HP|XP|GOLD|PET_HP):\s*[+-]?\d+\]/gi, '')
     .replace(/\[(BATTLE_START|BATTLE_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(PET_ADD|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|MOVE):[^\]]+\]/gi, '')
+    .replace(/\[(PET_ADD|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|MOVE):[^\]]+\]/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -1602,6 +1602,15 @@ export default function App() {
       // Ignore storage quota errors gracefully
     }
   }, [provider, apiKey, ttsMode, geminiVoice, selectedDeviceVoice]);
+
+  // Auto-scroll to the most recent message when switching back to the Story tab
+  useEffect(() => {
+    if (screen === 'game' && activeTab === 'story' && storySubTab === 'play') {
+      requestAnimationFrame(() => {
+        chatEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+      });
+    }
+  }, [screen, activeTab, storySubTab, campaign.messages.length]);
 
   // Populate browser / iPhone SpeechSynthesis voices
   useEffect(() => {
@@ -2585,6 +2594,8 @@ TACTICAL BATTLE & INITIATIVE RULES (5.5e):
 - When combat concludes, include [BATTLE_END].
 COMPANION BALANCE & TRADE RULES:
 - Companions have extra plot-armor HP so they aren't easily killed early, but they MUST act in support/flanking roles at the player's level—NEVER overshadow or one-shot encounters.
+- If a canonical character (e.g., Bilbo Baggins, Thorin, Balin, Kili, Fili, etc.) joins the traveling party in the story, emit [COMP_JOIN: FullName | ShortRole] (e.g., [COMP_JOIN: Bilbo Baggins | Burglar • Hobbit]) so the Companions tab updates automatically.
+- If a companion leaves, separates, or falls in the story, emit [COMP_LEAVE: FullName] to remove them from the active party.
 - If the player gives or trades an item/gold with a companion, include [COMP_GEAR_ADD: CompanionName | ItemName], [COMP_GEAR_REMOVE: CompanionName | ItemName], or [COMP_GOLD: CompanionName | +/-amount].
 AUTO-SHEET SYNC RULES:
 - Whenever the player takes damage, heals, earns XP, or gains/spends gold, include the exact tags: [HP: -6] (or +6), [XP: +100], [GOLD: +25] (or -10) so the app updates their character sheet automatically.
@@ -2757,6 +2768,36 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       const addGearMatches = [...reply.matchAll(/\[COMP_GEAR_ADD:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/g)];
       const remGearMatches = [...reply.matchAll(/\[COMP_GEAR_REMOVE:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/g)];
       const goldMatches = [...reply.matchAll(/\[COMP_GOLD:\s*([^|\]]+?)\s*\|\s*([+-]?\d+)\s*\]/g)];
+      const compJoinMatches = [...reply.matchAll(/\[COMP_JOIN:\s*([^|\]]+?)(?:\s*\|\s*([^\]]+?))?\s*\]/gi)];
+      const compLeaveMatches = [...reply.matchAll(/\[COMP_LEAVE:\s*([^\]]+?)\s*\]/gi)];
+      if (compJoinMatches.length || compLeaveMatches.length) {
+        setCampaign(prev => {
+          let nextComps = [...(prev.companions || [])];
+          compJoinMatches.forEach(([, rawName, rawRole]) => {
+            const name = rawName.trim();
+            if (!name) return;
+            const exists = nextComps.some(c => (typeof c === 'string' ? c : c.name).toLowerCase() === name.toLowerCase());
+            if (!exists) {
+              nextComps.push(getRichCompanion({
+                id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                name,
+                role: rawRole ? rawRole.trim() : 'Canonical Companion'
+              }));
+              showToast(`${name} joined your party!`);
+            }
+          });
+          compLeaveMatches.forEach(([, rawName]) => {
+            const name = rawName.trim().toLowerCase();
+            if (!name) return;
+            const before = nextComps.length;
+            nextComps = nextComps.filter(c => (typeof c === 'string' ? c : c.name).toLowerCase() !== name);
+            if (nextComps.length < before) {
+              showToast(`${rawName.trim()} left your party.`);
+            }
+          });
+          return { ...prev, companions: nextComps };
+        });
+      }
       if (addGearMatches.length || remGearMatches.length || goldMatches.length) {
         setCampaign(prev => ({
           ...prev,
