@@ -3089,9 +3089,8 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   <span className="text-[10px] text-slate-400 block mb-1">Class (Lv.1 Start)</span>
                   <select
                     value={builder.charClass}
-                    disabled={Boolean(reusingHeroId)}
                     onChange={e => setBuilder(b => ({ ...b, charClass: e.target.value }))}
-                    className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs disabled:opacity-60 disabled:cursor-not-allowed"
+                    className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
                   >
                     {Object.keys(CLASSES_DB).map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
