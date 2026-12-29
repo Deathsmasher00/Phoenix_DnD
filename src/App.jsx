@@ -4095,7 +4095,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
   );
 
   return (
-    <div className={`min-h-screen flex flex-col ${readTheme === 'parchment' ? 'bg-amber-50 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
+    <div className={`h-screen overflow-hidden flex flex-col ${readTheme === 'parchment' ? 'bg-amber-50 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
       {/* Toast */}
       {toast && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-amber-500 text-slate-950 font-bold text-xs shadow-lg">
@@ -4105,7 +4105,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
       {/* Header */}
       {!showFocusMode && (
-        <header className={`sticky top-0 z-30 bg-slate-950/90 backdrop-blur border-b border-slate-800 bg-gradient-to-r ${worldTheme.glow} px-3 py-2.5 flex items-center justify-between`}>
+        <header className={`shrink-0 z-30 bg-slate-950/90 backdrop-blur border-b border-slate-800 bg-gradient-to-r ${worldTheme.glow} px-3 py-2.5 flex items-center justify-between`}>
           <div className="min-w-0">
             <div className={`text-sm font-black truncate ${worldTheme.accent}`}>Phoenix D&amp;D</div>
             <div className="text-[11px] text-slate-400 truncate">{campaign.title} • {currentChapter}</div>
