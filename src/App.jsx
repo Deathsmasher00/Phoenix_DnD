@@ -1112,13 +1112,7 @@ const createNewCampaign = (worldId = 'lotr', customTitle = '') => {
       ],
       notes: ''
     },
-    messages: [
-      {
-        id: 'm-1',
-        role: 'assistant',
-        text: `**[${customTitle || pack.book} — Chapter 1]**\n${pack.starter}`
-      }
-    ],
+    messages: [],
     rollHistory: [],
     updatedAt: new Date().toISOString()
   };
@@ -1777,13 +1771,7 @@ export default function App() {
         inventory: starterInventory,
         notes: ''
       },
-      messages: [
-        {
-          id: `m-${Date.now()}`,
-          role: 'assistant',
-          text: `**[${title} — Chapter 1]**\n*Your hero **${builder.name.trim() || 'Aria Ashford'}** is ready. Tap **"I'm Ready to Begin"** below to generate your unique, canon-faithful opening scene!*`
-        }
-      ],
+      messages: [],
       rollHistory: [],
       updatedAt: new Date().toISOString()
     };
@@ -2376,19 +2364,91 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
     }
   };
 
-  // ============================================================
-  // INVENTORY & SAVES
-  // ============================================================
+  // Fires an invisible internal prompt so the AI starts the exact selected book cleanly
+  const startCanonOpening = async () => {
+    if (isSending) return;
+    const internalPrompt = `Begin a brand-new, unique, canon-faithful Chapter 1 opening scene for "${campaign.title}" featuring the exact canonical characters and setting for this book, tailored to ${char.name} (${char.ancestry} ${char.charClass}). Briefly set the stage so even a first-time reader understands where the story begins.`;
+    setIsSending(true);
+    try {
+      let reply = '';
+      if (provider === 'deepseek' && apiKey.trim()) {
+        const res = await fetch('https://api.deepseek.com/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey.trim()}` },
+          body: JSON.stringify({
+            model: 'deepseek-chat',
+            messages: [
+              { role: 'system', content: buildSystemPrompt() },
+              { role: 'user', content: internalPrompt }
+            ]
+          })
+        });
+        const data = await res.json();
+        reply = data.choices?.[0]?.message?.content || 'The mists swirl silently... (Check DeepSeek API key).';
+      } else if (provider === 'grok' && apiKey.trim()) {
+        const res = await fetch('https://api.x.ai/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey.trim()}` },
+          body: JSON.stringify({
+            model: 'grok-3-mini',
+            messages: [
+              { role: 'system', content: buildSystemPrompt() },
+              { role: 'user', content: internalPrompt }
+            ]
+          })
+        });
+        const data = await res.json();
+        reply = res.ok
+          ? (data.choices?.[0]?.message?.content || 'Grok pauses in thought... (Empty response).')
+          : `Grok API Error (${res.status}): ${data?.error?.message || 'Check your xAI API key.'}`;
+      } else if (provider === 'gemini' && apiKey.trim()) {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey.trim()}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
+            contents: [{ role: 'user', parts: [{ text: internalPrompt }] }]
+          })
+        });
+        const data = await res.json();
+        reply = res.ok
+          ? (data.candidates?.[0]?.content?.parts?.[0]?.text || 'The DM pauses in thought... (Empty response from Gemini).')
+          : `Gemini API Error (${res.status}): ${data?.error?.message || 'Check your API key.'}`;
+      } else if (provider === 'gemma' && apiKey.trim()) {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemma-4-26b-a4b-it:generateContent?key=${apiKey.trim()}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              { role: 'user', parts: [{ text: `SYSTEM INSTRUCTIONS:\n${buildSystemPrompt()}` }] },
+              { role: 'user', parts: [{ text: internalPrompt }] }
+            ]
+          })
+        });
+        const data = await res.json();
+        reply = res.ok
+          ? (data.candidates?.[0]?.content?.parts?.[0]?.text || 'Gemma pauses in thought... (Empty response).')
+          : `Gemma API Error (${res.status}): ${data?.error?.message || 'Check your Google AI Studio API key.'}`;
+      } else {
+        await new Promise(r => setTimeout(r, 350));
+        const meta = getBookMeta(campaign.worldId, campaign.title);
+        reply = `**[${campaign.title} — Chapter 1]**\n${meta.starter}`;
+      }
 
-  const addItemToInventory = (item) => {
-    setCampaign(prev => {
-      const existing = prev.character.inventory.find(i => i.id === item.id);
-      const nextInv = existing
-        ? prev.character.inventory.map(i => i.id === item.id ? { ...i, qty: (i.qty || 1) + 1 } : i)
-        : [...prev.character.inventory, { ...item, qty: 1, equipped: false }];
-      return { ...prev, character: { ...prev.character, inventory: nextInv } };
-    });
-    showToast(`Added ${item.name}`);
+      setCampaign(prev => ({
+        ...prev,
+        messages: [{ id: `a-${Date.now()}`, role: 'assistant', text: reply }],
+        updatedAt: new Date().toISOString()
+      }));
+      speakText(reply);
+    } catch {
+      setCampaign(prev => ({
+        ...prev,
+        messages: [{ id: `e-${Date.now()}`, role: 'assistant', text: 'Connection error reaching the AI DM. Check your API key or switch back to Built-in mode.' }]
+      }));
+    } finally {
+      setIsSending(false);
+    }
   };
 
   const toggleEquip = (id) => {
@@ -3315,29 +3375,6 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
             {storySubTab === 'play' && (
               <>
-            {/* Chapter Bar */}
-            <div className={`rounded-2xl p-3 border border-slate-800 bg-gradient-to-r ${worldTheme.glow} flex items-center justify-between gap-2`}>
-              <div className="min-w-0">
-                <div className={`text-xs font-bold ${worldTheme.accent}`}>{currentChapter}</div>
-                <div className="text-[11px] text-slate-400 truncate">Guide: {getBookMeta(campaign.worldId, campaign.title).guide}</div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => sendStoryMessage(`Begin a brand-new, unique, canon-faithful Chapter 1 opening scene for "${campaign.title}" featuring the correct characters and setting for this exact book, tailored to my hero (${char.name}, ${char.ancestry} ${char.charClass}). Briefly set the stage so even a first-time reader understands where the story begins.`)}
-                  disabled={isSending}
-                  className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/50 text-amber-300 text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"
-                >
-                  <Sparkles className="w-3 h-3" /> AI Opening
-                </button>
-                <button onClick={advanceChapter} className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-semibold">
-                  Next Ch.
-                </button>
-                <button onClick={() => setShowFocusMode(f => !f)} className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px]">
-                  {showFocusMode ? 'Exit Focus' : 'Focus'}
-                </button>
-              </div>
-            </div>
-
             {/* Search & Utility Strip */}
             <div className="flex gap-2">
               <div className="relative flex-1">
@@ -3402,7 +3439,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
             {/* Messages */}
             <div className="space-y-3">
-              {campaign.messages.length <= 1 && (
+              {campaign.messages.length === 0 && (
                 <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-500/20 via-orange-500/10 to-slate-900 border border-amber-500/50 text-center space-y-3">
                   <div className="text-sm font-black text-amber-300">
                     Ready to enter {campaign.title}?
@@ -3413,7 +3450,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   <button
                     type="button"
                     disabled={isSending}
-                    onClick={() => sendStoryMessage(`Begin a brand-new, unique, canon-faithful Chapter 1 opening scene for "${campaign.title}" featuring the correct characters and setting for this exact book, tailored to my hero (${char.name}, ${char.ancestry} ${char.charClass}). Briefly set the stage so even a first-time reader understands where the story begins.`)}
+                    onClick={startCanonOpening}
                     className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 disabled:opacity-50"
                   >
                     <Sparkles className="w-4 h-4" /> I'm Ready to Begin
