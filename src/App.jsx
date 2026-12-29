@@ -1274,6 +1274,7 @@ export default function App() {
   const [showRosterModal, setShowRosterModal] = useState(false);
   const [selectedRosterHero, setSelectedRosterHero] = useState(null);
   const [pendingStoryForRoster, setPendingStoryForRoster] = useState(false);
+  const [reusingHeroId, setReusingHeroId] = useState(null);
 
   // UI & Feature States
   const [newQuestText, setNewQuestText] = useState('');
@@ -1877,7 +1878,7 @@ export default function App() {
       stats: { nat20s: 0, nat1s: 0, rolls: 0, lootFound: 0, damageDealt: 0 },
       travel: { rations: 5, water: 5, exhaustion: 0 },
       character: {
-        rosterId: `hero-${Date.now()}`,
+        rosterId: reusingHeroId || `hero-${Date.now()}`,
         name: builder.name.trim() || 'Aria Ashford',
         ancestry: builder.ancestry,
         charClass: builder.charClass,
@@ -1915,12 +1916,38 @@ export default function App() {
       updatedAt: new Date().toISOString()
     };
 
-    setRoster(prev => [rosterEntry, ...prev]);
+    if (reusingHeroId) {
+      setRoster(prev => prev.map(r => (r.id === reusingHeroId ? rosterEntry : r)));
+      setReusingHeroId(null);
+    } else {
+      setRoster(prev => [rosterEntry, ...prev]);
+    }
     setCampaign(newCamp);
     setSelectedFeats(builder.selectedFeats || []);
     setScreen('game');
     setActiveTab('story');
     showToast(`Saved ${newCamp.character.name} to Roster & began ${title}!`);
+  };
+
+  const openReuseHeroBuilder = (entry) => {
+    const ch = entry.character || {};
+    setReusingHeroId(entry.id);
+    setBuilder(prev => ({
+      ...prev,
+      name: ch.name || entry.name || '',
+      ancestry: ch.ancestry || entry.ancestry || 'Human',
+      charClass: ch.charClass || entry.charClass || 'Fighter',
+      background: ch.background || prev.background,
+      alignment: ch.alignment || prev.alignment,
+      appearance: ch.appearance || '',
+      backstory: ch.backstory || '',
+      fightingStyle: ch.fightingStyle || '',
+      selectedFeats: (ch.feats || []).slice(0, (ch.ancestry || entry.ancestry) === 'Human' ? 2 : 1)
+    }));
+    setShowRosterModal(false);
+    setSelectedRosterHero(null);
+    setScreen('builder');
+    showToast(`Choose a new Series, Book & Gear for ${entry.name}.`);
   };
 
   const handleStartNewAdventure = () => {
@@ -2894,47 +2921,6 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   <p className="text-slate-300">
                     This character has an unfinished campaign ({selectedRosterHero.activeCampaign?.title || 'Active Story'}). What would you like to do?
                   </p>
-                  <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 block">
-                      Choose Series &amp; Book for Fresh Run
-                    </span>
-                    <select
-                      value={builder.worldId}
-                      onChange={e => {
-                        const wid = e.target.value;
-                        const wp = WORLD_PACKS[wid] || WORLD_PACKS.lotr;
-                        setBuilder(b => ({
-                          ...b,
-                          worldId: wid,
-                          selectedBook: wp.books?.[0] || wp.book
-                        }));
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
-                    >
-                      {Object.values(WORLD_PACKS).map(wp => (
-                        <option key={wp.id} value={wp.id}>{wp.name}</option>
-                      ))}
-                    </select>
-                    {builder.worldId !== 'custom' && WORLD_PACKS[builder.worldId]?.books?.length > 0 && (
-                      <select
-                        value={builder.selectedBook}
-                        onChange={e => setBuilder(b => ({ ...b, selectedBook: e.target.value }))}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
-                      >
-                        {WORLD_PACKS[builder.worldId].books.map(bk => (
-                          <option key={bk} value={bk}>{bk}</option>
-                        ))}
-                      </select>
-                    )}
-                    {builder.worldId === 'custom' && (
-                      <input
-                        value={builder.customBookTitle}
-                        onChange={e => setBuilder(b => ({ ...b, customBookTitle: e.target.value }))}
-                        placeholder="Enter custom book title..."
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
-                      />
-                    )}
-                  </div>
                   <div className="space-y-2">
                     <button
                       onClick={() => launchHeroContinue(selectedRosterHero)}
@@ -2943,10 +2929,10 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       Continue Current Campaign
                     </button>
                     <button
-                      onClick={() => launchHeroFreshForfeit(selectedRosterHero)}
+                      onClick={() => openReuseHeroBuilder(selectedRosterHero)}
                       className="w-full py-2.5 rounded-xl bg-rose-500/20 border border-rose-500/50 text-rose-300 font-bold"
                     >
-                      Start Over (Forfeit Prestige)
+                      Start Over in New Book (Forfeit Prestige)
                     </button>
                     <button
                       onClick={() => setSelectedRosterHero(null)}
@@ -2984,7 +2970,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     </div>
                   ))}
                   <button
-                    onClick={() => { setShowRosterModal(false); setScreen('builder'); }}
+                    onClick={() => { setShowRosterModal(false); setReusingHeroId(null); setScreen('builder'); }}
                     className="w-full py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-amber-300 font-bold text-xs flex items-center justify-center gap-1"
                   >
                     <UserPlus className="w-3.5 h-3.5" /> Create Another Character
@@ -3082,17 +3068,19 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               </label>
               <input
                 value={builder.name}
+                disabled={Boolean(reusingHeroId)}
                 onChange={e => setBuilder(b => ({ ...b, name: e.target.value }))}
                 placeholder="Character Name (e.g., Tav, Aria Ashford)"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm disabled:opacity-60 disabled:cursor-not-allowed"
               />
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <span className="text-[10px] text-slate-400 block mb-1">Ancestry / Race</span>
                   <select
                     value={builder.ancestry}
+                    disabled={Boolean(reusingHeroId)}
                     onChange={e => setBuilder(b => ({ ...b, ancestry: e.target.value }))}
-                    className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                    className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {ANCESTRIES.map(a => <option key={a.name} value={a.name}>{a.name}</option>)}
                   </select>
@@ -3101,8 +3089,9 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   <span className="text-[10px] text-slate-400 block mb-1">Class (Lv.1 Start)</span>
                   <select
                     value={builder.charClass}
+                    disabled={Boolean(reusingHeroId)}
                     onChange={e => setBuilder(b => ({ ...b, charClass: e.target.value }))}
-                    className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                    className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {Object.keys(CLASSES_DB).map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
@@ -5737,47 +5726,6 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 <p className="text-slate-300">
                   This character has an unfinished campaign ({selectedRosterHero.activeCampaign?.title || 'Active Story'}). What would you like to do?
                 </p>
-                <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 block">
-                    Choose Series &amp; Book for Fresh Run
-                  </span>
-                  <select
-                    value={builder.worldId}
-                    onChange={e => {
-                      const wid = e.target.value;
-                      const wp = WORLD_PACKS[wid] || WORLD_PACKS.lotr;
-                      setBuilder(b => ({
-                        ...b,
-                        worldId: wid,
-                        selectedBook: wp.books?.[0] || wp.book
-                      }));
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
-                  >
-                    {Object.values(WORLD_PACKS).map(wp => (
-                      <option key={wp.id} value={wp.id}>{wp.name}</option>
-                    ))}
-                  </select>
-                  {builder.worldId !== 'custom' && WORLD_PACKS[builder.worldId]?.books?.length > 0 && (
-                    <select
-                      value={builder.selectedBook}
-                      onChange={e => setBuilder(b => ({ ...b, selectedBook: e.target.value }))}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
-                    >
-                      {WORLD_PACKS[builder.worldId].books.map(bk => (
-                        <option key={bk} value={bk}>{bk}</option>
-                      ))}
-                    </select>
-                  )}
-                  {builder.worldId === 'custom' && (
-                    <input
-                      value={builder.customBookTitle}
-                      onChange={e => setBuilder(b => ({ ...b, customBookTitle: e.target.value }))}
-                      placeholder="Enter custom book title..."
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
-                    />
-                  )}
-                </div>
                 <div className="space-y-2">
                   <button
                     onClick={() => launchHeroContinue(selectedRosterHero)}
@@ -5786,10 +5734,10 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     Continue Current Campaign
                   </button>
                   <button
-                    onClick={() => launchHeroFreshForfeit(selectedRosterHero)}
+                    onClick={() => openReuseHeroBuilder(selectedRosterHero)}
                     className="w-full py-2.5 rounded-xl bg-rose-500/20 border border-rose-500/50 text-rose-300 font-bold"
                   >
-                    Start Over (Forfeit Prestige)
+                    Start Over in New Book (Forfeit Prestige)
                   </button>
                   <button
                     onClick={() => setSelectedRosterHero(null)}
@@ -5827,7 +5775,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   </div>
                 ))}
                 <button
-                  onClick={() => { setShowRosterModal(false); setScreen('builder'); }}
+                  onClick={() => { setShowRosterModal(false); setReusingHeroId(null); setScreen('builder'); }}
                   className="w-full py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-amber-300 font-bold text-xs flex items-center justify-center gap-1"
                 >
                   <UserPlus className="w-3.5 h-3.5" /> Create Another Character
