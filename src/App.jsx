@@ -984,6 +984,137 @@ const SUBCLASS_FEATURES_DETAILED = {
   ]
 };
 
+// 2024 D&D 5.5e Lv.1 Spellcasting Config & Spell Lists
+const SPELLCASTING_CONFIG = {
+  Bard: { cantrips: 2, spells: 4, prepared: false },
+  Cleric: { cantrips: 3, spells: 4, prepared: true },
+  Druid: { cantrips: 2, spells: 4, prepared: true },
+  Paladin: { cantrips: 0, spells: 2, prepared: true },
+  Ranger: { cantrips: 0, spells: 2, prepared: true },
+  Sorcerer: { cantrips: 4, spells: 2, prepared: false },
+  Warlock: { cantrips: 2, spells: 2, prepared: false },
+  Wizard: { cantrips: 3, spells: 4, prepared: true }
+};
+
+const SPELLS_55E_DB = {
+  Bard: {
+    cantrips: ['Vicious Mockery', 'Mage Hand', 'Minor Illusion', 'Prestidigitation', 'Message', 'Light'],
+    spells: ['Healing Word', 'Cure Wounds', 'Dissonant Whispers', 'Faerie Fire', 'Thunderwave', 'Charm Person', 'Sleep', 'Silvery Barbs']
+  },
+  Cleric: {
+    cantrips: ['Sacred Flame', 'Guidance', 'Toll the Dead', 'Light', 'Thaumaturgy', 'Spare the Dying'],
+    spells: ['Healing Word', 'Cure Wounds', 'Bless', 'Guiding Bolt', 'Shield of Faith', 'Sanctuary', 'Command', 'Detect Magic']
+  },
+  Druid: {
+    cantrips: ['Druidcraft', 'Produce Flame', 'Shillelagh', 'Guidance', 'Thorn Whip', 'Poison Spray'],
+    spells: ['Goodberry', 'Cure Wounds', 'Healing Word', 'Entangle', 'Faerie Fire', 'Thunderwave', 'Speak with Animals', 'Ice Knife']
+  },
+  Paladin: {
+    cantrips: [],
+    spells: ['Bless', 'Cure Wounds', 'Shield of Faith', 'Divine Favor', 'Command', 'Heroism', 'Searing Smite', 'Thunderous Smite']
+  },
+  Ranger: {
+    cantrips: [],
+    spells: ["Hunter's Mark", 'Cure Wounds', 'Goodberry', 'Ensnaring Strike', 'Fog Cloud', 'Entangle', 'Longstrider', 'Speak with Animals']
+  },
+  Sorcerer: {
+    cantrips: ['Fire Bolt', 'Sorcerous Burst', 'Mind Sliver', 'Mage Hand', 'Prestidigitation', 'Shocking Grasp'],
+    spells: ['Shield', 'Magic Missile', 'Chromatic Orb', 'Burning Hands', 'Mage Armor', 'Sleep', 'Thunderwave', 'Chaos Bolt']
+  },
+  Warlock: {
+    cantrips: ['Eldritch Blast', 'Mage Hand', 'Minor Illusion', 'Toll the Dead', 'Prestidigitation', 'Chill Touch'],
+    spells: ['Hex', 'Armor of Agathys', 'Hellish Rebuke', 'Arms of Hadar', 'Charm Person', 'Protection from Evil and Good']
+  },
+  Wizard: {
+    cantrips: ['Fire Bolt', 'Mage Hand', 'Prestidigitation', 'Ray of Frost', 'Toll the Dead', 'Minor Illusion'],
+    spells: ['Shield', 'Mage Armor', 'Magic Missile', 'Sleep', 'Find Familiar', 'Detect Magic', 'Burning Hands', 'Thunderwave']
+  }
+};
+
+const DIVINE_ORDERS = [
+  { name: 'Protector', desc: 'Gain proficiency with Martial weapons and Heavy armor.' },
+  { name: 'Thaumaturge', desc: 'Learn 1 extra Cleric cantrip & add WIS mod to Arcana/Religion checks.' }
+];
+
+const PRIMAL_ORDERS = [
+  { name: 'Magician', desc: 'Learn 1 extra Druid cantrip & add WIS mod to Arcana/Nature checks.' },
+  { name: 'Warden', desc: 'Gain proficiency with Martial weapons and Medium armor.' }
+];
+
+const ELDRITCH_INVOCATIONS_LV1 = [
+  { name: 'Pact of the Blade', desc: 'Conjure a bonded melee weapon using Charisma for attacks & damage.' },
+  { name: 'Pact of the Chain', desc: 'Learn Find Familiar with special forms (Imp, Pseudodragon, Sprite).' },
+  { name: 'Pact of the Tome', desc: 'Gain a Book of Shadows with 3 cantrips and 2 ritual spells.' },
+  { name: 'Armor of Shadows', desc: 'Cast Mage Armor on yourself at will without a spell slot.' },
+  { name: 'Eldritch Mind', desc: 'Advantage on CON saving throws to maintain concentration.' }
+];
+
+const SPELL_DESCS = {
+  // Cantrips
+  'Vicious Mockery': 'Psychic • 60 ft • WIS save or 1d6 psychic dmg & Disadvantage on next attack.',
+  'Mage Hand': 'Conjuration • 30 ft • Summon a spectral floating hand to manipulate small objects.',
+  'Minor Illusion': 'Illusion • 30 ft • Create a sound or small image for 1 minute.',
+  Prestidigitation: 'Transmutation • 10 ft • Perform minor magical tricks, sparks, or cleaning.',
+  Message: 'Transmutation • 120 ft • Whisper a short secret message to one creature.',
+  Light: 'Evocation • Touch • Cause an object to shed bright light (20 ft) for 1 hour.',
+  'Sacred Flame': 'Evocation • 60 ft • DEX save or 1d8 radiant damage; ignores cover.',
+  Guidance: 'Divination • Touch • Add 1d4 to one ability check of a chosen skill.',
+  'Toll the Dead': 'Necromancy • 60 ft • WIS save or 1d8 necrotic (1d12 if target is damaged).',
+  Thaumaturgy: 'Transmutation • 30 ft • Create booming voice, tremors, flickering flames, or slamming doors.',
+  'Spare the Dying': 'Necromancy • 15 ft • Stabilize a creature at 0 HP.',
+  Druidcraft: 'Transmutation • 30 ft • Predict weather, bloom flowers, or make harmless sensory effects.',
+  'Produce Flame': 'Conjuration • 60 ft • Hold a small flame in hand; hurl for 1d8 fire damage.',
+  Shillelagh: 'Transmutation • Bonus Action • Empower a club/staff to use WIS & deal 1d8 force/bludgeoning.',
+  'Thorn Whip': 'Transmutation • 30 ft • 1d6 piercing & pull a Large or smaller foe 10 ft closer.',
+  'Poison Spray': 'Necromancy • 30 ft • Spell attack for 1d12 poison damage.',
+  'Fire Bolt': 'Evocation • 120 ft • Ranged spell attack for 1d10 fire damage.',
+  'Sorcerous Burst': 'Evocation • 120 ft • Ranged spell attack for 1d8 chosen elemental dmg; explodes on 8.',
+  'Mind Sliver': 'Enchantment • 60 ft • INT save or 1d6 psychic dmg & -1d4 to next save.',
+  'Shocking Grasp': 'Evocation • Touch • Spell attack for 1d8 lightning dmg; target cannot take opportunity attacks.',
+  'Eldritch Blast': 'Evocation • 120 ft • Ranged spell attack for 1d10 force damage.',
+  'Chill Touch': 'Necromancy • Touch • Spell attack for 1d10 necrotic dmg; blocks healing until your next turn.',
+  'Ray of Frost': 'Evocation • 60 ft • Ranged spell attack for 1d8 cold dmg & reduce speed by 10 ft.',
+  // 1st-Level Spells
+  'Healing Word': 'Bonus Action • 60 ft • Heal a creature for 2d4 + spellcasting modifier HP.',
+  'Cure Wounds': 'Action • Touch • Heal a creature for 2d8 + spellcasting modifier HP.',
+  'Dissonant Whispers': 'Enchantment • 60 ft • WIS save or 3d6 psychic dmg & flee using reaction.',
+  'Faerie Fire': 'Evocation • 60 ft • Outline foes in light; attacks against them have Advantage.',
+  Thunderwave: 'Evocation • 15-ft cube • CON save or 2d8 thunder dmg & pushed 10 ft away.',
+  'Charm Person': 'Enchantment • 30 ft • WIS save or target regards you as a friendly acquaintance.',
+  Sleep: 'Enchantment • 60 ft • WIS save or creatures fall Incapacitated, then Unconscious.',
+  'Silvery Barbs': 'Reaction • 60 ft • Force a creature to reroll a d20 & grant Advantage to an ally.',
+  Bless: 'Concentration • 30 ft • Up to 3 allies add +1d4 to attack rolls and saving throws.',
+  'Guiding Bolt': 'Evocation • 120 ft • Spell attack for 4d6 radiant dmg; next attack has Advantage.',
+  'Shield of Faith': 'Bonus Action • 60 ft • Grant +2 AC to a creature while concentrating.',
+  Sanctuary: 'Bonus Action • 30 ft • Attackers must pass WIS save to target the warded ally.',
+  Command: 'Enchantment • 60 ft • WIS save or target obeys a one-word command on its turn.',
+  'Detect Magic': 'Ritual • 30 ft • Sense magical auras and schools of magic.',
+  Goodberry: 'Conjuration • Touch • Create 10 berries; each restores 1 HP & nourishes for a day.',
+  Entangle: 'Concentration • 90 ft • Grasping plants create difficult terrain & Restrain foes.',
+  'Speak with Animals': 'Ritual • Self • Understand and communicate with beasts for 10 minutes.',
+  'Ice Knife': 'Conjuration • 60 ft • 1d10 piercing; explodes for 2d6 cold dmg in 5-ft radius.',
+  'Divine Favor': 'Bonus Action • Self • Weapon attacks deal an extra 1d4 radiant damage.',
+  Heroism: 'Concentration • Touch • Immune to Frightened & gain spellcasting mod temp HP each turn.',
+  'Searing Smite': 'Bonus Action • Self • Melee hit deals +1d6 fire dmg & ignites the target.',
+  'Thunderous Smite': 'Bonus Action • Self • Melee hit deals +2d6 thunder dmg & pushes 10 ft / prone.',
+  "Hunter's Mark": 'Bonus Action • 90 ft • Deal extra 1d6 force dmg on hits & Advantage tracking quarry.',
+  'Ensnaring Strike': 'Bonus Action • Self • Next weapon hit snares target in vines (1d6 piercing/turn).',
+  'Fog Cloud': 'Concentration • 120 ft • Create a 20-ft radius heavily obscured fog bank.',
+  Longstrider: 'Transmutation • Touch • Increase a creature’s speed by 10 ft for 1 hour.',
+  Shield: 'Reaction • Self • +5 AC until the start of your next turn; blocks Magic Missile.',
+  'Magic Missile': 'Evocation • 120 ft • 3 glowing darts that auto-hit for 1d4+1 force dmg each.',
+  'Chromatic Orb': 'Evocation • 90 ft • 3d8 chosen elemental dmg; can leap to another target on doubles.',
+  'Burning Hands': 'Evocation • 15-ft cone • DEX save or 3d6 fire damage (half on success).',
+  'Mage Armor': 'Abjuration • Touch • Base AC becomes 13 + DEX mod for 8 hours (no armor).',
+  'Chaos Bolt': 'Evocation • 120 ft • 2d8 + 1d6 chaotic elemental dmg; leaps on matching d8s.',
+  Hex: 'Bonus Action • 90 ft • +1d6 necrotic dmg on hits & Disadvantage on one ability check.',
+  'Armor of Agathys': 'Abjuration • Self • Gain 5 temp HP; melee attackers take 5 cold damage.',
+  'Hellish Rebuke': 'Reaction • 60 ft • When hit, foe makes DEX save or takes 2d10 fire damage.',
+  'Arms of Hadar': 'Conjuration • 10-ft radius • STR save or 2d6 necrotic dmg & lose reactions.',
+  'Protection from Evil and Good': 'Concentration • Touch • Fiends/undead/etc. have Disadvantage attacking target.',
+  'Find Familiar': 'Ritual • 10 ft • Summon a loyal spirit animal familiar (Owl, Raven, Cat, etc.).'
+};
+
 // 2024 D&D 5.5e: Levels that grant an Ability Score Improvement (ASI) or Feat
 const isAsiLevel = (charClass, level) => {
   if ([4, 8, 12, 16, 19].includes(level)) return true;
@@ -1393,8 +1524,15 @@ export default function App() {
     bonusPlus2: 'str',
     bonusPlus1: 'con',
     starterItemIds: ['longsword', 'leather', 'potion', 'pack'],
-    selectedFeats: []
+    selectedFeats: [],
+    cantrips: [],
+    spells: [],
+    divineOrder: '',
+    primalOrder: '',
+    rogueExpertise: [],
+    invocation: ''
   });
+  const [showPrepareSpellsModal, setShowPrepareSpellsModal] = useState(false);
   const builderPointsSpent = Object.values(builder.stats || {}).reduce(
     (sum, v) => sum + (POINT_BUY_COST[v] ?? 0),
     0
@@ -1424,6 +1562,8 @@ export default function App() {
   const [levelUpAsi2, setLevelUpAsi2] = useState('con');
   const [levelUpFeatId, setLevelUpFeatId] = useState('');
   const [levelUpFeatStat, setLevelUpFeatStat] = useState('');
+  const [levelUpNewCantrip, setLevelUpNewCantrip] = useState('');
+  const [levelUpNewSpell, setLevelUpNewSpell] = useState('');
   const [showQuickEditModal, setShowQuickEditModal] = useState(false);
   const [quickEditState, setQuickEditState] = useState(null);
   const [diceMode, setDiceMode] = useState('normal');
@@ -1890,6 +2030,12 @@ export default function App() {
         hiddenOrigin: 'Story Traveler',
         feats: allBuilderFeatIds,
         fightingStyle: ['Fighter', 'Paladin', 'Ranger'].includes(builder.charClass) ? (builder.fightingStyle || '') : '',
+        cantrips: builder.cantrips || [],
+        spells: builder.spells || [],
+        divineOrder: builder.charClass === 'Cleric' ? (builder.divineOrder || '') : '',
+        primalOrder: builder.charClass === 'Druid' ? (builder.primalOrder || '') : '',
+        rogueExpertise: builder.charClass === 'Rogue' ? (builder.rogueExpertise || []) : [],
+        invocation: builder.charClass === 'Warlock' ? (builder.invocation || '') : '',
         level: 1,
         xp: 0,
         hp: maxHp,
@@ -2237,6 +2383,8 @@ export default function App() {
     setLevelUpAsi2('con');
     setLevelUpFeatId('');
     setLevelUpFeatStat('');
+    setLevelUpNewCantrip('');
+    setLevelUpNewSpell('');
     setShowLevelUpModal(true);
   };
   const confirmLevelUp = (e) => {
@@ -2298,11 +2446,20 @@ export default function App() {
       prevSubclasses[targetClass] = levelUpSubclass;
     }
 
+    const nextCantrips = levelUpNewCantrip && !(char.cantrips || []).includes(levelUpNewCantrip)
+      ? [...(char.cantrips || []), levelUpNewCantrip]
+      : (char.cantrips || []);
+    const nextSpells = levelUpNewSpell && !(char.spells || []).includes(levelUpNewSpell)
+      ? [...(char.spells || []), levelUpNewSpell]
+      : (char.spells || []);
+
     const logNote = [
       `Leveled up to Lv.${nextLevel} (${targetClass} ${nextClassLevel}, +${hpGain} HP)`,
       grantsSubclass && levelUpSubclass ? `${targetClass} Subclass: ${levelUpSubclass}` : '',
       grantsAsi && levelUpChoiceMode === 'asi' ? `ASI: +1 ${levelUpAsi1.toUpperCase()} / +1 ${levelUpAsi2.toUpperCase()}` : '',
-      grantsAsi && levelUpChoiceMode === 'feat' && pickedFeatName ? `Feat: ${pickedFeatName}` : ''
+      grantsAsi && levelUpChoiceMode === 'feat' && pickedFeatName ? `Feat: ${pickedFeatName}` : '',
+      levelUpNewCantrip ? `Cantrip: ${levelUpNewCantrip}` : '',
+      levelUpNewSpell ? `Spell: ${levelUpNewSpell}` : ''
     ].filter(Boolean).join(' • ');
 
     setCampaign(prev => ({
@@ -2317,6 +2474,8 @@ export default function App() {
         hp: prev.character.hp + hpGain,
         stats: nextStats,
         feats: nextFeats,
+        cantrips: nextCantrips,
+        spells: nextSpells,
         subclass: targetClass === prev.character.charClass && grantsSubclass ? levelUpSubclass : prev.character.subclass
       }
     }));
@@ -3089,7 +3248,17 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   <span className="text-[10px] text-slate-400 block mb-1">Class (Lv.1 Start)</span>
                   <select
                     value={builder.charClass}
-                    onChange={e => setBuilder(b => ({ ...b, charClass: e.target.value }))}
+                    onChange={e => setBuilder(b => ({
+                      ...b,
+                      charClass: e.target.value,
+                      fightingStyle: '',
+                      cantrips: [],
+                      spells: [],
+                      divineOrder: '',
+                      primalOrder: '',
+                      rogueExpertise: [],
+                      invocation: ''
+                    }))}
                     className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
                   >
                     {Object.keys(CLASSES_DB).map(c => <option key={c} value={c}>{c}</option>)}
@@ -3117,6 +3286,152 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   </select>
                 </div>
               )}
+              {builder.charClass === 'Cleric' && (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 block">
+                    Cleric Divine Order (Lv.1)
+                  </span>
+                  <select
+                    value={builder.divineOrder || ''}
+                    onChange={e => setBuilder(b => ({ ...b, divineOrder: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                  >
+                    <option value="">-- Choose Divine Order --</option>
+                    {DIVINE_ORDERS.map(o => (
+                      <option key={o.name} value={o.name}>{o.name} — {o.desc}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {builder.charClass === 'Druid' && (
+                <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/40 space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
+                    Druid Primal Order (Lv.1)
+                  </span>
+                  <select
+                    value={builder.primalOrder || ''}
+                    onChange={e => setBuilder(b => ({ ...b, primalOrder: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                  >
+                    <option value="">-- Choose Primal Order --</option>
+                    {PRIMAL_ORDERS.map(o => (
+                      <option key={o.name} value={o.name}>{o.name} — {o.desc}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {builder.charClass === 'Warlock' && (
+                <div className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/40 space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-purple-300 block">
+                    Eldritch Invocation (Lv.1)
+                  </span>
+                  <select
+                    value={builder.invocation || ''}
+                    onChange={e => setBuilder(b => ({ ...b, invocation: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                  >
+                    <option value="">-- Choose Invocation --</option>
+                    {ELDRITCH_INVOCATIONS_LV1.map(inv => (
+                      <option key={inv.name} value={inv.name}>{inv.name} — {inv.desc}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {builder.charClass === 'Rogue' && (
+                <div className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/40 space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300 block">
+                    Rogue Expertise (Pick 2 Skills) • {(builder.rogueExpertise || []).length}/2
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.keys(SKILL_DESCS).map(sk => {
+                      const picked = (builder.rogueExpertise || []).includes(sk);
+                      return (
+                        <button
+                          key={sk}
+                          type="button"
+                          onClick={() => setBuilder(b => {
+                            const curr = b.rogueExpertise || [];
+                            if (curr.includes(sk)) return { ...b, rogueExpertise: curr.filter(x => x !== sk) };
+                            if (curr.length >= 2) return b;
+                            return { ...b, rogueExpertise: [...curr, sk] };
+                          })}
+                          className={`px-2 py-1 rounded-lg border text-[10px] font-semibold ${
+                            picked ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-slate-950 border-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {sk}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              {SPELLCASTING_CONFIG[builder.charClass] && (() => {
+                const cfg = SPELLCASTING_CONFIG[builder.charClass];
+                const db = SPELLS_55E_DB[builder.charClass] || { cantrips: [], spells: [] };
+                return (
+                  <div className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/40 space-y-2">
+                    {cfg.cantrips > 0 && (
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 block">
+                          Cantrips ({(builder.cantrips || []).length}/{cfg.cantrips})
+                        </span>
+                        <div className="flex flex-wrap gap-1">
+                          {db.cantrips.map(c => {
+                            const picked = (builder.cantrips || []).includes(c);
+                            return (
+                              <button
+                                key={c}
+                                type="button"
+                                onClick={() => setBuilder(b => {
+                                  const curr = b.cantrips || [];
+                                  if (curr.includes(c)) return { ...b, cantrips: curr.filter(x => x !== c) };
+                                  if (curr.length >= cfg.cantrips) return b;
+                                  return { ...b, cantrips: [...curr, c] };
+                                })}
+                                className={`px-2 py-1 rounded-lg border text-[10px] font-semibold ${
+                                  picked ? 'bg-indigo-500 text-white border-indigo-400' : 'bg-slate-950 border-slate-800 text-slate-300'
+                                }`}
+                              >
+                                {c}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {cfg.spells > 0 && (
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 block">
+                          1st-Level Spells ({(builder.spells || []).length}/{cfg.spells})
+                        </span>
+                        <div className="flex flex-wrap gap-1">
+                          {db.spells.map(sp => {
+                            const picked = (builder.spells || []).includes(sp);
+                            return (
+                              <button
+                                key={sp}
+                                type="button"
+                                onClick={() => setBuilder(b => {
+                                  const curr = b.spells || [];
+                                  if (curr.includes(sp)) return { ...b, spells: curr.filter(x => x !== sp) };
+                                  if (curr.length >= cfg.spells) return b;
+                                  return { ...b, spells: [...curr, sp] };
+                                })}
+                                className={`px-2 py-1 rounded-lg border text-[10px] font-semibold ${
+                                  picked ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-950 border-slate-800 text-slate-300'
+                                }`}
+                              >
+                                {sp}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* 3. BG3-Style Origin, Background & Appearance */}
@@ -3329,20 +3644,46 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   <span className="text-[10px] text-slate-400 block mb-1">+2 Background Bonus</span>
                   <select
                     value={builder.bonusPlus2}
-                    onChange={e => setBuilder(b => ({ ...b, bonusPlus2: e.target.value }))}
+                    onChange={e => {
+                      const next = e.target.value;
+                      setBuilder(b => ({
+                        ...b,
+                        bonusPlus2: next,
+                        bonusPlus1: b.bonusPlus1 === next
+                          ? (ABILITY_META.find(ab => ab.key !== next)?.key || 'con')
+                          : b.bonusPlus1
+                      }));
+                    }}
                     className="w-full px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs"
                   >
-                    {ABILITY_META.map(ab => <option key={ab.key} value={ab.key}>{ab.label} ({ab.name})</option>)}
+                    {ABILITY_META.map(ab => (
+                      <option key={ab.key} value={ab.key} disabled={builder.bonusPlus1 === ab.key}>
+                        {ab.label} ({ab.name}){builder.bonusPlus1 === ab.key ? ' — used by +1' : ''}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
                   <span className="text-[10px] text-slate-400 block mb-1">+1 Background Bonus</span>
                   <select
                     value={builder.bonusPlus1}
-                    onChange={e => setBuilder(b => ({ ...b, bonusPlus1: e.target.value }))}
+                    onChange={e => {
+                      const next = e.target.value;
+                      setBuilder(b => ({
+                        ...b,
+                        bonusPlus1: next,
+                        bonusPlus2: b.bonusPlus2 === next
+                          ? (ABILITY_META.find(ab => ab.key !== next)?.key || 'str')
+                          : b.bonusPlus2
+                      }));
+                    }}
                     className="w-full px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs"
                   >
-                    {ABILITY_META.map(ab => <option key={ab.key} value={ab.key}>{ab.label} ({ab.name})</option>)}
+                    {ABILITY_META.map(ab => (
+                      <option key={ab.key} value={ab.key} disabled={builder.bonusPlus2 === ab.key}>
+                        {ab.label} ({ab.name}){builder.bonusPlus2 === ab.key ? ' — used by +2' : ''}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -3527,6 +3868,27 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               <div>
                 <strong className="text-slate-300">Class Features:</strong> {draftClass.features}
               </div>
+
+              {(builder.fightingStyle || builder.divineOrder || builder.primalOrder || builder.invocation || (builder.rogueExpertise || []).length > 0 || (builder.cantrips || []).length > 0 || (builder.spells || []).length > 0) && (
+                <div className="p-2.5 rounded-xl bg-slate-950 border border-indigo-500/30 space-y-1 text-[11px]">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-300">
+                    Lv.1 Class Choices &amp; Spellcasting
+                  </div>
+                  {builder.fightingStyle && <div><strong className="text-amber-300">Fighting Style:</strong> {builder.fightingStyle}</div>}
+                  {builder.divineOrder && <div><strong className="text-amber-300">Divine Order:</strong> {builder.divineOrder}</div>}
+                  {builder.primalOrder && <div><strong className="text-emerald-300">Primal Order:</strong> {builder.primalOrder}</div>}
+                  {builder.invocation && <div><strong className="text-purple-300">Eldritch Invocation:</strong> {builder.invocation}</div>}
+                  {(builder.rogueExpertise || []).length > 0 && (
+                    <div><strong className="text-sky-300">Rogue Expertise:</strong> {builder.rogueExpertise.join(', ')}</div>
+                  )}
+                  {(builder.cantrips || []).length > 0 && (
+                    <div><strong className="text-indigo-300">Cantrips:</strong> {builder.cantrips.join(', ')}</div>
+                  )}
+                  {(builder.spells || []).length > 0 && (
+                    <div><strong className="text-amber-300">1st-Level Spells:</strong> {builder.spells.join(', ')}</div>
+                  )}
+                </div>
+              )}
 
               <div>
                 <strong className="text-slate-300">Ability Scores (incl. Prestige):</strong>
@@ -4023,6 +4385,14 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 Overview
               </button>
               <button
+                onClick={() => setSheetSubTab('spellbook')}
+                className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
+                  sheetSubTab === 'spellbook' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Spellbook ({(char.cantrips || []).length + (char.spells || []).length})
+              </button>
+              <button
                 onClick={() => setSheetSubTab('achievements')}
                 className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
                   sheetSubTab === 'achievements' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
@@ -4089,6 +4459,14 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     <button onClick={shortRest} className="py-2 rounded-xl bg-slate-800 text-xs font-bold">Short Rest</button>
                     <button onClick={longRest} className="py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Long Rest</button>
                   </div>
+                  {SPELLCASTING_CONFIG[char.charClass]?.prepared && (
+                    <button
+                      onClick={() => setShowPrepareSpellsModal(true)}
+                      className="w-full py-2 rounded-xl bg-indigo-500/20 border border-indigo-500/50 text-indigo-200 font-bold text-xs"
+                    >
+                      Prepare Spells (5.5e Long Rest Swap)
+                    </button>
+                  )}
                   {canLevelUp && (
                     <button onClick={openLevelUpScreen} className="w-full py-2 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs">
                       Level Up to {char.level + 1}!
@@ -4241,6 +4619,70 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                             )}
                           </div>
                         )}
+                        {char.charClass === 'Rogue' && (char.rogueExpertise || []).length > 0 && (
+                          <div className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/40 text-xs space-y-1">
+                            <div className="font-bold text-sky-300">Rogue Expertise (2× Proficiency Bonus)</div>
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {(char.rogueExpertise || []).map(sk => (
+                                <span key={sk} className="px-2 py-0.5 rounded-md bg-slate-950 border border-sky-500/40 text-sky-200 text-[11px] font-semibold">
+                                  {sk} (+{profBonus * 2} Prof)
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        {char.charClass === 'Cleric' && char.divineOrder && (
+                          <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs space-y-0.5">
+                            <div className="font-bold text-amber-300">Divine Order: {char.divineOrder}</div>
+                            <div className="text-[11px] text-slate-300">
+                              {DIVINE_ORDERS.find(o => o.name === char.divineOrder)?.desc}
+                            </div>
+                          </div>
+                        )}
+                        {char.charClass === 'Druid' && char.primalOrder && (
+                          <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/40 text-xs space-y-0.5">
+                            <div className="font-bold text-emerald-300">Primal Order: {char.primalOrder}</div>
+                            <div className="text-[11px] text-slate-300">
+                              {PRIMAL_ORDERS.find(o => o.name === char.primalOrder)?.desc}
+                            </div>
+                          </div>
+                        )}
+                        {char.charClass === 'Warlock' && char.invocation && (
+                          <div className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/40 text-xs space-y-0.5">
+                            <div className="font-bold text-purple-300">Eldritch Invocation: {char.invocation}</div>
+                            <div className="text-[11px] text-slate-300">
+                              {ELDRITCH_INVOCATIONS_LV1.find(i => i.name === char.invocation)?.desc}
+                            </div>
+                          </div>
+                        )}
+                        {((char.cantrips || []).length > 0 || (char.spells || []).length > 0) && (
+                          <div className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/40 text-xs space-y-1.5">
+                            {(char.cantrips || []).length > 0 && (
+                              <div>
+                                <div className="text-[10px] font-bold uppercase text-indigo-300 mb-1">Cantrips</div>
+                                <div className="flex flex-wrap gap-1">
+                                  {(char.cantrips || []).map(c => (
+                                    <span key={c} className="px-2 py-0.5 rounded-md bg-slate-950 border border-indigo-500/30 text-indigo-200 text-[10px] font-semibold">
+                                      {c}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                            {(char.spells || []).length > 0 && (
+                              <div>
+                                <div className="text-[10px] font-bold uppercase text-indigo-300 mb-1">1st-Level Spells</div>
+                                <div className="flex flex-wrap gap-1">
+                                  {(char.spells || []).map(sp => (
+                                    <span key={sp} className="px-2 py-0.5 rounded-md bg-slate-950 border border-amber-500/30 text-amber-200 text-[10px] font-semibold">
+                                      {sp}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
                         {detailed.length > 0 ? (
                           detailed.map(feat => (
                             <details key={`cf-${feat.name}`} className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs">
@@ -4332,6 +4774,63 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     )}
                   </div>
                 </div>
+              </div>
+            )}
+
+            {sheetSubTab === 'spellbook' && (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-black text-indigo-300 uppercase">Spellbook</div>
+                  {SPELLCASTING_CONFIG[char.charClass]?.prepared && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPrepareSpellsModal(true)}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-500/40 text-[10px] font-bold text-indigo-200"
+                    >
+                      Prepare / Swap
+                    </button>
+                  )}
+                </div>
+
+                {(char.cantrips || []).length === 0 && (char.spells || []).length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center py-6">
+                    No spells acquired yet. Spellcasters select cantrips and 1st-level spells during Character Creation or Level Up.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {(char.cantrips || []).length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-300">
+                          Cantrips ({(char.cantrips || []).length})
+                        </div>
+                        {(char.cantrips || []).map(c => (
+                          <details key={`sb-c-${c}`} className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-xs">
+                            <summary className="font-bold text-indigo-200 cursor-pointer">{c}</summary>
+                            <div className="mt-1.5 text-[11px] text-slate-300">
+                              {SPELL_DESCS[c] || 'At-will cantrip.'}
+                            </div>
+                          </details>
+                        ))}
+                      </div>
+                    )}
+
+                    {(char.spells || []).length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                          1st-Level Spells ({(char.spells || []).length})
+                        </div>
+                        {(char.spells || []).map(sp => (
+                          <details key={`sb-s-${sp}`} className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs">
+                            <summary className="font-bold text-amber-200 cursor-pointer">{sp}</summary>
+                            <div className="mt-1.5 text-[11px] text-slate-300">
+                              {SPELL_DESCS[sp] || '1st-level spell.'}
+                            </div>
+                          </details>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -5642,6 +6141,51 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 </div>
               )}
 
+              {/* Spellcaster: Learn New Cantrip / Spell on Level Up */}
+              {SPELLCASTING_CONFIG[targetClass] && (() => {
+                const db = SPELLS_55E_DB[targetClass] || { cantrips: [], spells: [] };
+                const unlearnedCantrips = (db.cantrips || []).filter(c => !(char.cantrips || []).includes(c));
+                const unlearnedSpells = (db.spells || []).filter(s => !(char.spells || []).includes(s));
+                if (unlearnedCantrips.length === 0 && unlearnedSpells.length === 0) return null;
+                return (
+                  <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/40 space-y-2">
+                    <div className="font-bold text-indigo-300 uppercase text-[10px]">
+                      Spellcasting: Learn New Cantrip / Spell (Optional)
+                    </div>
+                    {unlearnedCantrips.length > 0 && (
+                      <div className="space-y-1">
+                        <span className="text-[10px] text-slate-400 block">Add Cantrip</span>
+                        <select
+                          value={levelUpNewCantrip}
+                          onChange={e => setLevelUpNewCantrip(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs"
+                        >
+                          <option value="">-- None --</option>
+                          {unlearnedCantrips.map(c => (
+                            <option key={c} value={c}>{c}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    {unlearnedSpells.length > 0 && (
+                      <div className="space-y-1">
+                        <span className="text-[10px] text-slate-400 block">Add 1st-Level Spell</span>
+                        <select
+                          value={levelUpNewSpell}
+                          onChange={e => setLevelUpNewSpell(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs"
+                        >
+                          <option value="">-- None --</option>
+                          {unlearnedSpells.map(sp => (
+                            <option key={sp} value={sp}>{sp}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               <button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm">
                 Confirm {targetClass} Lv.{nextClassLevel} (Total Lv.{nextLevel})
               </button>
@@ -5699,6 +6243,61 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           </form>
         </div>
       )}
+
+      {/* Long Rest Prepare Spells Modal */}
+      {showPrepareSpellsModal && SPELLCASTING_CONFIG[char.charClass] && (() => {
+        const cfg = SPELLCASTING_CONFIG[char.charClass];
+        const db = SPELLS_55E_DB[char.charClass] || { cantrips: [], spells: [] };
+        const currSpells = char.spells || [];
+        return (
+          <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-indigo-500/50 rounded-2xl p-4 w-full max-w-md space-y-3 text-xs">
+              <div className="flex justify-between items-center">
+                <div>
+                  <h3 className="font-black text-indigo-300">Prepare Spells ({char.charClass})</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Swap prepared 1st-level spells ({currSpells.length}/{cfg.spells})
+                  </p>
+                </div>
+                <button onClick={() => setShowPrepareSpellsModal(false)}><X className="w-5 h-5" /></button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {db.spells.map(sp => {
+                  const picked = currSpells.includes(sp);
+                  return (
+                    <button
+                      key={sp}
+                      type="button"
+                      onClick={() => {
+                        setCampaign(prev => {
+                          const list = prev.character.spells || [];
+                          if (list.includes(sp)) {
+                            return { ...prev, character: { ...prev.character, spells: list.filter(x => x !== sp) } };
+                          }
+                          if (list.length >= cfg.spells) return prev;
+                          return { ...prev, character: { ...prev.character, spells: [...list, sp] } };
+                        });
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold ${
+                        picked ? 'bg-indigo-500 text-white border-indigo-400' : 'bg-slate-950 border-slate-800 text-slate-300'
+                      }`}
+                    >
+                      {picked ? '✓ ' : ''}{sp}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPrepareSpellsModal(false)}
+                className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-black"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Hero Roster Modal */}
       {showRosterModal && (
