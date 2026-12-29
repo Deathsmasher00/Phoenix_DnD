@@ -899,7 +899,7 @@ const stripHiddenTags = (text = '') =>
   String(text)
     .replace(/\[(HP|XP|GOLD|PET_HP):\s*[+-]?\d+\]/gi, '')
     .replace(/\[(BATTLE_START|BATTLE_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(PET_ADD|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|MOVE):[^\]]+\]/gi, '')
+    .replace(/\[(PET_ADD|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|LOCATION|MOVE):[^\]]+\]/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -1427,17 +1427,17 @@ export default function App() {
   const [factions, setFactions] = useState([{ name: 'Main Guide Faction', rep: 1 }, { name: 'Shadow / Rivals', rep: -1 }]);
   const [mapPins, setMapPins] = useState(['Starting Tavern / Keep']);
   const [newPin, setNewPin] = useState('');
-  const [customItemName, setCustomItemName] = useState('');
-  const [customItemDmg, setCustomItemDmg] = useState('1d8');
-  const [macros, setMacros] = useState([
-    { id: 'mac-1', label: 'Longsword Attack', sides: 20, mod: 4 },
-    { id: 'mac-2', label: 'Longsword Damage', sides: 8, mod: 2 },
-    { id: 'mac-3', label: 'Fireball Check', sides: 6, mod: 0 }
+  const [currentLocation, setCurrentLocation] = useState({
+    name: 'Opening Location',
+    desc: 'Where your journey in this chapter begins. As you travel, the AI DM will update your current location and short synopsis here automatically.'
+  });
+  const [discoveredLocations, setDiscoveredLocations] = useState([
+    {
+      name: 'Opening Location',
+      desc: 'Where your journey in this chapter begins.'
+    }
   ]);
-  const [newMacroLabel, setNewMacroLabel] = useState('');
-  const [newMacroSides, setNewMacroSides] = useState(20);
-  const [newMacroMod, setNewMacroMod] = useState(0);
-  const [generatedName, setGeneratedName] = useState('');
+  const [selectedLocationIdx, setSelectedLocationIdx] = useState(0);
   const [isListening, setIsListening] = useState(false);
   const [ttsEnabled, setTtsEnabled] = useState(false);
   const [ttsMode, setTtsMode] = useState(() => {
@@ -2600,6 +2600,7 @@ COMPANION BALANCE & TRADE RULES:
 - If a canonical character (e.g., Bilbo Baggins, Thorin, Balin, Kili, Fili, etc.) joins the traveling party in the story, emit [COMP_JOIN: FullName | ShortRole] (e.g., [COMP_JOIN: Bilbo Baggins | Burglar • Hobbit]) so the Companions tab updates automatically.
 - If a companion leaves, separates, or falls in the story, emit [COMP_LEAVE: FullName] to remove them from the active party.
 - If the player gives or trades an item/gold with a companion, include [COMP_GEAR_ADD: CompanionName | ItemName], [COMP_GEAR_REMOVE: CompanionName | ItemName], or [COMP_GOLD: CompanionName | +/-amount].
+- LOCATION TRACKING: Whenever the party arrives at a new town, building, landmark, or area, emit [LOCATION: LocationName | Short 1-2 sentence description] so the World Map updates automatically.
 AUTO-SHEET SYNC RULES:
 - Whenever the player takes damage, heals, earns XP, or gains/spends gold, include the exact tags: [HP: -6] (or +6), [XP: +100], [GOLD: +25] (or -10) so the app updates their character sheet automatically.
 - PETS, FAMILIARS & CLASS COMPANIONS: If the player buys, tames, or summons a pet/familiar/animal companion (e.g., Find Familiar, Ranger Beast Master, Warlock Pact of the Chain), emit [PET_ADD: Name | Type] (e.g., [PET_ADD: Fang | Wolf] or [PET_ADD: Pip | Imp]). To damage/heal it emit [PET_HP: -4] or [PET_HP: +4]. To dismiss/lose it emit [PET_REMOVE].
@@ -2854,6 +2855,25 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           });
           return next;
         });
+      }
+      const locMatch = reply.match(/\[LOCATION:\s*([^|\]]+?)(?:\s*\|\s*([^\]]+?))?\s*\]/i);
+      if (locMatch) {
+        const locName = locMatch[1].trim();
+        const locDesc = (locMatch[2] || `A notable location visited during ${currentChapter}.`).trim();
+        if (locName) {
+          setCurrentLocation({ name: locName, desc: locDesc });
+          setDiscoveredLocations(prev => {
+            const existsIdx = prev.findIndex(l => l.name.toLowerCase() === locName.toLowerCase());
+            if (existsIdx >= 0) {
+              setSelectedLocationIdx(existsIdx);
+              return prev.map((l, i) => (i === existsIdx ? { name: locName, desc: locDesc } : l));
+            }
+            const next = [...prev, { name: locName, desc: locDesc }];
+            setSelectedLocationIdx(next.length - 1);
+            return next;
+          });
+          showToast(`Arrived at ${locName}`);
+        }
       }
 
       speakText(reply);
@@ -4125,7 +4145,15 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   storySubTab === 'chronicle' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Chronicle &amp; Canon ({(campaign.history || []).length})
+                Chronicle ({(campaign.history || []).length})
+              </button>
+              <button
+                onClick={() => setStorySubTab('map')}
+                className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
+                  storySubTab === 'map' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {inBattle ? '⚔️ Battle Map' : 'Map'}
               </button>
             </div>
 
@@ -4456,549 +4484,192 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 </div>
               </div>
             )}
-          </div>
-        )}
 
-        {/* ================= SHEET TAB ================= */}
-        {activeTab === 'sheet' && (
-          <div className="space-y-3">
-            {/* Sheet Sub-Tabs */}
-            <div className="flex gap-1.5 bg-slate-900/90 p-1 rounded-2xl border border-slate-800">
-              <button
-                onClick={() => setSheetSubTab('overview')}
-                className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
-                  sheetSubTab === 'overview' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Overview
-              </button>
-              <button
-                onClick={() => setSheetSubTab('spellbook')}
-                className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
-                  sheetSubTab === 'spellbook' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Spellbook ({(char.cantrips || []).length + (char.spells || []).length})
-              </button>
-              <button
-                onClick={() => setSheetSubTab('achievements')}
-                className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
-                  sheetSubTab === 'achievements' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Achievements ({unlockedAchCount}/{achievements.length})
-              </button>
-            </div>
-
-            {sheetSubTab === 'overview' && (
+            {storySubTab === 'map' && (
               <div className="space-y-3">
-                {/* Hero Header Card */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h2 className="text-lg font-black text-amber-400">{char.name}</h2>
-                      <p className="text-xs text-slate-400">
-                        Total Lv.{char.level} • {char.ancestry} {formatClassLevels(char)}{char.subclass ? ` (${char.subclass})` : ''}
-                      </p>
-                    </div>
-                    <div className="flex gap-1.5">
-                      <button onClick={() => setShowPrestigeModal(true)} className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-[11px] font-bold text-amber-300">
-                        Prestige
-                      </button>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                    <div className="p-2 rounded-xl bg-slate-950 border border-slate-800">
-                      <div className="text-[10px] text-slate-400">HP</div>
-                      <div className="font-black text-rose-400">{char.hp}/{char.maxHp}</div>
-                    </div>
-                    <div className="p-2 rounded-xl bg-slate-950 border border-slate-800">
-                      <div className="text-[10px] text-slate-400">AC</div>
-                      <div className="font-black text-sky-400">{calculateAC()}</div>
-                    </div>
-                    <div className="p-2 rounded-xl bg-slate-950 border border-slate-800">
-                      <div className="text-[10px] text-slate-400">Gold</div>
-                      <div className="font-black text-amber-400">{char.gold} gp</div>
-                    </div>
-                  </div>
-                  {/* 5.5e XP Progress Bar */}
-                  {(() => {
-                    const lvl = char.level || 1;
-                    const currFloor = XP_TABLE[lvl - 1] || 0;
-                    const nextGoal = lvl >= 20 ? currFloor : (XP_TABLE[lvl] || 355000);
-                    const pct = lvl >= 20
-                      ? 100
-                      : Math.max(0, Math.min(100, Math.round(((char.xp - currFloor) / Math.max(1, nextGoal - currFloor)) * 100)));
-                    return (
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-[11px] font-semibold">
-                          <span className="text-slate-400">XP (5.5e)</span>
-                          <span className="text-amber-300">
-                            {lvl >= 20 ? `${char.xp.toLocaleString()} XP (MAX)` : `${(char.xp || 0).toLocaleString()} / ${nextGoal.toLocaleString()} XP`}
-                          </span>
-                        </div>
-                        <div className="h-2 w-full rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
-                          <div className="h-full bg-amber-500 transition-all" style={{ width: `${pct}%` }} />
-                        </div>
-                      </div>
-                    );
-                  })()}
-                  <div className="grid grid-cols-2 gap-2">
-                    <button onClick={shortRest} className="py-2 rounded-xl bg-slate-800 text-xs font-bold">Short Rest</button>
-                    <button onClick={longRest} className="py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Long Rest</button>
-                  </div>
-                  {SPELLCASTING_CONFIG[char.charClass]?.prepared && (
-                    <button
-                      onClick={() => setShowPrepareSpellsModal(true)}
-                      className="w-full py-2 rounded-xl bg-indigo-500/20 border border-indigo-500/50 text-indigo-200 font-bold text-xs"
-                    >
-                      Prepare Spells (5.5e Long Rest Swap)
-                    </button>
-                  )}
-                  {canLevelUp && (
-                    <button onClick={openLevelUpScreen} className="w-full py-2 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs">
-                      Level Up to {char.level + 1}!
-                    </button>
-                  )}
-                </div>
-
-                {/* Ability Scores (Tap to Auto-Roll d20 + Modifier) */}
-                <div className="grid grid-cols-3 gap-2">
-                  {ABILITY_META.map(ab => {
-                    const score = char.stats?.[ab.key] || 10;
-                    const mod = calcMod(score);
-                    return (
-                      <button
-                        key={ab.key}
-                        onClick={() => performRoll(20, `${ab.label} Check`, mod, diceMode)}
-                        className="p-2.5 rounded-2xl bg-slate-900 border border-slate-800 hover:border-amber-500/50 text-center transition"
-                      >
-                        <div className="text-[10px] font-bold text-slate-400">{ab.label}</div>
-                        <div className="text-lg font-black text-amber-400">{score}</div>
-                        <div className="text-xs font-bold text-slate-300">{formatMod(mod)}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Saving Throws & Quick Dice (Replaces separate Dice tab) */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="text-xs font-black text-amber-400 uppercase">Saving Throws &amp; Quick Dice</div>
-                    <div className="flex gap-1">
-                      {['normal', 'adv', 'dis'].map(m => (
-                        <button
-                          key={m}
-                          onClick={() => setDiceMode(m)}
-                          className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase ${
-                            diceMode === m ? 'bg-amber-500 text-slate-950' : 'bg-slate-950 border border-slate-800 text-slate-400'
-                          }`}
-                        >
-                          {m}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {ABILITY_META.map(ab => {
-                      const isProf = (classInfo.saves || '').includes(ab.label);
-                      const mod = calcMod(char.stats?.[ab.key] || 10) + (isProf ? profBonus : 0);
-                      return (
-                        <button
-                          key={`save-${ab.key}`}
-                          onClick={() => performRoll(20, `${ab.label} Save`, mod, diceMode)}
-                          className={`py-2 px-2 rounded-xl border text-xs font-bold flex items-center justify-between ${
-                            isProf
-                              ? 'bg-amber-500/15 border-amber-500/50 text-amber-200'
-                              : 'bg-slate-950 border-slate-800 text-slate-300'
-                          }`}
-                        >
-                          <span>{ab.label}</span>
-                          <span>{formatMod(mod)}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="grid grid-cols-6 gap-1.5">
-                    {[4, 6, 8, 10, 12, 20].map(sides => (
-                      <button
-                        key={`qd-${sides}`}
-                        onClick={() => performRoll(sides, `d${sides} Roll`, Number(diceMod) || 0, diceMode)}
-                        className="py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 font-black text-amber-400 text-xs"
-                      >
-                        d{sides}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Selected Perks & Feats (Locked) */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
-                  <div className="text-xs font-black text-amber-400 uppercase">Active Perks, Subclass &amp; Weapon Traits</div>
-
-                  {/* Subclass Perks */}
-                  {(() => {
-                    const clsLevels = getClassLevelsMap(char);
-                    const subEntries = Object.entries(char.subclasses || {}).filter(([, name]) => name);
-                    if (char.subclass && subEntries.length === 0) {
-                      subEntries.push([char.charClass || 'Fighter', char.subclass]);
-                    }
-                    if (subEntries.length === 0) return null;
-                    return (
-                      <div className="space-y-1.5">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-purple-300">Subclass Perks</div>
-                        {subEntries.map(([cls, subName]) => {
-                          const subObj = (CLASSES_DB[cls]?.subclasses || []).find(s => s.name === subName);
-                          return (
-                            <details key={`sub-${cls}-${subName}`} className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/30 text-xs">
-                              <summary className="font-bold text-purple-200 cursor-pointer">
-                                {subName} <span className="text-[10px] opacity-75">({cls} Lv.{clsLevels[cls] || char.level})</span>
-                              </summary>
-                              <div className="mt-1.5 text-[11px] text-slate-300">{subObj?.desc || 'Unlocked subclass specialization.'}</div>
-                            </details>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
-
-                  {/* Class Features */}
-                  {(() => {
-                    const clsLevels = getClassLevelsMap(char);
-                    const clsLevel = clsLevels[char.charClass] || char.level || 1;
-                    const detailed = (CLASS_FEATURES_DETAILED[char.charClass] || []).filter(f => clsLevel >= f.lvl);
-                    const needsStyle = ['Fighter', 'Paladin', 'Ranger'].includes(char.charClass);
-                    return (
-                      <div className="space-y-1.5">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
-                          {char.charClass} Class Features (Lv.{clsLevel})
-                        </div>
-                        {needsStyle && (
-                          <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs space-y-1.5">
-                            <div className="font-bold text-amber-300 flex items-center justify-between">
-                              <span>Fighting Style</span>
-                              <span className="text-[10px] text-amber-200">
-                                {char.fightingStyle ? `${char.fightingStyle} (Locked)` : 'Not Chosen'}
-                              </span>
-                            </div>
-                            {!char.fightingStyle ? (
-                              <select
-                                value=""
-                                onChange={e => {
-                                  const style = e.target.value;
-                                  if (!style) return;
-                                  setCampaign(prev => ({
-                                    ...prev,
-                                    character: { ...prev.character, fightingStyle: style }
-                                  }));
-                                  showToast(`Locked Fighting Style: ${style}`);
-                                }}
-                                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
-                              >
-                                <option value="">-- Choose &amp; Lock Fighting Style --</option>
-                                {FIGHTING_STYLES.map(fs => (
-                                  <option key={fs.name} value={fs.name}>{fs.name} — {fs.desc}</option>
-                                ))}
-                              </select>
-                            ) : (
-                              <div className="text-[11px] text-slate-300">
-                                {FIGHTING_STYLES.find(fs => fs.name === char.fightingStyle)?.desc}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                        {char.charClass === 'Rogue' && (char.rogueExpertise || []).length > 0 && (
-                          <div className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/40 text-xs space-y-1">
-                            <div className="font-bold text-sky-300">Rogue Expertise (2× Proficiency Bonus)</div>
-                            <div className="flex flex-wrap gap-1.5 pt-0.5">
-                              {(char.rogueExpertise || []).map(sk => (
-                                <span key={sk} className="px-2 py-0.5 rounded-md bg-slate-950 border border-sky-500/40 text-sky-200 text-[11px] font-semibold">
-                                  {sk} (+{profBonus * 2} Prof)
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                        {char.charClass === 'Cleric' && char.divineOrder && (
-                          <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs space-y-0.5">
-                            <div className="font-bold text-amber-300">Divine Order: {char.divineOrder}</div>
-                            <div className="text-[11px] text-slate-300">
-                              {DIVINE_ORDERS.find(o => o.name === char.divineOrder)?.desc}
-                            </div>
-                          </div>
-                        )}
-                        {char.charClass === 'Druid' && char.primalOrder && (
-                          <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/40 text-xs space-y-0.5">
-                            <div className="font-bold text-emerald-300">Primal Order: {char.primalOrder}</div>
-                            <div className="text-[11px] text-slate-300">
-                              {PRIMAL_ORDERS.find(o => o.name === char.primalOrder)?.desc}
-                            </div>
-                          </div>
-                        )}
-                        {char.charClass === 'Warlock' && char.invocation && (
-                          <div className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/40 text-xs space-y-0.5">
-                            <div className="font-bold text-purple-300">Eldritch Invocation: {char.invocation}</div>
-                            <div className="text-[11px] text-slate-300">
-                              {ELDRITCH_INVOCATIONS_LV1.find(i => i.name === char.invocation)?.desc}
-                            </div>
-                          </div>
-                        )}
-                        {((char.cantrips || []).length > 0 || (char.spells || []).length > 0) && (
-                          <div className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/40 text-xs space-y-1.5">
-                            {(char.cantrips || []).length > 0 && (
-                              <div>
-                                <div className="text-[10px] font-bold uppercase text-indigo-300 mb-1">Cantrips</div>
-                                <div className="flex flex-wrap gap-1">
-                                  {(char.cantrips || []).map(c => (
-                                    <span key={c} className="px-2 py-0.5 rounded-md bg-slate-950 border border-indigo-500/30 text-indigo-200 text-[10px] font-semibold">
-                                      {c}
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                            {(char.spells || []).length > 0 && (
-                              <div>
-                                <div className="text-[10px] font-bold uppercase text-indigo-300 mb-1">1st-Level Spells</div>
-                                <div className="flex flex-wrap gap-1">
-                                  {(char.spells || []).map(sp => (
-                                    <span key={sp} className="px-2 py-0.5 rounded-md bg-slate-950 border border-amber-500/30 text-amber-200 text-[10px] font-semibold">
-                                      {sp}
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                        {detailed.length > 0 ? (
-                          detailed.map(feat => (
-                            <details key={`cf-${feat.name}`} className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs">
-                              <summary className="font-bold text-sky-200 cursor-pointer">
-                                {feat.name} <span className="text-[10px] opacity-75">(Lv.{feat.lvl})</span>
-                              </summary>
-                              <div className="mt-1.5 text-[11px] text-slate-300">{feat.desc}</div>
-                            </details>
-                          ))
-                        ) : classInfo?.features ? (
-                          <details className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs">
-                            <summary className="font-bold text-sky-200 cursor-pointer">{char.charClass} Core Features</summary>
-                            <div className="mt-1.5 text-[11px] text-slate-300">{classInfo.features}</div>
-                          </details>
-                        ) : null}
-                      </div>
-                    );
-                  })()}
-
-                  {/* Subclass Perks (Expanded Detailed Traits) */}
-                  {(() => {
-                    const clsLevels = getClassLevelsMap(char);
-                    const subEntries = Object.entries(char.subclasses || {}).filter(([, name]) => name);
-                    if (char.subclass && subEntries.length === 0) {
-                      subEntries.push([char.charClass || 'Fighter', char.subclass]);
-                    }
-                    if (subEntries.length === 0) return null;
-                    return (
-                      <div className="space-y-1.5">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-purple-300">Subclass Traits</div>
-                        {subEntries.map(([cls, subName]) => {
-                          const lvl = clsLevels[cls] || char.level || 1;
-                          const detailedSub = (SUBCLASS_FEATURES_DETAILED[subName] || []).filter(f => lvl >= f.lvl);
-                          if (detailedSub.length === 0) return null;
-                          return detailedSub.map(sf => (
-                            <details key={`sf-${subName}-${sf.name}`} className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/30 text-xs">
-                              <summary className="font-bold text-purple-200 cursor-pointer">
-                                {sf.name} <span className="text-[10px] opacity-75">({subName} Lv.{sf.lvl})</span>
-                              </summary>
-                              <div className="mt-1.5 text-[11px] text-slate-300">{sf.desc}</div>
-                            </details>
-                          ));
-                        })}
-                      </div>
-                    );
-                  })()}
-
-                  {/* Equipped Weapon Traits (Reach & Masteries) */}
-                  {(() => {
-                    const eqWeapons = (char.inventory || []).filter(i => i.equipped && i.category === 'Weapon');
-                    if (eqWeapons.length === 0) return null;
-                    return (
-                      <div className="space-y-1.5">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">Weapon Traits &amp; Masteries</div>
-                        {eqWeapons.map(w => {
-                          const hasReach = (w.name || '').toLowerCase().includes('reach') || /halberd|glaive|pike|lance/.test((w.name || '').toLowerCase());
-                          return (
-                            <details key={`wp-${w.id}`} className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs">
-                              <summary className="font-bold text-emerald-200 cursor-pointer">
-                                {w.name}{hasReach ? ' • Reach 10 ft' : ''}
-                              </summary>
-                              <div className="mt-1.5 text-[11px] text-slate-300 space-y-1">
-                                {w.dmg && <div><strong>Damage:</strong> {w.dmg}</div>}
-                                {hasReach && <div><strong>Reach:</strong> Adds +5 ft to your melee attack range (10 ft total).</div>}
-                                {w.mastery && <div><strong>Mastery:</strong> {w.mastery}</div>}
-                              </div>
-                            </details>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
-
-                  {/* Feats */}
-                  <div className="space-y-1.5">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">Feats</div>
-                    {(char.feats || []).length === 0 ? (
-                      <p className="text-xs text-slate-500">No feats selected yet. Unlock feats at Lv.4, 8, 12, 16.</p>
-                    ) : (
-                      (char.feats || []).map(fid => {
-                        const f = FEATS_DB.find(x => x.id === fid);
-                        return f ? (
-                          <details key={fid} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs">
-                            <summary className="font-bold text-amber-300 cursor-pointer">{f.name}</summary>
-                            <div className="mt-1.5 text-[11px] text-slate-300">{f.bonus}</div>
-                          </details>
-                        ) : null;
-                      })
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {sheetSubTab === 'spellbook' && (
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="text-xs font-black text-indigo-300 uppercase">Spellbook</div>
-                  {SPELLCASTING_CONFIG[char.charClass]?.prepared && (
+                {/* Mode Toggle */}
+                <div className="flex items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-2xl p-2.5">
+                  <div className="flex gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setShowPrepareSpellsModal(true)}
-                      className="px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-500/40 text-[10px] font-bold text-indigo-200"
-                    >
-                      Prepare / Swap
-                    </button>
-                  )}
-                </div>
-
-                {(char.cantrips || []).length === 0 && (char.spells || []).length === 0 ? (
-                  <p className="text-xs text-slate-400 text-center py-6">
-                    No spells acquired yet. Spellcasters select cantrips and 1st-level spells during Character Creation or Level Up.
-                  </p>
-                ) : (
-                  <div className="space-y-3">
-                    {(char.cantrips || []).length > 0 && (
-                      <div className="space-y-1.5">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-300">
-                          Cantrips ({(char.cantrips || []).length})
-                        </div>
-                        {(char.cantrips || []).map(c => (
-                          <details key={`sb-c-${c}`} className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-xs">
-                            <summary className="font-bold text-indigo-200 cursor-pointer">{c}</summary>
-                            <div className="mt-1.5 text-[11px] text-slate-300">
-                              {SPELL_DESCS[c] || 'At-will cantrip.'}
-                            </div>
-                          </details>
-                        ))}
-                      </div>
-                    )}
-
-                    {(char.spells || []).length > 0 && (
-                      <div className="space-y-1.5">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                          1st-Level Spells ({(char.spells || []).length})
-                        </div>
-                        {(char.spells || []).map(sp => (
-                          <details key={`sb-s-${sp}`} className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs">
-                            <summary className="font-bold text-amber-200 cursor-pointer">{sp}</summary>
-                            <div className="mt-1.5 text-[11px] text-slate-300">
-                              {SPELL_DESCS[sp] || '1st-level spell.'}
-                            </div>
-                          </details>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {sheetSubTab === 'achievements' && (
-              <div className="space-y-3">
-                <div className="flex gap-1.5 overflow-x-auto pb-1">
-                  {ACHIEVEMENT_CATEGORIES.map(cat => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setAchCategory(cat)}
-                      className={`px-3 py-1 rounded-xl text-[11px] font-bold whitespace-nowrap shrink-0 transition ${
-                        achCategory === cat ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 border border-slate-800 text-slate-400'
+                      onClick={() => setMapMode('world')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
+                        mapMode === 'world' ? 'bg-amber-500 text-slate-950' : 'bg-slate-950 border border-slate-800 text-slate-400'
                       }`}
                     >
-                      {cat}
+                      World Overview
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      onClick={() => setMapMode('battle')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
+                        mapMode === 'battle' ? 'bg-rose-500 text-white' : 'bg-slate-950 border border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      12×12 Battle Grid
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTurnMoveUsed(0)}
+                    className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-[10px] font-bold text-emerald-300"
+                  >
+                    Reset Move ({moveRemainingFt} ft)
+                  </button>
                 </div>
-                <div className="space-y-2">
-                  {filteredAchievements.map(a => {
-                    const isOpen = expandedAchId === a.id;
-                    return (
-                      <button
-                        key={a.id}
-                        type="button"
-                        onClick={() => setExpandedAchId(isOpen ? null : a.id)}
-                        className={`w-full text-left p-3 rounded-2xl border transition ${
-                          a.isMax
-                            ? 'bg-emerald-500/10 border-emerald-500/50'
-                            : a.unlocked
-                            ? 'bg-amber-500/10 border-amber-500/40'
-                            : 'bg-slate-900 border-slate-800'
-                        }`}
+
+                {mapMode === 'world' ? (
+                  <div className="space-y-3 text-xs">
+                    {/* Current Location Card */}
+                    <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-4 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
+                          Current Location
+                        </span>
+                        <span className="text-[10px] text-slate-400">{currentChapter}</span>
+                      </div>
+                      <div className="text-base font-black text-slate-100">
+                        {currentLocation.name}
+                      </div>
+                      <p className="text-slate-300 leading-relaxed">
+                        {currentLocation.desc}
+                      </p>
+                    </div>
+
+                    {/* Interactive Journey Trail */}
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="font-black text-amber-400 uppercase text-[11px]">
+                          Journey Trail ({discoveredLocations.length} Discovered)
+                        </div>
+                        <span className="text-[10px] text-slate-500">Tap a stop</span>
+                      </div>
+                      <div className="flex items-center gap-1 overflow-x-auto pb-2">
+                        {discoveredLocations.map((loc, idx) => {
+                          const isCurrent = loc.name === currentLocation.name;
+                          const isSelected = selectedLocationIdx === idx;
+                          return (
+                            <React.Fragment key={`${loc.name}-${idx}`}>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedLocationIdx(idx)}
+                                className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold whitespace-nowrap shrink-0 transition ${
+                                  isSelected
+                                    ? 'bg-amber-500 text-slate-950 border-amber-400'
+                                    : isCurrent
+                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
+                                    : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600'
+                                }`}
+                              >
+                                {isCurrent ? '📍 ' : '• '}
+                                {loc.name}
+                              </button>
+                              {idx < discoveredLocations.length - 1 && (
+                                <span className="text-slate-600 font-bold shrink-0">→</span>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+                      {discoveredLocations[selectedLocationIdx] && (
+                        <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-300">
+                          <strong className="text-amber-300">
+                            {discoveredLocations[selectedLocationIdx].name}:
+                          </strong>{' '}
+                          {discoveredLocations[selectedLocationIdx].desc}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Custom Pins */}
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                      <div className="font-bold text-slate-300 text-[11px] uppercase">Custom Pins</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {mapPins.map((pin, idx) => (
+                          <span key={`${pin}-${idx}`} className="px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-semibold flex items-center gap-1.5">
+                            📌 {pin}
+                            <button
+                              type="button"
+                              onClick={() => setMapPins(prev => prev.filter((_, i) => i !== idx))}
+                              className="text-slate-500 hover:text-rose-400"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          value={newPin}
+                          onChange={e => setNewPin(e.target.value)}
+                          placeholder="Add landmark or note..."
+                          className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!newPin.trim()) return;
+                            setMapPins(prev => [...prev, newPin.trim()]);
+                            setNewPin('');
+                          }}
+                          className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
+                        >
+                          Pin
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 space-y-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-300 font-semibold">
+                        Tap any square to move <strong>{char.name}</strong> (5 ft/sq)
+                      </span>
+                      <span className={`font-bold ${inBattle ? 'text-rose-400' : 'text-slate-400'}`}>
+                        {inBattle ? 'In Combat' : 'Exploration'}
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto pb-1">
+                      <div
+                        className="grid gap-0.5 mx-auto"
+                        style={{ gridTemplateColumns: `repeat(${MAP_SIZE}, minmax(26px, 1fr))`, minWidth: '320px' }}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold text-slate-100 truncate">
-                              {a.isMax ? '🏆 ' : a.unlocked ? '★ ' : '○ '}
-                              {a.title}
-                            </div>
-                            <div className="text-[11px] text-slate-400">{a.desc}</div>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <div className="text-[11px] font-black text-amber-400">
-                              Tier {a.tier}/{a.maxTier}
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              {a.current}/{a.nextTarget}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="mt-2 h-1.5 w-full rounded-full bg-slate-950 overflow-hidden">
-                          <div
-                            className={`h-full transition-all ${a.isMax ? 'bg-emerald-400' : 'bg-amber-500'}`}
-                            style={{ width: `${a.progressPct}%` }}
-                          />
-                        </div>
-                        {isOpen && (
-                          <div className="mt-2.5 pt-2 border-t border-slate-800 text-[11px] text-slate-300 space-y-1">
-                            <div><strong>Category:</strong> {a.category}</div>
-                            <div>
-                              <strong>Tier Milestones:</strong>{' '}
-                              {a.tiers.map((t, i) => (
-                                <span
-                                  key={t}
-                                  className={`inline-block mr-1.5 px-1.5 py-0.5 rounded ${
-                                    a.current >= t ? 'bg-emerald-500/20 text-emerald-300 font-bold' : 'bg-slate-950 text-slate-500'
-                                  }`}
-                                >
-                                  {t}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+                        {Array.from({ length: MAP_SIZE * MAP_SIZE }, (_, idx) => {
+                          const x = idx % MAP_SIZE;
+                          const y = Math.floor(idx / MAP_SIZE);
+                          const tok = mapTokens.find(t => t.x === x && t.y === y);
+                          return (
+                            <button
+                              key={`${x}-${y}`}
+                              type="button"
+                              onClick={() => tryMoveHeroTo(x, y)}
+                              className={`aspect-square rounded flex items-center justify-center text-[10px] font-black border transition ${
+                                tok?.type === 'hero'
+                                  ? 'bg-amber-500 text-slate-950 border-amber-300'
+                                  : tok?.type === 'ally'
+                                  ? 'bg-sky-500/80 text-white border-sky-300'
+                                  : tok?.type === 'enemy'
+                                  ? 'bg-rose-600/80 text-white border-rose-400'
+                                  : tok?.type === 'terrain'
+                                  ? 'bg-slate-700 border-slate-600'
+                                  : 'bg-slate-950 border-slate-800/80 hover:border-amber-500/50'
+                              }`}
+                              title={tok ? `${tok.name} (${x + 1},${y + 1})` : `Square (${x + 1},${y + 1})`}
+                            >
+                              {tok ? tok.label : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-3 text-[10px] text-slate-400 pt-1">
+                      <span><strong className="text-amber-400">H</strong> = You</span>
+                      <span><strong className="text-sky-400">A</strong> = Ally</span>
+                      <span><strong className="text-rose-400">E1/E2</strong> = Foes</span>
+                      <span>🪨 = Cover</span>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
