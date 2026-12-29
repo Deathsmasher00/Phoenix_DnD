@@ -830,7 +830,29 @@ const getProfBonus = (level) => Math.ceil((level || 1) / 4) + 1;
 const rollDie = (sides) => Math.floor(Math.random() * sides) + 1;
 const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
-// Explicit +1 stat bonuses granted by feats (e.g., Tavern Brawler -> +1 STR & +1 CON)
+// Lightweight safe Markdown renderer for story bubbles (**bold** & *italics*)
+const renderStoryText = (text = '') => {
+  const parts = String(text).split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={idx} className="font-bold text-amber-300">{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('*') && part.endsWith('*')) {
+      return <em key={idx} className="italic text-slate-300">{part.slice(1, -1)}</em>;
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+};
+
+const getFeatStatBonuses = (featIds = []) => {
+  const bonuses = { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 };
+  featIds.forEach((id) => {
+    const keys = FEAT_STAT_BONUSES[id] || [];
+    keys.forEach((k) => { bonuses[k] += 1; });
+  });
+  return bonuses;
+};
+
 const FEAT_STAT_BONUSES = {
   actor: ['cha'],
   athlete: ['str', 'dex'],
@@ -842,6 +864,7 @@ const FEAT_STAT_BONUSES = {
   linguist: ['int'],
   moderately_armored: ['str', 'dex'],
   observant: ['int', 'wis'],
+  resilient: ['str', 'dex', 'con', 'int', 'wis', 'cha'],
   tavern_brawler: ['str', 'con'],
   weapon_master: ['str', 'dex'],
   dragon_fear: ['str', 'con', 'cha'],
@@ -861,6 +884,7 @@ const FEAT_STAT_BONUSES = {
   gunner: ['dex'],
   piercer: ['str', 'dex'],
   shadow_touched: ['int', 'wis', 'cha'],
+  skill_expert: ['str', 'dex', 'con', 'int', 'wis', 'cha'],
   slasher: ['str', 'dex'],
   telekinetic: ['int', 'wis', 'cha'],
   telepathic: ['int', 'wis', 'cha'],
@@ -871,18 +895,94 @@ const FEAT_STAT_BONUSES = {
   revenant_blade: ['str', 'dex']
 };
 
-const getFeatStatBonuses = (featIds = []) => {
-  const bonuses = { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 };
-  featIds.forEach((id) => {
-    const keys = FEAT_STAT_BONUSES[id] || [];
-    keys.forEach((k) => { bonuses[k] += 1; });
-  });
-  return bonuses;
-};
+const stripHiddenTags = (text = '') =>
+  String(text)
+    .replace(/\[(HP|XP|GOLD|PET_HP):\s*[+-]?\d+\]/gi, '')
+    .replace(/\[(BATTLE_START|BATTLE_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
+    .replace(/\[(PET_ADD|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|MOVE):[^\]]+\]/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 
 // Tough grants +2 Max HP per character level (retroactive when taken later)
 const getToughHpBonus = (level = 1, featIds = []) =>
   featIds.includes('tough') ? level * 2 : 0;
+
+// 2024 D&D 5.5e Pet / Familiar / Class Companion Stat Blocks
+const PET_STATS_DB = {
+  Wolf: { hp: 11, ac: 13, speed: '40 ft', stats: { str: 12, dex: 15, con: 12, int: 3, wis: 12, cha: 6 }, atk: 'Bite +4 (2d4+2 piercing)', traits: 'Keen Hearing & Smell, Pack Tactics' },
+  Owl: { hp: 1, ac: 11, speed: '5 ft, fly 60 ft', stats: { str: 3, dex: 13, con: 8, int: 2, wis: 12, cha: 7 }, atk: 'Talons +3 (1 slashing)', traits: 'Flyby, Keen Hearing & Sight, Darkvision 120 ft' },
+  Raven: { hp: 1, ac: 12, speed: '10 ft, fly 50 ft', stats: { str: 2, dex: 14, con: 8, int: 2, wis: 12, cha: 6 }, atk: 'Beak +4 (1 piercing)', traits: 'Mimicry (simple sounds & voices)' },
+  Cat: { hp: 2, ac: 12, speed: '40 ft, climb 30 ft', stats: { str: 3, dex: 15, con: 10, int: 3, wis: 12, cha: 7 }, atk: 'Claws +0 (1 slashing)', traits: 'Keen Smell, Darkvision 60 ft' },
+  Hound: { hp: 12, ac: 12, speed: '40 ft', stats: { str: 13, dex: 14, con: 12, int: 3, wis: 12, cha: 7 }, atk: 'Bite +4 (1d6+2 piercing)', traits: 'Keen Hearing & Smell, Pack Tactics' },
+  Fox: { hp: 2, ac: 13, speed: '30 ft, burrow 5 ft', stats: { str: 2, dex: 16, con: 11, int: 3, wis: 12, cha: 6 }, atk: 'Bite +5 (1 piercing)', traits: 'Keen Hearing, Darkvision 60 ft' },
+  Imp: { hp: 10, ac: 13, speed: '20 ft, fly 40 ft', stats: { str: 6, dex: 17, con: 13, int: 11, wis: 12, cha: 14 }, atk: 'Sting +5 (1d4+3 + 3d6 poison)', traits: 'Magic Resistance, Devil’s Sight, Invisibility (Warlock)' },
+  Pseudodragon: { hp: 7, ac: 13, speed: '15 ft, fly 60 ft', stats: { str: 6, dex: 15, con: 13, int: 10, wis: 12, cha: 10 }, atk: 'Sting +4 (1d4+2 piercing)', traits: 'Keen Senses, Magic Resistance, Limited Telepathy' },
+  Sprite: { hp: 2, ac: 15, speed: '10 ft, fly 40 ft', stats: { str: 3, dex: 18, con: 10, int: 14, wis: 13, cha: 11 }, atk: 'Longsword +2 (1 slashing)', traits: 'Heart Sight, Invisibility (Warlock)' },
+  'Beast of the Land': { hp: 20, ac: 13, speed: '40 ft, climb 40 ft', stats: { str: 14, dex: 14, con: 15, int: 8, wis: 14, cha: 11 }, atk: 'Maul (1d8+2 + Prof)', traits: 'Primal Bond, Charge (Ranger Companion)' }
+};
+
+// 2024 D&D 5.5e Fighting Styles
+const FIGHTING_STYLES = [
+  { name: 'Defense', desc: '+1 bonus to AC while wearing armor.' },
+  { name: 'Dueling', desc: '+2 bonus to damage rolls when wielding a single melee weapon in one hand.' },
+  { name: 'Great Weapon Fighting', desc: 'Reroll 1s and 2s on damage dice for two-handed or versatile melee weapons.' },
+  { name: 'Archery', desc: '+2 bonus to attack rolls made with ranged weapons.' },
+  { name: 'Protection', desc: 'Use Reaction with a shield to impose Disadvantage on an attack against an adjacent ally.' },
+  { name: 'Two-Weapon Fighting', desc: 'Add your ability modifier to the damage of your off-hand attack.' },
+  { name: 'Blind Fighting', desc: 'Gain 10 ft Blindsight to perceive invisible or obscured foes.' },
+  { name: 'Interception', desc: 'Use Reaction to reduce damage dealt to an adjacent ally by 1d10 + Prof bonus.' }
+];
+
+// Detailed Class Features by Level (tap-to-expand reminders)
+const CLASS_FEATURES_DETAILED = {
+  Fighter: [
+    { lvl: 1, name: 'Fighting Style', desc: 'Choose a combat specialization (e.g., Defense, Dueling, Great Weapon Fighting) granting a permanent martial bonus.' },
+    { lvl: 1, name: 'Second Wind', desc: 'Bonus Action: Regain 1d10 + Fighter level HP. Regain uses on Short/Long Rest (2 uses at Lv.1, 3 at Lv.4).' },
+    { lvl: 1, name: 'Weapon Mastery', desc: 'Use mastery properties (Sap, Vex, Cleave, Graze, Push, Topple, Slow, Nick) with your trained weapons.' },
+    { lvl: 2, name: 'Action Surge', desc: 'Once per Short/Long Rest, take one additional Action on your turn.' },
+    { lvl: 2, name: 'Tactical Mind', desc: 'Expend a use of Second Wind to add 1d10 to a failed ability check.' },
+    { lvl: 5, name: 'Extra Attack', desc: 'Attack twice, instead of once, whenever you take the Attack action on your turn.' }
+  ],
+  Barbarian: [
+    { lvl: 1, name: 'Rage', desc: 'Bonus Action: Advantage on STR checks/saves, bonus melee damage, and Resistance to Bludgeoning/Piercing/Slashing damage.' },
+    { lvl: 1, name: 'Unarmored Defense', desc: 'While not wearing armor, your AC equals 10 + DEX mod + CON mod.' },
+    { lvl: 2, name: 'Reckless Attack', desc: 'Gain Advantage on STR melee attacks this turn, but attacks against you have Advantage.' }
+  ],
+  Rogue: [
+    { lvl: 1, name: 'Expertise', desc: 'Double your proficiency bonus for two chosen skills.' },
+    { lvl: 1, name: 'Sneak Attack', desc: 'Deal extra d6 damage once per turn when you have Advantage or an ally is adjacent to the target.' },
+    { lvl: 2, name: 'Cunning Action', desc: 'Use a Bonus Action to Dash, Disengage, or Hide.' }
+  ],
+  Wizard: [
+    { lvl: 1, name: 'Spellcasting', desc: 'Prepare and cast arcane spells from your spellbook using Intelligence.' },
+    { lvl: 1, name: 'Arcane Recovery', desc: 'Once per day during a Short Rest, recover expended spell slots totaling up to half your Wizard level.' }
+  ],
+  Paladin: [
+    { lvl: 1, name: 'Lay on Hands', desc: 'Pool of HP equal to 5 × Paladin level to heal wounds or cure poison.' },
+    { lvl: 2, name: 'Divine Smite', desc: 'On a melee hit, expend a spell slot to deal extra radiant damage (2d8 + 1d8 per slot level above 1st).' },
+    { lvl: 2, name: 'Fighting Style', desc: 'Choose a permanent martial fighting style specialization.' }
+  ],
+  Ranger: [
+    { lvl: 1, name: 'Favored Enemy', desc: 'You always have Hunter’s Mark prepared and can cast it free a number of times per Long Rest.' },
+    { lvl: 2, name: 'Fighting Style', desc: 'Choose a permanent martial fighting style specialization.' }
+  ]
+};
+
+// Detailed Subclass Features by Level
+const SUBCLASS_FEATURES_DETAILED = {
+  'Echo Knight': [
+    { lvl: 3, name: 'Manifest Echo', desc: 'Bonus Action: Magically summon a shadowy, translucent image of yourself within 15 ft (AC 14 + Prof, 1 HP). Move it up to 30 ft for free, attack from its space, or teleport to swap places with it (15 ft of movement).' },
+    { lvl: 3, name: 'Unleash Incarnation', desc: 'Whenever you take the Attack action, you can make one additional melee attack from your Echo’s position (CON mod uses per Long Rest).' },
+    { lvl: 7, name: 'Echo Avatar', desc: 'Transfer your consciousness into your Echo for up to 10 minutes, seeing and hearing through its senses up to 1,000 ft away.' }
+  ],
+  'Battle Master': [
+    { lvl: 3, name: 'Combat Superiority', desc: 'Gain 4 d8 Superiority Dice to fuel tactical maneuvers (Trip Attack, Riposte, Precision Attack, etc.) on Short/Long Rest.' }
+  ],
+  Champion: [
+    { lvl: 3, name: 'Improved Critical', desc: 'Your weapon attacks score a critical hit on a roll of 19 or 20.' },
+    { lvl: 3, name: 'Remarkable Athlete', desc: 'Advantage on Initiative rolls and Athletics checks; bonus movement after scoring a crit.' }
+  ]
+};
 
 // 2024 D&D 5.5e: Levels that grant an Ability Score Improvement (ASI) or Feat
 const isAsiLevel = (charClass, level) => {
@@ -1226,6 +1326,7 @@ export default function App() {
   const [p2Class, setP2Class] = useState('Ranger');
   const [p2Enabled, setP2Enabled] = useState(false);
   const [dialogueTone, setDialogueTone] = useState('Heroic');
+  const [narrationStyle, setNarrationStyle] = useState('Classic');
   const [tempHp, setTempHp] = useState(0);
   const [coverBonus, setCoverBonus] = useState(0);
   const [concentrating, setConcentrating] = useState(false);
@@ -1238,6 +1339,12 @@ export default function App() {
   const [builderPreviewItemId, setBuilderPreviewItemId] = useState(null);
   const [storySubTab, setStorySubTab] = useState('play'); // 'play' | 'chronicle'
   const [newHistoryEntry, setNewHistoryEntry] = useState('');
+  // Pass 3: Auto-Triggered Lorebook (Story Cards) & Pet / Familiar Slot
+  const [loreCards, setLoreCards] = useState([]);
+  const [newLoreKey, setNewLoreKey] = useState('');
+  const [newLoreText, setNewLoreText] = useState('');
+  const [pet, setPet] = useState({ name: '', type: '', hp: 0, maxHp: 0, note: '' });
+  const [compSubTab, setCompSubTab] = useState('party'); // 'party' | 'pet'
   // Dynamic World & Tactical Battle Map State
   const [inBattle, setInBattle] = useState(false);
   const [mapMode, setMapMode] = useState('world'); // 'world' | 'battle'
@@ -1294,6 +1401,9 @@ export default function App() {
 
   // Missing Core UI & Modal States
   const [inputText, setInputText] = useState('');
+  const [inputMode, setInputMode] = useState('do'); // 'do' | 'say' | 'story'
+  const [editingMsgId, setEditingMsgId] = useState(null);
+  const [editingText, setEditingText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [provider, setProvider] = useState(() => {
     try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}').provider || 'builtin'; } catch { return 'builtin'; }
@@ -1312,6 +1422,7 @@ export default function App() {
   const [levelUpAsi1, setLevelUpAsi1] = useState('str');
   const [levelUpAsi2, setLevelUpAsi2] = useState('con');
   const [levelUpFeatId, setLevelUpFeatId] = useState('');
+  const [levelUpFeatStat, setLevelUpFeatStat] = useState('');
   const [showQuickEditModal, setShowQuickEditModal] = useState(false);
   const [quickEditState, setQuickEditState] = useState(null);
   const [diceMode, setDiceMode] = useState('normal');
@@ -1350,6 +1461,20 @@ export default function App() {
       // Ignore storage quota errors gracefully
     }
   }, [provider, apiKey, ttsMode, geminiVoice, selectedDeviceVoice]);
+
+  // Populate browser / iPhone SpeechSynthesis voices
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.speechSynthesis) return;
+    const loadVoices = () => {
+      const list = window.speechSynthesis.getVoices() || [];
+      setDeviceVoices(list);
+    };
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+    return () => {
+      window.speechSynthesis.onvoiceschanged = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!campaign?.character?.rosterId) return;
@@ -1447,6 +1572,7 @@ export default function App() {
       ? equippedArmor.baseAc + Math.min(dexMod, equippedArmor.dexCap ?? 10)
       : 10 + dexMod;
     if (equippedShield) ac += equippedShield.acBonus || 2;
+    if (equippedArmor && char.fightingStyle === 'Defense') ac += 1;
     return ac + (coverBonus || 0);
   };
 
@@ -1762,6 +1888,7 @@ export default function App() {
         backstory: builder.backstory,
         hiddenOrigin: 'Story Traveler',
         feats: allBuilderFeatIds,
+        fightingStyle: ['Fighter', 'Paladin', 'Ranger'].includes(builder.charClass) ? (builder.fightingStyle || '') : '',
         level: 1,
         xp: 0,
         hp: maxHp,
@@ -1847,24 +1974,39 @@ export default function App() {
     const r2 = mode === 'normal' ? r1 : rollDie(sides);
     const chosen = mode === 'adv' ? Math.max(r1, r2) : mode === 'dis' ? Math.min(r1, r2) : r1;
     const total = chosen + bonus;
-    const rollObj = { label, sides, r1, r2, chosen, bonus, total, rolling: true };
+    const rollObj = { label, sides, r1: rollDie(sides), r2, chosen, bonus, total, rolling: true };
     setDiceOverlay(rollObj);
 
-    setTimeout(() => {
-      const finalRoll = { ...rollObj, rolling: false };
-      setDiceOverlay(finalRoll);
-      setLastRoll(finalRoll);
-      setIsRolling(false);
-      setCampaign(prev => ({
-        ...prev,
-        stats: {
-          ...prev.stats,
-          rolls: (prev.stats?.rolls || 0) + 1,
-          nat20s: (prev.stats?.nat20s || 0) + (sides === 20 && chosen === 20 ? 1 : 0),
-          nat1s: (prev.stats?.nat1s || 0) + (sides === 20 && chosen === 1 ? 1 : 0)
-        }
-      }));
-    }, 350);
+    // Realistic deceleration schedule (ms delays between each face change)
+    // Starts brisk, speeds up on the bounce, then gradually slows as it settles
+    const stepDelays = [55, 45, 40, 45, 55, 70, 90, 115, 150, 195];
+    let stepIdx = 0;
+
+    const scheduleNextTick = () => {
+      if (stepIdx < stepDelays.length) {
+        const delay = stepDelays[stepIdx++];
+        setTimeout(() => {
+          setDiceOverlay(prev => (prev && prev.rolling ? { ...prev, r1: rollDie(sides) } : prev));
+          scheduleNextTick();
+        }, delay);
+      } else {
+        const finalRoll = { label, sides, r1, r2, chosen, bonus, total, rolling: false };
+        setDiceOverlay(finalRoll);
+        setLastRoll(finalRoll);
+        setIsRolling(false);
+        setCampaign(prev => ({
+          ...prev,
+          stats: {
+            ...prev.stats,
+            rolls: (prev.stats?.rolls || 0) + 1,
+            nat20s: (prev.stats?.nat20s || 0) + (sides === 20 && chosen === 20 ? 1 : 0),
+            nat1s: (prev.stats?.nat1s || 0) + (sides === 20 && chosen === 1 ? 1 : 0)
+          }
+        }));
+      }
+    };
+
+    scheduleNextTick();
   };
 
   const rollLoot = () => {
@@ -1994,18 +2136,58 @@ export default function App() {
     showToast('Last turn undone.');
   };
 
+  const saveEditedMessage = (msgId) => {
+    if (!editingText.trim()) return;
+    setCampaign(prev => ({
+      ...prev,
+      messages: prev.messages.map(m => (m.id === msgId ? { ...m, text: editingText.trim() } : m))
+    }));
+    setEditingMsgId(null);
+    setEditingText('');
+    showToast('Message updated.');
+  };
+
+  const rewindToMessage = (msgId) => {
+    setCampaign(prev => {
+      const idx = prev.messages.findIndex(m => m.id === msgId);
+      if (idx < 0) return prev;
+      return { ...prev, messages: prev.messages.slice(0, idx + 1) };
+    });
+    showToast('Rewound story to this turn.');
+  };
+
+  const retryLastTurn = () => {
+    const msgs = campaign.messages || [];
+    const lastUserIdx = [...msgs].reverse().findIndex(m => m.role === 'user');
+    if (lastUserIdx < 0) return;
+    const realIdx = msgs.length - 1 - lastUserIdx;
+    const lastUserText = msgs[realIdx].text;
+    setCampaign(prev => ({ ...prev, messages: prev.messages.slice(0, realIdx) }));
+    sendStoryMessage(lastUserText);
+  };
   const openQuickEdit = () => {
-    setQuickEditState({ name: char.name, level: char.level, hp: char.hp, gold: char.gold });
+    setQuickEditState({
+      name: char.name || '',
+      level: char.level || 1,
+      xp: char.xp || 0,
+      hp: char.hp || 0,
+      gold: char.gold || 0
+    });
     setShowQuickEditModal(true);
   };
   const saveQuickEdit = (e) => {
     e.preventDefault();
+    const newLevel = Math.max(1, Math.min(20, Number(quickEditState.level) || char.level));
+    const minXpForLevel = XP_TABLE[newLevel - 1] || 0;
+    const rawXp = Math.max(0, Number(quickEditState.xp) ?? char.xp);
+    const syncedXp = newLevel > char.level && rawXp < minXpForLevel ? minXpForLevel : rawXp;
     setCampaign(prev => ({
       ...prev,
       character: {
         ...prev.character,
         name: quickEditState.name || prev.character.name,
-        level: Math.max(1, Number(quickEditState.level) || prev.character.level),
+        level: newLevel,
+        xp: syncedXp,
         hp: Math.max(0, Number(quickEditState.hp) || prev.character.hp),
         gold: Math.max(0, Number(quickEditState.gold) || prev.character.gold)
       }
@@ -2022,6 +2204,7 @@ export default function App() {
     setLevelUpAsi1('str');
     setLevelUpAsi2('con');
     setLevelUpFeatId('');
+    setLevelUpFeatStat('');
     setShowLevelUpModal(true);
   };
   const confirmLevelUp = (e) => {
@@ -2054,12 +2237,11 @@ export default function App() {
         if (!nextFeats.includes(levelUpFeatId)) {
           nextFeats = [...nextFeats, levelUpFeatId];
         }
-        const fBonuses = getFeatStatBonuses([levelUpFeatId]);
-        Object.keys(fBonuses).forEach((k) => {
-          if (fBonuses[k] > 0) {
-            nextStats[k] = Math.min(20, (nextStats[k] || 10) + fBonuses[k]);
-          }
-        });
+        const featChoices = FEAT_STAT_BONUSES[levelUpFeatId] || [];
+        if (featChoices.length > 0) {
+          const chosenStat = featChoices.includes(levelUpFeatStat) ? levelUpFeatStat : featChoices[0];
+          nextStats[chosenStat] = Math.min(20, (nextStats[chosenStat] || 10) + 1);
+        }
         pickedFeatName = FEATS_DB.find(f => f.id === levelUpFeatId)?.name || levelUpFeatId;
       }
     }
@@ -2165,6 +2347,14 @@ export default function App() {
         return f ? `${f.name} (${f.bonus})` : id;
       })
       .join(', ');
+    const recentText = (campaign.messages || []).slice(-3).map(m => m.text).join(' ').toLowerCase();
+    const triggeredLore = loreCards.filter(card => card.keyword && recentText.includes(card.keyword.toLowerCase()));
+    const loreBlock = triggeredLore.length > 0
+      ? `\nTRIGGERED LOREBOOK CARDS (KEEP CONSISTENT):\n${triggeredLore.map(c => `- ${c.keyword}: ${c.text}`).join('\n')}`
+      : '';
+    const petLine = pet.name
+      ? `\nActive Pet/Familiar/Companion: ${pet.name} (${pet.type}, HP ${pet.hp}/${pet.maxHp})${pet.note ? ` — ${pet.note}` : ''}.`
+      : '';
     return `You are the Dungeon Master for Phoenix D&D, faithfully running the canonical novel "${campaign.title}" using the **2024 D&D 5.5e ruleset** across the board.
 STRICT 5.5E RULESET:
 - Apply 2024 D&D 5.5e rules strictly: Weapon Masteries (Sap, Vex, Graze, Topple, Push, Cleave, Nick, Slow), Origin Feats at Lv.1 (General Feats unlock at Lv.4+), updated Exhaustion (-2 per level), and Short/Long Rest recovery.
@@ -2177,17 +2367,19 @@ Active Companions: ${compNames || currentPack.guide}.
 ${p2Enabled ? `Co-op Player 2 (Spouse/Ally): ${p2Name} (${p2Class}) is actively traveling with ${char.name}! Address both players.` : ''}
 Active Quests: ${(campaign.quests || []).join('; ') || 'Follow the canonical plot'}.
 Tone: ${currentPack.tone} | Player Dialogue Tone: ${dialogueTone}.
+DM Narration Style: ${narrationStyle} (${narrationStyle === 'Cinematic' ? 'vivid sensory drama, movie-like pacing' : narrationStyle === 'Literary' ? 'rich prose, evocative novel-like descriptions' : narrationStyle === 'Concise' ? 'punchy, fast-moving 1-2 short paragraphs' : 'balanced classic tabletop D&D storytelling'}).
 LOCKED CHRONICLE HISTORY (ANTI-HALLUCINATION ANCHOR):
 ${(campaign.history || []).slice(0, 6).map(h => `- ${h}`).join('\n')}
 LOCKED PLAYER STATE:
 - Hero: ${char.name}, Level ${char.level} ${char.ancestry} ${char.charClass}${char.subclass ? ` (${char.subclass})` : ''}
 - Background: ${char.background || 'Adventurer'} (${BACKGROUND_PERKS[char.background] || 'Custom perk'}) | Alignment: ${char.alignment || 'Neutral'}
+- Fighting Style: ${char.fightingStyle ? `${char.fightingStyle} (${FIGHTING_STYLES.find(f => f.name === char.fightingStyle)?.desc || ''})` : 'None'}
 - Active Perks/Feats: ${activeFeatNames || 'None'}
 - SECRET HIDDEN ORIGIN: ${char.hiddenOrigin || 'Story Traveler'} (Keep this strictly SECRET from NPCs and characters in the story! They do not know the hero came from outside the book.)
 ${char.appearance ? `- Appearance: ${char.appearance}\n` : ''}${char.backstory ? `- Backstory/Origin: ${char.backstory}\n` : ''}- HP: ${char.hp}/${char.maxHp}${tempHp > 0 ? ` (+${tempHp} Temp HP)` : ''} | AC: ${calculateAC()} | Gold: ${char.gold} gp | XP: ${char.xp}
 - Equipped & Carried Gear: ${gearNames || 'None'}
 - Tactical Map (${mapMode === 'battle' ? 'Zoomed Battle Grid, 5ft/sq' : 'World Overview'}): ${char.name} at (${heroTok.x + 1},${heroTok.y + 1}); ${mapSummary}
-${currentPack.gearMask ? `WORLD-FITTING GEAR MASKING RULE:\n- ${currentPack.gearMask}\n` : ''}Keep responses vivid, concise (2-3 paragraphs), and end with a clear prompt or dice check request.
+${currentPack.gearMask ? `WORLD-FITTING GEAR MASKING RULE:\n- ${currentPack.gearMask}\n` : ''}Keep responses vivid, concise (2-3 paragraphs), and end with a clear prompt or dice check request.${petLine}${loreBlock}
 PACING (TOKEN-SAVER): Resolve minor actions smoothly in one punchy beat instead of dragging out small back-and-forths, and offer 2-3 clear choices when appropriate.
 TACTICAL BATTLE & INITIATIVE RULES (5.5e):
 - When a fight starts, ambushes, or is initiated, include [BATTLE_START] in your reply.
@@ -2197,6 +2389,9 @@ TACTICAL BATTLE & INITIATIVE RULES (5.5e):
 COMPANION BALANCE & TRADE RULES:
 - Companions have extra plot-armor HP so they aren't easily killed early, but they MUST act in support/flanking roles at the player's level—NEVER overshadow or one-shot encounters.
 - If the player gives or trades an item/gold with a companion, include [COMP_GEAR_ADD: CompanionName | ItemName], [COMP_GEAR_REMOVE: CompanionName | ItemName], or [COMP_GOLD: CompanionName | +/-amount].
+AUTO-SHEET SYNC RULES:
+- Whenever the player takes damage, heals, earns XP, or gains/spends gold, include the exact tags: [HP: -6] (or +6), [XP: +100], [GOLD: +25] (or -10) so the app updates their character sheet automatically.
+- PETS, FAMILIARS & CLASS COMPANIONS: If the player buys, tames, or summons a pet/familiar/animal companion (e.g., Find Familiar, Ranger Beast Master, Warlock Pact of the Chain), emit [PET_ADD: Name | Type] (e.g., [PET_ADD: Fang | Wolf] or [PET_ADD: Pip | Imp]). To damage/heal it emit [PET_HP: -4] or [PET_HP: +4]. To dismiss/lose it emit [PET_REMOVE].
 UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${char.name}'s class (${char.charClass}), ancestry (${char.ancestry}), backstory, and past choices—introduce fresh encounters, personal dialogue, and dynamic side-moments while still keeping the novel's core canonical plot, locations, and major outcomes faithful.`;
   };
 
@@ -2205,7 +2400,14 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
     if (!rawText || isSending) return;
     autoMoveHeroFromText(rawText);
     const speakerPrefix = p2Enabled ? (activeSpeaker === 'p2' ? `[${p2Name}]: ` : `[${char.name}]: `) : '';
-    const text = rawText.startsWith('[Dice Roll') ? rawText : `${speakerPrefix}${rawText}`;
+    const modeFormatted = rawText.startsWith('[Dice Roll')
+      ? rawText
+      : inputMode === 'say'
+        ? `says: "${rawText}"`
+        : inputMode === 'story'
+          ? `[Story] ${rawText}`
+          : rawText;
+    const text = rawText.startsWith('[Dice Roll') ? rawText : `${speakerPrefix}${modeFormatted}`;
     const userMsg = { id: `u-${Date.now()}`, role: 'user', text };
     const updatedMsgs = [...campaign.messages, userMsg];
     setCampaign(prev => ({ ...prev, messages: updatedMsgs, updatedAt: new Date().toISOString() }));
@@ -2315,6 +2517,45 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         showToast('A merchant is now available in the Gear tab!');
       } else if (reply.includes('[SHOP_CLOSE]')) {
         setShopOpen(false);
+      }
+      const hpTag = reply.match(/\[HP:\s*([+-]?\d+)\]/i);
+      const xpTag = reply.match(/\[XP:\s*([+-]?\d+)\]/i);
+      const goldTag = reply.match(/\[GOLD:\s*([+-]?\d+)\]/i);
+      if (hpTag || xpTag || goldTag) {
+        const hpDelta = hpTag ? Number(hpTag[1]) : 0;
+        const xpDelta = xpTag ? Number(xpTag[1]) : 0;
+        const goldDelta = goldTag ? Number(goldTag[1]) : 0;
+        setCampaign(prev => ({
+          ...prev,
+          character: {
+            ...prev.character,
+            hp: Math.max(0, Math.min(prev.character.maxHp, (prev.character.hp || 0) + hpDelta)),
+            xp: Math.max(0, (prev.character.xp || 0) + xpDelta),
+            gold: Math.max(0, (prev.character.gold || 0) + goldDelta)
+          }
+        }));
+        const parts = [];
+        if (hpDelta) parts.push(`HP ${hpDelta > 0 ? '+' : ''}${hpDelta}`);
+        if (xpDelta) parts.push(`XP ${xpDelta > 0 ? '+' : ''}${xpDelta}`);
+        if (goldDelta) parts.push(`Gold ${goldDelta > 0 ? '+' : ''}${goldDelta} gp`);
+        if (parts.length) showToast(`Auto-updated: ${parts.join(', ')}`);
+      }
+      const petAddMatch = reply.match(/\[PET_ADD:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/i);
+      const petHpMatch = reply.match(/\[PET_HP:\s*([+-]?\d+)\]/i);
+      if (petAddMatch) {
+        const pName = petAddMatch[1].trim();
+        const pType = petAddMatch[2].trim();
+        const matchedKey = Object.keys(PET_STATS_DB).find(k => k.toLowerCase() === pType.toLowerCase()) || 'Wolf';
+        const base = PET_STATS_DB[matchedKey];
+        setPet({ name: pName, type: matchedKey, hp: base.hp, maxHp: base.hp, note: '' });
+        showToast(`Acquired ${pName} (${matchedKey})! Check Companions → Pet / Familiar.`);
+      } else if (petHpMatch) {
+        const d = Number(petHpMatch[1]);
+        setPet(prev => prev.name ? { ...prev, hp: Math.max(0, Math.min(prev.maxHp, prev.hp + d)) } : prev);
+      } else if (reply.includes('[PET_REMOVE]')) {
+        setPet({ name: '', type: '', hp: 0, maxHp: 0, note: '' });
+        setCompSubTab('party');
+        showToast('Pet / Familiar dismissed.');
       }
       const addGearMatches = [...reply.matchAll(/\[COMP_GEAR_ADD:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/g)];
       const remGearMatches = [...reply.matchAll(/\[COMP_GEAR_REMOVE:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/g)];
@@ -2476,6 +2717,27 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
     }));
   };
 
+  const addItemToInventory = (item) => {
+    if (!item) return;
+    setCampaign(prev => {
+      const inv = prev.character.inventory || [];
+      const existingIdx = inv.findIndex(i => i.id === item.id || i.name === item.name);
+      if (existingIdx >= 0) {
+        const nextInv = [...inv];
+        nextInv[existingIdx] = { ...nextInv[existingIdx], qty: (nextInv[existingIdx].qty || 1) + 1 };
+        return { ...prev, character: { ...prev.character, inventory: nextInv } };
+      }
+      return {
+        ...prev,
+        character: {
+          ...prev.character,
+          inventory: [...inv, { ...item, id: item.id || `item-${Date.now()}`, qty: 1, equipped: false }]
+        }
+      };
+    });
+    showToast(`Added ${item.name} to bag!`);
+  };
+
   const saveSnapshot = () => {
     const snap = {
       id: `save-${Date.now()}`,
@@ -2598,12 +2860,6 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               className="w-full py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold text-base flex items-center justify-center gap-2 transition"
             >
               <BookOpen className="w-5 h-5 text-amber-400" /> Continue: {char.name} (Lv.{char.level})
-            </button>
-            <button
-              onClick={() => { setScreen('game'); setShowPrestigeModal(true); }}
-              className="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-amber-500/30 text-amber-300 font-semibold text-sm flex items-center justify-center gap-2 transition"
-            >
-              <Award className="w-4 h-4" /> Phoenix Prestige Shrine ({prestige.points} PP)
             </button>
           </div>
         </div>
@@ -2810,6 +3066,23 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 <div className="font-bold text-amber-300">{builder.charClass} • {draftClass.role} (d{draftClass.hitDie} Hit Die)</div>
                 <div className="text-slate-400">{draftClass.desc}</div>
               </div>
+              {['Fighter', 'Paladin', 'Ranger'].includes(builder.charClass) && (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 block">
+                    Starting Fighting Style (Locks at Lv.1)
+                  </span>
+                  <select
+                    value={builder.fightingStyle || ''}
+                    onChange={e => setBuilder(b => ({ ...b, fightingStyle: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                  >
+                    <option value="">-- Choose Fighting Style --</option>
+                    {FIGHTING_STYLES.map(fs => (
+                      <option key={fs.name} value={fs.name}>{fs.name} — {fs.desc}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             {/* 3. BG3-Style Origin, Background & Appearance */}
@@ -3337,9 +3610,9 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
       {/* Header */}
       {!showFocusMode && (
-        <header className="sticky top-0 z-30 bg-slate-950/90 backdrop-blur border-b border-slate-800 px-3 py-2.5 flex items-center justify-between">
+        <header className={`sticky top-0 z-30 bg-slate-950/90 backdrop-blur border-b border-slate-800 bg-gradient-to-r ${worldTheme.glow} px-3 py-2.5 flex items-center justify-between`}>
           <div className="min-w-0">
-            <div className="text-sm font-black text-amber-400 truncate">Phoenix D&amp;D</div>
+            <div className={`text-sm font-black truncate ${worldTheme.accent}`}>Phoenix D&amp;D</div>
             <div className="text-[11px] text-slate-400 truncate">{campaign.title} • {currentChapter}</div>
           </div>
           <div className="flex items-center gap-1.5">
@@ -3443,6 +3716,15 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   <option key={t} value={t}>{t} Tone</option>
                 ))}
               </select>
+              <select
+                value={narrationStyle}
+                onChange={e => setNarrationStyle(e.target.value)}
+                className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[11px]"
+              >
+                {['Classic', 'Cinematic', 'Literary', 'Concise'].map(s => (
+                  <option key={s} value={s}>{s} Style</option>
+                ))}
+              </select>
             </div>
 
             {/* Messages */}
@@ -3474,18 +3756,68 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       : 'bg-slate-900 border border-slate-800 mr-2'
                   }`}
                 >
-                  <div>{m.text}</div>
-                  {m.role === 'assistant' && (
-                    <div className="mt-2 pt-1.5 border-t border-slate-800/80 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => readAloud(m.text)}
-                        className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-amber-300 flex items-center gap-1"
-                      >
-                        <Volume2 className="w-3 h-3" /> {isSpeaking ? 'Speaking...' : 'Read'}
-                      </button>
+                  {editingMsgId === m.id ? (
+                    <div className="space-y-2">
+                      <textarea
+                        rows={3}
+                        value={editingText}
+                        onChange={e => setEditingText(e.target.value)}
+                        className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-amber-500/50 text-xs text-slate-100"
+                      />
+                      <div className="flex gap-1.5 justify-end">
+                        <button
+                          type="button"
+                          onClick={() => saveEditedMessage(m.id)}
+                          className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-bold text-[10px]"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setEditingMsgId(null); setEditingText(''); }}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 text-[10px]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     </div>
+                  ) : (
+                    <div>{renderStoryText(stripHiddenTags(m.text))}</div>
                   )}
+                  <div className="mt-2 pt-1.5 border-t border-slate-800/80 flex flex-wrap justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => { setEditingMsgId(m.id); setEditingText(m.text); }}
+                      className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-slate-300"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => rewindToMessage(m.id)}
+                      className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-slate-300"
+                    >
+                      Rewind
+                    </button>
+                    {m.role === 'assistant' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={retryLastTurn}
+                          className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-emerald-300"
+                        >
+                          Retry
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => readAloud(m.text)}
+                          className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-amber-300 flex items-center gap-1"
+                        >
+                          <Volume2 className="w-3 h-3" /> {isSpeaking ? 'Speaking...' : 'Read'}
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               ))}
               {isSending && <div className="text-xs text-slate-400 italic px-2">The Dungeon Master is weaving the tale...</div>}
@@ -3501,24 +3833,24 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 <Dices className="w-4 h-4" /> Roll {detectedRoll.label} (1d20{formatMod(detectedRoll.mod)})
               </button>
             )}
-
-            {/* Quick-Select Action Suggestions */}
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {/* Do / Say / Story Input Mode Pills */}
+            <div className="flex gap-1.5 pt-1">
               {[
-                `Ask ${currentPack.guide.split('&')[0].trim()} what we should do next`,
-                'Inspect the area carefully for hidden clues',
-                'Scout ahead quietly from the shadows',
-                'Speak persuasively to gather local rumors',
-                'Ready my weapon and stand guard',
-                'Take a moment to check gear & rest'
-              ].map((suggestion) => (
+                { id: 'do', label: 'Do' },
+                { id: 'say', label: 'Say' },
+                { id: 'story', label: 'Story' }
+              ].map((mode) => (
                 <button
-                  key={suggestion}
+                  key={mode.id}
                   type="button"
-                  onClick={() => setInputText(suggestion)}
-                  className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-amber-500/40 text-[11px] font-semibold text-amber-200 whitespace-nowrap shrink-0 transition"
+                  onClick={() => setInputMode(mode.id)}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition ${
+                    inputMode === mode.id
+                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
                 >
-                  {suggestion}
+                  {mode.label}
                 </button>
               ))}
             </div>
@@ -3586,43 +3918,50 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   </div>
                 </div>
 
+                {/* Auto-Triggered Story Cards (Lorebook) */}
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
                   <div>
-                    <div className="text-xs font-black text-amber-400 uppercase">Anti-Hallucination Chronicle</div>
-                    <p className="text-[11px] text-slate-400">Everything logged here is locked into the AI DM’s memory on every turn.</p>
+                    <div className="text-xs font-black text-amber-400 uppercase">Lorebook Story Cards ({loreCards.length})</div>
+                    <p className="text-[11px] text-slate-400">Auto-injected into the AI prompt only when their keyword appears in the story.</p>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="grid grid-cols-1 gap-2">
                     <input
-                      value={newHistoryEntry}
-                      onChange={e => setNewHistoryEntry(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter' && newHistoryEntry.trim()) {
-                          setCampaign(prev => ({ ...prev, history: [newHistoryEntry.trim(), ...(prev.history || [])] }));
-                          setNewHistoryEntry('');
-                          showToast('Added to Chronicle memory!');
-                        }
-                      }}
-                      placeholder="Lock a key event (e.g., Met Strider in Bree)"
-                      className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                      value={newLoreKey}
+                      onChange={e => setNewLoreKey(e.target.value)}
+                      placeholder="Keyword (e.g., Bree, Strider, Voldemort)"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
                     />
-                    <button
-                      onClick={() => {
-                        if (!newHistoryEntry.trim()) return;
-                        setCampaign(prev => ({ ...prev, history: [newHistoryEntry.trim(), ...(prev.history || [])] }));
-                        setNewHistoryEntry('');
-                        showToast('Added to Chronicle memory!');
-                      }}
-                      className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
-                    >
-                      Log
-                    </button>
+                    <div className="flex gap-2">
+                      <input
+                        value={newLoreText}
+                        onChange={e => setNewLoreText(e.target.value)}
+                        placeholder="Short lore fact for the AI to remember..."
+                        className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newLoreKey.trim() || !newLoreText.trim()) return;
+                          setLoreCards(prev => [{ id: `lc-${Date.now()}`, keyword: newLoreKey.trim(), text: newLoreText.trim() }, ...prev]);
+                          setNewLoreKey('');
+                          setNewLoreText('');
+                          showToast('Lore card saved!');
+                        }}
+                        className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs shrink-0"
+                      >
+                        Add
+                      </button>
+                    </div>
                   </div>
-                  <div className="space-y-1.5 max-h-64 overflow-y-auto">
-                    {(campaign.history || []).map((entry, idx) => (
-                      <div key={idx} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 flex items-start justify-between gap-2">
-                        <span>• {entry}</span>
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                    {loreCards.map(card => (
+                      <div key={card.id} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 flex items-start justify-between gap-2">
+                        <div>
+                          <span className="font-bold text-amber-300">{card.keyword}:</span> {card.text}
+                        </div>
                         <button
-                          onClick={() => setCampaign(prev => ({ ...prev, history: (prev.history || []).filter((_, i) => i !== idx) }))}
+                          type="button"
+                          onClick={() => setLoreCards(prev => prev.filter(c => c.id !== card.id))}
                           className="text-slate-600 hover:text-rose-400 shrink-0"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -3671,9 +4010,6 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       </p>
                     </div>
                     <div className="flex gap-1.5">
-                      <button onClick={openQuickEdit} className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200">
-                        Edit
-                      </button>
                       <button onClick={() => setShowPrestigeModal(true)} className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-[11px] font-bold text-amber-300">
                         Prestige
                       </button>
@@ -3693,13 +4029,31 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       <div className="font-black text-amber-400">{char.gold} gp</div>
                     </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button onClick={() => adjustHp(-5)} className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-bold text-rose-300">-5 HP</button>
-                    <button onClick={() => adjustHp(-1)} className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-bold text-rose-300">-1</button>
-                    <button onClick={() => adjustHp(1)} className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-bold text-emerald-300">+1</button>
-                    <button onClick={() => adjustHp(5)} className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-bold text-emerald-300">+5 HP</button>
-                    <button onClick={shortRest} className="ml-auto px-2.5 py-1 rounded-lg bg-slate-800 text-[11px] font-bold">Short Rest</button>
-                    <button onClick={longRest} className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 text-[11px] font-bold">Long Rest</button>
+                  {/* 5.5e XP Progress Bar */}
+                  {(() => {
+                    const lvl = char.level || 1;
+                    const currFloor = XP_TABLE[lvl - 1] || 0;
+                    const nextGoal = lvl >= 20 ? currFloor : (XP_TABLE[lvl] || 355000);
+                    const pct = lvl >= 20
+                      ? 100
+                      : Math.max(0, Math.min(100, Math.round(((char.xp - currFloor) / Math.max(1, nextGoal - currFloor)) * 100)));
+                    return (
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px] font-semibold">
+                          <span className="text-slate-400">XP (5.5e)</span>
+                          <span className="text-amber-300">
+                            {lvl >= 20 ? `${char.xp.toLocaleString()} XP (MAX)` : `${(char.xp || 0).toLocaleString()} / ${nextGoal.toLocaleString()} XP`}
+                          </span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+                          <div className="h-full bg-amber-500 transition-all" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })()}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button onClick={shortRest} className="py-2 rounded-xl bg-slate-800 text-xs font-bold">Short Rest</button>
+                    <button onClick={longRest} className="py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Long Rest</button>
                   </div>
                   {canLevelUp && (
                     <button onClick={openLevelUpScreen} className="w-full py-2 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs">
@@ -3779,52 +4133,190 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 </div>
 
                 {/* Selected Perks & Feats (Locked) */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2">
-                  <div className="text-xs font-black text-amber-400 uppercase">Active Perks &amp; Feats</div>
-                  {(char.feats || []).length === 0 ? (
-                    <p className="text-xs text-slate-500">No feats selected yet. Unlock feats at Lv.4, 8, 12, 16 (or Variant Human Lv.1).</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {(char.feats || []).map(fid => {
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                  <div className="text-xs font-black text-amber-400 uppercase">Active Perks, Subclass &amp; Weapon Traits</div>
+
+                  {/* Subclass Perks */}
+                  {(() => {
+                    const clsLevels = getClassLevelsMap(char);
+                    const subEntries = Object.entries(char.subclasses || {}).filter(([, name]) => name);
+                    if (char.subclass && subEntries.length === 0) {
+                      subEntries.push([char.charClass || 'Fighter', char.subclass]);
+                    }
+                    if (subEntries.length === 0) return null;
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-purple-300">Subclass Perks</div>
+                        {subEntries.map(([cls, subName]) => {
+                          const subObj = (CLASSES_DB[cls]?.subclasses || []).find(s => s.name === subName);
+                          return (
+                            <details key={`sub-${cls}-${subName}`} className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/30 text-xs">
+                              <summary className="font-bold text-purple-200 cursor-pointer">
+                                {subName} <span className="text-[10px] opacity-75">({cls} Lv.{clsLevels[cls] || char.level})</span>
+                              </summary>
+                              <div className="mt-1.5 text-[11px] text-slate-300">{subObj?.desc || 'Unlocked subclass specialization.'}</div>
+                            </details>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Class Features */}
+                  {(() => {
+                    const clsLevels = getClassLevelsMap(char);
+                    const clsLevel = clsLevels[char.charClass] || char.level || 1;
+                    const detailed = (CLASS_FEATURES_DETAILED[char.charClass] || []).filter(f => clsLevel >= f.lvl);
+                    const needsStyle = ['Fighter', 'Paladin', 'Ranger'].includes(char.charClass);
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                          {char.charClass} Class Features (Lv.{clsLevel})
+                        </div>
+                        {needsStyle && (
+                          <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs space-y-1.5">
+                            <div className="font-bold text-amber-300 flex items-center justify-between">
+                              <span>Fighting Style</span>
+                              <span className="text-[10px] text-amber-200">
+                                {char.fightingStyle ? `${char.fightingStyle} (Locked)` : 'Not Chosen'}
+                              </span>
+                            </div>
+                            {!char.fightingStyle ? (
+                              <select
+                                value=""
+                                onChange={e => {
+                                  const style = e.target.value;
+                                  if (!style) return;
+                                  setCampaign(prev => ({
+                                    ...prev,
+                                    character: { ...prev.character, fightingStyle: style }
+                                  }));
+                                  showToast(`Locked Fighting Style: ${style}`);
+                                }}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                              >
+                                <option value="">-- Choose &amp; Lock Fighting Style --</option>
+                                {FIGHTING_STYLES.map(fs => (
+                                  <option key={fs.name} value={fs.name}>{fs.name} — {fs.desc}</option>
+                                ))}
+                              </select>
+                            ) : (
+                              <div className="text-[11px] text-slate-300">
+                                {FIGHTING_STYLES.find(fs => fs.name === char.fightingStyle)?.desc}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {detailed.length > 0 ? (
+                          detailed.map(feat => (
+                            <details key={`cf-${feat.name}`} className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs">
+                              <summary className="font-bold text-sky-200 cursor-pointer">
+                                {feat.name} <span className="text-[10px] opacity-75">(Lv.{feat.lvl})</span>
+                              </summary>
+                              <div className="mt-1.5 text-[11px] text-slate-300">{feat.desc}</div>
+                            </details>
+                          ))
+                        ) : classInfo?.features ? (
+                          <details className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs">
+                            <summary className="font-bold text-sky-200 cursor-pointer">{char.charClass} Core Features</summary>
+                            <div className="mt-1.5 text-[11px] text-slate-300">{classInfo.features}</div>
+                          </details>
+                        ) : null}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Subclass Perks (Expanded Detailed Traits) */}
+                  {(() => {
+                    const clsLevels = getClassLevelsMap(char);
+                    const subEntries = Object.entries(char.subclasses || {}).filter(([, name]) => name);
+                    if (char.subclass && subEntries.length === 0) {
+                      subEntries.push([char.charClass || 'Fighter', char.subclass]);
+                    }
+                    if (subEntries.length === 0) return null;
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-purple-300">Subclass Traits</div>
+                        {subEntries.map(([cls, subName]) => {
+                          const lvl = clsLevels[cls] || char.level || 1;
+                          const detailedSub = (SUBCLASS_FEATURES_DETAILED[subName] || []).filter(f => lvl >= f.lvl);
+                          if (detailedSub.length === 0) return null;
+                          return detailedSub.map(sf => (
+                            <details key={`sf-${subName}-${sf.name}`} className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/30 text-xs">
+                              <summary className="font-bold text-purple-200 cursor-pointer">
+                                {sf.name} <span className="text-[10px] opacity-75">({subName} Lv.{sf.lvl})</span>
+                              </summary>
+                              <div className="mt-1.5 text-[11px] text-slate-300">{sf.desc}</div>
+                            </details>
+                          ));
+                        })}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Equipped Weapon Traits (Reach & Masteries) */}
+                  {(() => {
+                    const eqWeapons = (char.inventory || []).filter(i => i.equipped && i.category === 'Weapon');
+                    if (eqWeapons.length === 0) return null;
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">Weapon Traits &amp; Masteries</div>
+                        {eqWeapons.map(w => {
+                          const hasReach = (w.name || '').toLowerCase().includes('reach') || /halberd|glaive|pike|lance/.test((w.name || '').toLowerCase());
+                          return (
+                            <details key={`wp-${w.id}`} className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs">
+                              <summary className="font-bold text-emerald-200 cursor-pointer">
+                                {w.name}{hasReach ? ' • Reach 10 ft' : ''}
+                              </summary>
+                              <div className="mt-1.5 text-[11px] text-slate-300 space-y-1">
+                                {w.dmg && <div><strong>Damage:</strong> {w.dmg}</div>}
+                                {hasReach && <div><strong>Reach:</strong> Adds +5 ft to your melee attack range (10 ft total).</div>}
+                                {w.mastery && <div><strong>Mastery:</strong> {w.mastery}</div>}
+                              </div>
+                            </details>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Feats */}
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">Feats</div>
+                    {(char.feats || []).length === 0 ? (
+                      <p className="text-xs text-slate-500">No feats selected yet. Unlock feats at Lv.4, 8, 12, 16.</p>
+                    ) : (
+                      (char.feats || []).map(fid => {
                         const f = FEATS_DB.find(x => x.id === fid);
                         return f ? (
-                          <div key={fid} className="p-2 rounded-xl bg-slate-950 border border-slate-800 text-xs">
-                            <div className="font-bold text-amber-300">{f.name}</div>
-                            <div className="text-[11px] text-slate-400">{f.bonus}</div>
-                          </div>
+                          <details key={fid} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs">
+                            <summary className="font-bold text-amber-300 cursor-pointer">{f.name}</summary>
+                            <div className="mt-1.5 text-[11px] text-slate-300">{f.bonus}</div>
+                          </details>
                         ) : null;
-                      })}
-                    </div>
-                  )}
+                      })
+                    )}
+                  </div>
                 </div>
               </div>
             )}
 
-            {/* Dedicated Achievements Sub-Tab (100 Progressive) */}
             {sheetSubTab === 'achievements' && (
               <div className="space-y-3">
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div className="text-xs font-black text-amber-400 uppercase">
-                      Progressive Achievements ({unlockedAchCount} / {achievements.length})
-                    </div>
-                    <span className="text-[10px] text-slate-400">Tap any card to expand</span>
-                  </div>
-                  <div className="flex gap-1 overflow-x-auto pb-1">
-                    {ACHIEVEMENT_CATEGORIES.map(cat => (
-                      <button
-                        key={cat}
-                        onClick={() => setAchCategory(cat)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
-                          achCategory === cat ? 'bg-amber-500 text-slate-950' : 'bg-slate-950 border border-slate-800 text-slate-400'
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  {ACHIEVEMENT_CATEGORIES.map(cat => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setAchCategory(cat)}
+                      className={`px-3 py-1 rounded-xl text-[11px] font-bold whitespace-nowrap shrink-0 transition ${
+                        achCategory === cat ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 border border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
                 </div>
-
                 <div className="space-y-2">
                   {filteredAchievements.map(a => {
                     const isOpen = expandedAchId === a.id;
@@ -4127,8 +4619,32 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         {activeTab === 'map' && (() => {
           const richCompanions = companions.map(getRichCompanion);
           const activeComp = richCompanions.find(c => c.id === selectedCompanionId) || richCompanions[0] || null;
+          const petStats = pet.name ? (PET_STATS_DB[pet.type] || PET_STATS_DB.Wolf) : null;
           return (
             <div className="space-y-3">
+              {/* Party vs Pet/Familiar Sub-Tabs */}
+              <div className="flex gap-1.5 bg-slate-900/90 p-1 rounded-2xl border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setCompSubTab('party')}
+                  className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
+                    compSubTab === 'party' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Party ({richCompanions.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompSubTab('pet')}
+                  className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
+                    compSubTab === 'pet' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {pet.name ? `Pet: ${pet.name}` : 'Pet / Familiar'}
+                </button>
+              </div>
+
+              {compSubTab === 'party' && (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-xs font-black text-amber-400">
@@ -4309,6 +4825,54 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   </>
                 )}
               </div>
+              )}
+
+              {/* Dedicated Pet / Familiar Mini Character Sheet */}
+              {compSubTab === 'pet' && (
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 text-xs">
+                  {!pet.name ? (
+                    <div className="py-6 text-center space-y-2">
+                      <div className="text-sm font-black text-slate-200">No Pet or Familiar Yet</div>
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        Pets, familiars, and class companions (like a Ranger’s beast or Warlock’s imp) are unlocked naturally when you buy, tame, or summon one in the story.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-base font-black text-amber-300">{pet.name}</div>
+                          <div className="text-[11px] text-slate-400">{pet.type} • Speed {petStats.speed}</div>
+                        </div>
+                        <div className="flex gap-1 text-[11px] font-bold">
+                          <span className="px-2 py-0.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300">
+                            HP {pet.hp}/{pet.maxHp}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-500/40 text-sky-300">
+                            AC {petStats.ac}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-6 gap-1 text-center">
+                        {ABILITY_META.map(ab => {
+                          const sc = petStats.stats?.[ab.key] || 10;
+                          return (
+                            <div key={ab.key} className="p-1.5 rounded-lg bg-slate-950 border border-slate-800">
+                              <div className="text-[9px] text-slate-400 font-bold">{ab.label}</div>
+                              <div className="text-xs font-black text-amber-300">{sc}</div>
+                              <div className="text-[9px] text-slate-400">{formatMod(calcMod(sc))}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+                        <div><strong className="text-emerald-300">Attack:</strong> {petStats.atk}</div>
+                        <div><strong className="text-amber-300">Traits:</strong> {petStats.traits}</div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           );
         })()}
@@ -4488,6 +5052,13 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   <div className="text-xs font-black text-amber-400 uppercase">Character Mistakes</div>
                   <button
                     type="button"
+                    onClick={openQuickEdit}
+                    className="w-full py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-semibold"
+                  >
+                    Quick Edit Hero Stats / HP / Gold
+                  </button>
+                  <button
+                    type="button"
                     disabled={(char.feats || []).length === 0}
                     onClick={() => {
                       const lastId = (char.feats || [])[(char.feats || []).length - 1];
@@ -4598,11 +5169,107 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       {/* Dice Overlay */}
       {diceOverlay && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-6" onClick={() => !diceOverlay.rolling && setDiceOverlay(null)}>
-          <div className="bg-slate-900 border border-amber-500/60 rounded-3xl p-6 text-center w-64 space-y-3" onClick={e => e.stopPropagation()}>
-            <div className="text-xs font-bold uppercase text-amber-400">{diceOverlay.label}</div>
-            <div className={`text-6xl font-black ${diceOverlay.rolling ? 'animate-pulse text-slate-300' : diceOverlay.chosen === 20 ? 'text-emerald-400' : 'text-amber-400'}`}>
-              {diceOverlay.rolling ? diceOverlay.r1 : diceOverlay.total}
+          <style>{`
+            @keyframes tumble3d {
+              0% { transform: perspective(400px) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale(0.85); }
+              25% { transform: perspective(400px) rotateX(180deg) rotateY(90deg) rotateZ(45deg) scale(1.1); }
+              50% { transform: perspective(400px) rotateX(360deg) rotateY(220deg) rotateZ(180deg) scale(0.95); }
+              75% { transform: perspective(400px) rotateX(540deg) rotateY(300deg) rotateZ(270deg) scale(1.08); }
+              100% { transform: perspective(400px) rotateX(720deg) rotateY(360deg) rotateZ(360deg) scale(1); }
+            }
+          `}</style>
+          <div
+            className={`bg-slate-900 rounded-3xl p-6 text-center w-64 space-y-3 border-2 transition ${
+              !diceOverlay.rolling && diceOverlay.sides === 20 && diceOverlay.chosen === 20
+                ? 'border-emerald-400 shadow-[0_0_30px_rgba(52,211,153,0.45)]'
+                : !diceOverlay.rolling && diceOverlay.sides === 20 && diceOverlay.chosen === 1
+                ? 'border-rose-500 shadow-[0_0_30px_rgba(244,63,94,0.45)]'
+                : 'border-amber-500/60'
+            }`}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="text-xs font-bold uppercase text-amber-400">
+              {diceOverlay.label} <span className="text-slate-500">(d{diceOverlay.sides})</span>
             </div>
+            <div className="relative flex items-center justify-center py-2">
+              <svg
+                viewBox="0 0 100 100"
+                style={diceOverlay.rolling ? { animation: 'tumble3d 0.7s ease-in-out infinite' } : undefined}
+                className={`w-28 h-28 drop-shadow-lg ${
+                  diceOverlay.rolling
+                    ? 'text-amber-400/50'
+                    : diceOverlay.sides === 20 && diceOverlay.chosen === 20
+                    ? 'text-emerald-500/35'
+                    : diceOverlay.sides === 20 && diceOverlay.chosen === 1
+                    ? 'text-rose-500/35'
+                    : 'text-amber-500/25'
+                }`}
+                fill="currentColor"
+                stroke="currentColor"
+                strokeWidth="3"
+                strokeLinejoin="round"
+              >
+                {diceOverlay.sides === 4 && (
+                  <>
+                    <polygon points="50,8 92,86 8,86" fillOpacity="0.35" />
+                    <line x1="50" y1="8" x2="50" y2="62" strokeOpacity="0.55" />
+                    <line x1="8" y1="86" x2="50" y2="62" strokeOpacity="0.55" />
+                    <line x1="92" y1="86" x2="50" y2="62" strokeOpacity="0.55" />
+                  </>
+                )}
+                {diceOverlay.sides === 6 && (
+                  <>
+                    <rect x="14" y="14" width="72" height="72" rx="14" fillOpacity="0.35" />
+                    <rect x="24" y="24" width="52" height="52" rx="8" fill="none" strokeOpacity="0.5" />
+                  </>
+                )}
+                {diceOverlay.sides === 8 && (
+                  <>
+                    <polygon points="50,4 92,50 50,96 8,50" fillOpacity="0.35" />
+                    <line x1="8" y1="50" x2="92" y2="50" strokeOpacity="0.55" />
+                    <line x1="50" y1="4" x2="50" y2="96" strokeOpacity="0.35" />
+                  </>
+                )}
+                {diceOverlay.sides === 10 && (
+                  <>
+                    <polygon points="50,4 88,36 74,90 50,96 26,90 12,36" fillOpacity="0.35" />
+                    <polygon points="50,14 74,40 50,78 26,40" fill="none" strokeOpacity="0.55" />
+                  </>
+                )}
+                {diceOverlay.sides === 12 && (
+                  <>
+                    <polygon points="50,4 94,36 78,90 22,90 6,36" fillOpacity="0.35" />
+                    <polygon points="50,24 72,40 64,68 36,68 28,40" fill="none" strokeOpacity="0.6" />
+                  </>
+                )}
+                {![4, 6, 8, 10, 12].includes(diceOverlay.sides) && (
+                  <>
+                    <polygon points="50,4 93,28 93,72 50,96 7,72 7,28" fillOpacity="0.35" />
+                    <polygon points="50,18 80,35 80,65 50,82 20,65 20,35" fill="none" strokeOpacity="0.6" />
+                  </>
+                )}
+              </svg>
+              <div
+                className={`absolute text-5xl font-black ${
+                  diceOverlay.sides === 4 ? 'translate-y-2' : ''
+                } ${
+                  diceOverlay.rolling
+                    ? 'animate-pulse text-slate-100'
+                    : diceOverlay.sides === 20 && diceOverlay.chosen === 20
+                    ? 'text-emerald-300'
+                    : diceOverlay.sides === 20 && diceOverlay.chosen === 1
+                    ? 'text-rose-400'
+                    : 'text-amber-400'
+                }`}
+              >
+                {diceOverlay.rolling ? diceOverlay.r1 : diceOverlay.total}
+              </div>
+            </div>
+            {!diceOverlay.rolling && diceOverlay.sides === 20 && (diceOverlay.chosen === 20 || diceOverlay.chosen === 1) && (
+              <div className={`text-xs font-black uppercase tracking-widest ${diceOverlay.chosen === 20 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {diceOverlay.chosen === 20 ? 'Critical Success! (Nat 20)' : 'Critical Fail! (Nat 1)'}
+              </div>
+            )}
             {!diceOverlay.rolling && (
               <div className="flex gap-2">
                 <button onClick={() => { sendRollToStory(diceOverlay); setDiceOverlay(null); }} className="flex-1 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">
@@ -4857,41 +5524,51 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   </div>
 
                   {levelUpChoiceMode === 'asi' ? (
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <span className="text-[10px] text-slate-400 block mb-1">+1 to First Stat</span>
-                        <select
-                          value={levelUpAsi1}
-                          onChange={e => setLevelUpAsi1(e.target.value)}
-                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs"
-                        >
-                          {ABILITY_META.map(ab => (
-                            <option key={ab.key} value={ab.key}>
-                              {ab.label} ({char.stats?.[ab.key] || 10} → {Math.min(20, (char.stats?.[ab.key] || 10) + 1)})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-400 block mb-1">+1 to Second Stat</span>
-                        <select
-                          value={levelUpAsi2}
-                          onChange={e => setLevelUpAsi2(e.target.value)}
-                          className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs"
-                        >
-                          {ABILITY_META.map(ab => (
-                            <option key={ab.key} value={ab.key}>
-                              {ab.label} ({char.stats?.[ab.key] || 10} → {Math.min(20, (char.stats?.[ab.key] || 10) + 1)})
-                            </option>
-                          ))}
-                        </select>
+                    <div className="space-y-2">
+                      <p className="text-[10px] text-slate-400">
+                        Tip: Pick the <strong>same stat</strong> in both boxes for <strong>+2</strong>, or two different stats for <strong>+1 / +1</strong>.
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <span className="text-[10px] text-slate-400 block mb-1">+1 to First Stat</span>
+                          <select
+                            value={levelUpAsi1}
+                            onChange={e => setLevelUpAsi1(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs"
+                          >
+                            {ABILITY_META.map(ab => (
+                              <option key={ab.key} value={ab.key}>
+                                {ab.label} ({char.stats?.[ab.key] || 10} → {Math.min(20, (char.stats?.[ab.key] || 10) + 1)})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-400 block mb-1">+1 to Second Stat</span>
+                          <select
+                            value={levelUpAsi2}
+                            onChange={e => setLevelUpAsi2(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs"
+                          >
+                            {ABILITY_META.map(ab => (
+                              <option key={ab.key} value={ab.key}>
+                                {ab.label} ({char.stats?.[ab.key] || 10} → {Math.min(20, (char.stats?.[ab.key] || 10) + 1)})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
                     </div>
                   ) : (
                     <div className="space-y-2">
                       <select
                         value={levelUpFeatId}
-                        onChange={e => setLevelUpFeatId(e.target.value)}
+                        onChange={e => {
+                          const id = e.target.value;
+                          setLevelUpFeatId(id);
+                          const opts = FEAT_STAT_BONUSES[id] || [];
+                          setLevelUpFeatStat(opts[0] || '');
+                        }}
                         required
                         className="w-full px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs"
                       >
@@ -4901,8 +5578,29 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         ))}
                       </select>
                       {selectedFeatObj && (
-                        <div className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-300">
-                          <strong className="text-amber-300">{selectedFeatObj.name}:</strong> {selectedFeatObj.bonus}
+                        <div className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-300 space-y-2">
+                          <div><strong className="text-amber-300">{selectedFeatObj.name}:</strong> {selectedFeatObj.bonus}</div>
+                          {(FEAT_STAT_BONUSES[levelUpFeatId] || []).length > 0 && (
+                            <div className="space-y-1">
+                              <span className="text-[10px] text-emerald-300 font-bold block">Choose +1 Ability Score Bonus:</span>
+                              <div className="flex gap-1.5">
+                                {(FEAT_STAT_BONUSES[levelUpFeatId] || []).map(st => (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    onClick={() => setLevelUpFeatStat(st)}
+                                    className={`px-2.5 py-1 rounded-lg font-bold uppercase text-[10px] border ${
+                                      (levelUpFeatStat || FEAT_STAT_BONUSES[levelUpFeatId][0]) === st
+                                        ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                                        : 'bg-slate-950 border-slate-700 text-slate-300'
+                                    }`}
+                                  >
+                                    +1 {st}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -4924,10 +5622,41 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           <form onSubmit={saveQuickEdit} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 w-full max-w-sm space-y-3 text-xs">
             <h3 className="font-bold text-amber-400 text-sm">Quick Edit Hero</h3>
             <input value={quickEditState.name} onChange={e => setQuickEditState(s => ({ ...s, name: e.target.value }))} className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800" />
-            <div className="grid grid-cols-3 gap-2">
-              <input type="number" value={quickEditState.level} onChange={e => setQuickEditState(s => ({ ...s, level: e.target.value }))} placeholder="Lvl" className="px-2 py-1.5 rounded-xl bg-slate-950 border border-slate-800" />
-              <input type="number" value={quickEditState.hp} onChange={e => setQuickEditState(s => ({ ...s, hp: e.target.value }))} placeholder="HP" className="px-2 py-1.5 rounded-xl bg-slate-950 border border-slate-800" />
-              <input type="number" value={quickEditState.gold} onChange={e => setQuickEditState(s => ({ ...s, gold: e.target.value }))} placeholder="Gold" className="px-2 py-1.5 rounded-xl bg-slate-950 border border-slate-800" />
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Level</span>
+                <input type="number" min={1} max={20} value={quickEditState.level} onChange={e => {
+                  const lvl = Math.max(1, Math.min(20, Number(e.target.value) || 1));
+                  setQuickEditState(s => ({ ...s, level: lvl, xp: XP_TABLE[lvl - 1] || 0 }));
+                }} className="w-full px-2 py-1.5 rounded-xl bg-slate-950 border border-slate-800" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">XP</span>
+                <input type="number" min={0} value={quickEditState.xp} onChange={e => setQuickEditState(s => ({ ...s, xp: e.target.value }))} className="w-full px-2 py-1.5 rounded-xl bg-slate-950 border border-slate-800" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">HP</span>
+                <input type="number" min={0} value={quickEditState.hp} onChange={e => setQuickEditState(s => ({ ...s, hp: e.target.value }))} className="w-full px-2 py-1.5 rounded-xl bg-slate-950 border border-slate-800" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Gold</span>
+                <input type="number" min={0} value={quickEditState.gold} onChange={e => setQuickEditState(s => ({ ...s, gold: e.target.value }))} className="w-full px-2 py-1.5 rounded-xl bg-slate-950 border border-slate-800" />
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {[100, 300, 1000].map(amt => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => {
+                    addXp(amt);
+                    setQuickEditState(s => ({ ...s, xp: (Number(s.xp) || 0) + amt }));
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold text-[10px]"
+                >
+                  +{amt} XP
+                </button>
+              ))}
             </div>
             <div className="flex gap-2">
               <button type="submit" className="flex-1 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold">Save</button>
