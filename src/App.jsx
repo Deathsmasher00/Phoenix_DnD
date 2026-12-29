@@ -1463,6 +1463,7 @@ export default function App() {
   const [coverBonus, setCoverBonus] = useState(0);
   const [concentrating, setConcentrating] = useState(false);
   const [storySearch, setStorySearch] = useState('');
+  const [visibleMsgCount, setVisibleMsgCount] = useState(40);
   const [showRules, setShowRules] = useState(false);
   const [showFocusMode, setShowFocusMode] = useState(false);
   const [sheetSubTab, setSheetSubTab] = useState('overview'); // 'overview' | 'achievements'
@@ -4045,6 +4046,10 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
   const filteredMessages = storySearch.trim()
     ? campaign.messages.filter(m => m.text.toLowerCase().includes(storySearch.toLowerCase()))
     : campaign.messages;
+  const hiddenMsgCount = storySearch.trim() ? 0 : Math.max(0, filteredMessages.length - visibleMsgCount);
+  const displayedMessages = storySearch.trim()
+    ? filteredMessages
+    : filteredMessages.slice(-visibleMsgCount);
 
   const filteredPrestige = PRESTIGE_SHOP.filter(u =>
     prestigeCat === 'All' ? true : u.category === prestigeCat
@@ -4198,7 +4203,16 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   </button>
                 </div>
               )}
-              {filteredMessages.map(m => (
+              {hiddenMsgCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleMsgCount(c => c + 40)}
+                  className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-amber-300"
+                >
+                  Load Earlier Messages ({hiddenMsgCount} hidden)
+                </button>
+              )}
+              {displayedMessages.map(m => (
                 <div
                   key={m.id}
                   className={`p-3 rounded-2xl text-sm whitespace-pre-wrap leading-relaxed ${
