@@ -1885,7 +1885,8 @@ export default function App() {
     achCategory === 'All' ? true : a.category === achCategory
   );
   const builderPointsRemaining = MAX_POINT_BUY - builderPointsSpent;
-  // 2024 D&D 5.5e Rule: Every character gets 1 Origin Feat from Background at Lv.1; Humans get 1 bonus Origin Feat (2 total).
+  // 2024 D&D 5.5e Rule: Background grants 1 free Origin Feat automatically (locked).
+  // Humans get 2 selectable bonus Origin Feats here on top of their Background feat.
   const maxStartingFeats = builder.ancestry === 'Human' ? 2 : 1;
   const prestigeBonusGold = PRESTIGE_SHOP.reduce(
     (sum, u) => sum + (u.goldGain || 0) * (prestige.upgrades?.[u.id] || 0),
@@ -1940,7 +1941,12 @@ export default function App() {
 
   const toggleBuilderFeat = (featId) => {
     const feat = FEATS_DB.find(f => f.id === featId);
+    const bgFeatId = BACKGROUND_ORIGIN_FEATS[builder.background];
     setBuilder(b => {
+      if (featId === bgFeatId) {
+        showToast('This Origin Feat is already granted free by your Background.');
+        return b;
+      }
       const list = b.selectedFeats || [];
       const exists = list.includes(featId);
       if (exists) {
@@ -1951,7 +1957,7 @@ export default function App() {
         return b;
       }
       if (list.length >= maxStartingFeats) {
-        showToast(`5.5e rule: max ${maxStartingFeats} Origin Feat${maxStartingFeats > 1 ? 's' : ''} allowed at Lv.1.`);
+        showToast(`5.5e rule: max ${maxStartingFeats} bonus Origin Feat${maxStartingFeats > 1 ? 's' : ''} allowed on top of your Background feat.`);
         return b;
       }
       return { ...b, selectedFeats: [...list, featId] };
@@ -3444,7 +3450,15 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   <span className="text-[10px] text-slate-400 block mb-1">Background</span>
                   <select
                     value={builder.background}
-                    onChange={e => setBuilder(b => ({ ...b, background: e.target.value }))}
+                    onChange={e => {
+                      const nextBg = e.target.value;
+                      const freeFeat = BACKGROUND_ORIGIN_FEATS[nextBg];
+                      setBuilder(b => ({
+                        ...b,
+                        background: nextBg,
+                        selectedFeats: (b.selectedFeats || []).filter(id => id !== freeFeat)
+                      }));
+                    }}
                     className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
                   >
                     {BACKGROUNDS.map(bg => <option key={bg} value={bg}>{bg}</option>)}
@@ -3780,21 +3794,21 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   6. Starting Origin Feats (5.5e Rule)
                 </label>
                 <span className="text-[10px] font-bold text-slate-300">
-                  {(builder.selectedFeats || []).length} / {maxStartingFeats} Origin Feat{maxStartingFeats > 1 ? 's' : ''}
+                  {(builder.selectedFeats || []).filter(id => id !== BACKGROUND_ORIGIN_FEATS[builder.background]).length} / {maxStartingFeats} Bonus Origin Feat{maxStartingFeats > 1 ? 's' : ''}
                 </span>
               </div>
               <p className="text-[10px] text-slate-400">
-                {maxStartingFeats === 2
-                  ? '5.5e Rule: Humans get 2 Origin Feats at Lv.1 (1 Background + 1 Versatile). General Feats like Polearm Master unlock at Lv.4+.'
-                  : '5.5e Rule: All characters start with 1 Origin Feat at Lv.1 from their Background. General Feats like Polearm Master unlock at Lv.4+.'}
+                Your Background grants <strong>{FEATS_DB.find(f => f.id === BACKGROUND_ORIGIN_FEATS[builder.background])?.name || '1 Origin Feat'}</strong> automatically (locked).
+                {' '}Pick up to <strong>{maxStartingFeats}</strong> additional Origin Feat{maxStartingFeats > 1 ? 's' : ''} below. General Feats unlock at Lv.4+.
               </p>
               <div className="grid grid-cols-1 gap-1.5 max-h-60 overflow-y-auto pr-1">
                 {FEATS_DB.map(feat => {
                   const bgFeatId = BACKGROUND_ORIGIN_FEATS[builder.background];
                   const isFromBackground = feat.id === bgFeatId;
-                  const selected = isFromBackground || (builder.selectedFeats || []).includes(feat.id);
+                  const extraSelected = (builder.selectedFeats || []).filter(id => id !== bgFeatId);
+                  const selected = isFromBackground || extraSelected.includes(feat.id);
                   const isOrigin = Boolean(feat.origin);
-                  const locked = isFromBackground || (!selected && (!isOrigin || (builder.selectedFeats || []).length >= maxStartingFeats));
+                  const locked = isFromBackground || (!selected && (!isOrigin || extraSelected.length >= maxStartingFeats));
                   return (
                     <button
                       key={feat.id}
