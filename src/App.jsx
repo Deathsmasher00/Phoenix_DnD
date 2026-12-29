@@ -1781,7 +1781,7 @@ export default function App() {
         {
           id: `m-${Date.now()}`,
           role: 'assistant',
-          text: `**[${title} — Chapter 1]**\n${bookMeta.starter}`
+          text: `**[${title} — Chapter 1]**\n*Your hero **${builder.name.trim() || 'Aria Ashford'}** is ready. Tap **"I'm Ready to Begin"** below to generate your unique, canon-faithful opening scene!*`
         }
       ],
       rollHistory: [],
@@ -2539,6 +2539,91 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             </button>
           </div>
         </div>
+
+        {/* Hero Roster Modal (accessible from Title Screen) */}
+        {showRosterModal && (
+          <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 text-left">
+            <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-4 w-full max-w-md max-h-[85vh] flex flex-col space-y-3">
+              <div className="flex justify-between items-center">
+                <div>
+                  <h3 className="font-black text-amber-400">Hero Roster</h3>
+                  <p className="text-[11px] text-slate-400">
+                    {pendingStoryForRoster ? 'Select a saved hero for your adventure' : 'Saved characters sync live across stories'}
+                  </p>
+                </div>
+                <button onClick={() => { setShowRosterModal(false); setSelectedRosterHero(null); }}><X className="w-5 h-5" /></button>
+              </div>
+
+              {selectedRosterHero ? (
+                <div className="p-3 rounded-2xl bg-slate-950 border border-amber-500/50 space-y-3 text-xs">
+                  <div>
+                    <div className="font-black text-amber-300 text-sm">{selectedRosterHero.name}</div>
+                    <div className="text-slate-400">
+                      Lv.{selectedRosterHero.level} {selectedRosterHero.ancestry} {selectedRosterHero.charClass}
+                    </div>
+                  </div>
+                  <p className="text-slate-300">
+                    This character has an unfinished campaign ({selectedRosterHero.activeCampaign?.title || 'Active Story'}). What would you like to do?
+                  </p>
+                  <div className="space-y-2">
+                    <button
+                      onClick={() => launchHeroContinue(selectedRosterHero)}
+                      className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-black"
+                    >
+                      Continue Current Campaign
+                    </button>
+                    <button
+                      onClick={() => launchHeroFreshForfeit(selectedRosterHero)}
+                      className="w-full py-2.5 rounded-xl bg-rose-500/20 border border-rose-500/50 text-rose-300 font-bold"
+                    >
+                      Start Over (Forfeit Prestige)
+                    </button>
+                    <button
+                      onClick={() => setSelectedRosterHero(null)}
+                      className="w-full py-2 rounded-xl bg-slate-800 text-slate-300"
+                    >
+                      Back to Roster
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex-1 overflow-y-auto space-y-2">
+                  {roster.map(entry => (
+                    <div key={entry.id} className="p-3 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-slate-100 truncate">{entry.name}</div>
+                        <div className="text-[11px] text-slate-400">
+                          Lv.{entry.level} {entry.ancestry} {entry.charClass}
+                          {entry.inProgress && <span className="ml-1.5 text-amber-400 font-semibold">• In Progress</span>}
+                        </div>
+                      </div>
+                      <div className="flex gap-1.5 shrink-0">
+                        <button
+                          onClick={() => entry.inProgress ? setSelectedRosterHero(entry) : launchHeroContinue(entry)}
+                          className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-bold"
+                        >
+                          Select
+                        </button>
+                        <button
+                          onClick={() => deleteRosterHero(entry.id)}
+                          className="p-1.5 rounded-xl bg-slate-900 border border-slate-800 text-rose-400"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  <button
+                    onClick={() => { setShowRosterModal(false); setScreen('builder'); }}
+                    className="w-full py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-amber-300 font-bold text-xs flex items-center justify-center gap-1"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" /> Create Another Character
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -3317,6 +3402,24 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
             {/* Messages */}
             <div className="space-y-3">
+              {campaign.messages.length <= 1 && (
+                <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-500/20 via-orange-500/10 to-slate-900 border border-amber-500/50 text-center space-y-3">
+                  <div className="text-sm font-black text-amber-300">
+                    Ready to enter {campaign.title}?
+                  </div>
+                  <p className="text-xs text-slate-300">
+                    Tap below to have your AI Dungeon Master generate a unique, canon-faithful Chapter 1 opening for <strong>{char.name}</strong>.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={isSending}
+                    onClick={() => sendStoryMessage(`Begin a brand-new, unique, canon-faithful Chapter 1 opening scene for "${campaign.title}" featuring the correct characters and setting for this exact book, tailored to my hero (${char.name}, ${char.ancestry} ${char.charClass}). Briefly set the stage so even a first-time reader understands where the story begins.`)}
+                    className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <Sparkles className="w-4 h-4" /> I'm Ready to Begin
+                  </button>
+                </div>
+              )}
               {filteredMessages.map(m => (
                 <div
                   key={m.id}
