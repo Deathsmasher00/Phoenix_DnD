@@ -899,7 +899,7 @@ const stripHiddenTags = (text = '') =>
   String(text)
     .replace(/\[(HP|XP|GOLD|PET_HP):\s*[+-]?\d+\]/gi, '')
     .replace(/\[(BATTLE_START|BATTLE_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(PET_ADD|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|MOVE):[^\]]+\]/gi, '')
+    .replace(/\[(PET_ADD|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|MOVE):[^\]]+\]/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -1534,6 +1534,8 @@ export default function App() {
     invocation: ''
   });
   const [showPrepareSpellsModal, setShowPrepareSpellsModal] = useState(false);
+  const [rewardPopup, setRewardPopup] = useState(null);
+  const [selectedRewardItem, setSelectedRewardItem] = useState(null);
   const builderPointsSpent = Object.values(builder.stats || {}).reduce(
     (sum, v) => sum + (POINT_BUY_COST[v] ?? 0),
     0
@@ -2748,6 +2750,23 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         if (xpDelta) parts.push(`XP ${xpDelta > 0 ? '+' : ''}${xpDelta}`);
         if (goldDelta) parts.push(`Gold ${goldDelta > 0 ? '+' : ''}${goldDelta} gp`);
         if (parts.length) showToast(`Auto-updated: ${parts.join(', ')}`);
+      }
+      const itemAddMatches = [...reply.matchAll(/\[ITEM_ADD:\s*([^|\]]+?)(?:\s*\|\s*([^|\]]+?))?(?:\s*\|\s*([^\]]+?))?\s*\]/gi)];
+      if (xpTag || goldTag || itemAddMatches.length > 0) {
+        const xpGain = xpTag ? Number(xpTag[1]) : 0;
+        const goldGain = goldTag ? Number(goldTag[1]) : 0;
+        const items = itemAddMatches.map(([, rawName, rawCat, rawDesc], idx) => ({
+          id: `rew-${Date.now()}-${idx}`,
+          name: rawName.trim(),
+          category: (rawCat || 'Gear').trim(),
+          effect: (rawDesc || 'Discovered during the adventure.').trim(),
+          weightKg: 0.5,
+          cost: 0
+        }));
+        if (xpGain > 0 || goldGain > 0 || items.length > 0) {
+          setRewardPopup({ xp: xpGain, gold: goldGain, items });
+          setSelectedRewardItem(items[0] || null);
+        }
       }
       const petAddMatch = reply.match(/\[PET_ADD:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/i);
       const petHpMatch = reply.match(/\[PET_HP:\s*([+-]?\d+)\]/i);
@@ -6449,6 +6468,160 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Reward & Item Pickup Modal */}
+      {rewardPopup && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-amber-500/60 rounded-2xl p-4 w-full max-w-md space-y-3 text-xs">
+            <div className="flex justify-between items-center">
+              <div>
+                <h3 className="font-black text-amber-400 text-base">Rewards Acquired!</h3>
+                <p className="text-[11px] text-slate-400">Tap any item to inspect details, accept, deny, or give to a companion.</p>
+              </div>
+              <button type="button" onClick={() => { setRewardPopup(null); setSelectedRewardItem(null); }}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {(rewardPopup.xp > 0 || rewardPopup.gold > 0) && (
+              <div className="flex gap-2">
+                {rewardPopup.xp > 0 && (
+                  <div className="flex-1 p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-center">
+                    <div className="text-[10px] text-emerald-300 font-bold uppercase">XP Gained</div>
+                    <div className="text-base font-black text-emerald-300">+{rewardPopup.xp}</div>
+                  </div>
+                )}
+                {rewardPopup.gold > 0 && (
+                  <div className="flex-1 p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-center">
+                    <div className="text-[10px] text-amber-300 font-bold uppercase">Gold Gained</div>
+                    <div className="text-base font-black text-amber-300">+{rewardPopup.gold} gp</div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {rewardPopup.items.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Items Offered ({rewardPopup.items.length})
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {rewardPopup.items.map(it => {
+                    const isSel = selectedRewardItem?.id === it.id;
+                    return (
+                      <button
+                        key={it.id}
+                        type="button"
+                        onClick={() => setSelectedRewardItem(it)}
+                        className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold transition ${
+                          isSel
+                            ? 'bg-amber-500 text-slate-950 border-amber-400'
+                            : 'bg-slate-950 border-slate-800 text-slate-200 hover:border-amber-500/40'
+                        }`}
+                      >
+                        {it.name}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedRewardItem && (
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+                    <div>
+                      <div className="font-black text-amber-300 text-sm">{selectedRewardItem.name}</div>
+                      <div className="text-[10px] text-slate-400 uppercase">{selectedRewardItem.category}</div>
+                      <p className="text-slate-300 mt-1">{selectedRewardItem.effect}</p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          addItemToInventory(selectedRewardItem);
+                          const remaining = rewardPopup.items.filter(x => x.id !== selectedRewardItem.id);
+                          if (remaining.length === 0 && !rewardPopup.xp && !rewardPopup.gold) {
+                            setRewardPopup(null);
+                            setSelectedRewardItem(null);
+                          } else {
+                            setRewardPopup({ ...rewardPopup, items: remaining });
+                            setSelectedRewardItem(remaining[0] || null);
+                          }
+                        }}
+                        className="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-black"
+                      >
+                        Accept (Bag)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const remaining = rewardPopup.items.filter(x => x.id !== selectedRewardItem.id);
+                          showToast(`Left ${selectedRewardItem.name} behind.`);
+                          if (remaining.length === 0 && !rewardPopup.xp && !rewardPopup.gold) {
+                            setRewardPopup(null);
+                            setSelectedRewardItem(null);
+                          } else {
+                            setRewardPopup({ ...rewardPopup, items: remaining });
+                            setSelectedRewardItem(remaining[0] || null);
+                          }
+                        }}
+                        className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-300 font-bold"
+                      >
+                        Deny
+                      </button>
+                    </div>
+                    {companions.length > 0 && (
+                      <div className="pt-1 border-t border-slate-800 space-y-1">
+                        <div className="text-[10px] text-slate-400 font-bold uppercase">Or Give to Companion to Carry:</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {companions.map(raw => {
+                            const c = getRichCompanion(raw);
+                            return (
+                              <button
+                                key={c.id}
+                                type="button"
+                                onClick={() => {
+                                  setCampaign(prev => ({
+                                    ...prev,
+                                    companions: (prev.companions || []).map(x => {
+                                      const rc = getRichCompanion(x);
+                                      return rc.id === c.id
+                                        ? { ...rc, gear: [...(rc.gear || []), selectedRewardItem.name] }
+                                        : rc;
+                                    })
+                                  }));
+                                  showToast(`Gave ${selectedRewardItem.name} to ${c.name}!`);
+                                  const remaining = rewardPopup.items.filter(x => x.id !== selectedRewardItem.id);
+                                  if (remaining.length === 0 && !rewardPopup.xp && !rewardPopup.gold) {
+                                    setRewardPopup(null);
+                                    setSelectedRewardItem(null);
+                                  } else {
+                                    setRewardPopup({ ...rewardPopup, items: remaining });
+                                    setSelectedRewardItem(remaining[0] || null);
+                                  }
+                                }}
+                                className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-amber-200 text-[10px] font-semibold"
+                              >
+                                Give to {c.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => { setRewardPopup(null); setSelectedRewardItem(null); }}
+              className="w-full py-2 rounded-xl bg-slate-800 text-slate-200 font-bold"
+            >
+              Done
+            </button>
           </div>
         </div>
       )}
