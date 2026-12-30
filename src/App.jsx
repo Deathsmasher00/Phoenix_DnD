@@ -2874,6 +2874,30 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           });
           showToast(`Arrived at ${locName}`);
         }
+      } else {
+        // Fallback: auto-detect well-known book locations in the DM's prose
+        const knownLocs = [
+          { re: /green dragon(?:\s+inn)?/i, name: 'The Green Dragon Inn', desc: 'A cozy tavern in Bywater where hobbits gather for ale, song, and hearthfire.' },
+          { re: /bag end/i, name: 'Bag End', desc: 'Bilbo Baggins’s comfortable hobbit-hole overlooking the green hills of the Shire.' },
+          { re: /bywater/i, name: 'Bywater', desc: 'A quiet village in the Shire south of Hobbiton.' },
+          { re: /prancing pony/i, name: 'The Prancing Pony', desc: 'A bustling inn in Bree frequented by rangers, travelers, and rumors.' },
+          { re: /rivendell/i, name: 'Rivendell', desc: 'The hidden elven refuge of Elrond, nestled in a steep valley.' },
+          { re: /weathertop/i, name: 'Weathertop', desc: 'The wind-swept ruins of Amon Sûl watching over the East Road.' },
+          { re: /winterfell/i, name: 'Winterfell', desc: 'The ancient stone stronghold of House Stark in the North.' },
+          { re: /hogwarts|great hall/i, name: 'Hogwarts', desc: 'The enchanted castle of witchcraft and wizardry.' },
+          { re: /diagon alley/i, name: 'Diagon Alley', desc: 'The hidden cobblestone shopping street of the wizarding world.' }
+        ];
+        const hit = knownLocs.find(k => k.re.test(reply));
+        if (hit) {
+          setCurrentLocation({ name: hit.name, desc: hit.desc });
+          setDiscoveredLocations(prev => {
+            const existsIdx = prev.findIndex(l => l.name.toLowerCase() === hit.name.toLowerCase());
+            if (existsIdx >= 0) return prev;
+            const next = [...prev, { name: hit.name, desc: hit.desc }];
+            setSelectedLocationIdx(next.length - 1);
+            return next;
+          });
+        }
       }
 
       speakText(reply);
@@ -4644,7 +4668,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         {Array.from({ length: MAP_SIZE * MAP_SIZE }, (_, idx) => {
                           const x = idx % MAP_SIZE;
                           const y = Math.floor(idx / MAP_SIZE);
-                          const tok = mapTokens.find(t => t.x === x && t.y === y);
+                          const tok = mapTokens.find(t => t.x === x && t.y === y && (inBattle || t.type !== 'enemy'));
                           return (
                             <button
                               key={`${x}-${y}`}
@@ -4672,7 +4696,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     <div className="flex flex-wrap gap-3 text-[10px] text-slate-400 pt-1">
                       <span><strong className="text-amber-400">H</strong> = You</span>
                       <span><strong className="text-sky-400">A</strong> = Ally</span>
-                      <span><strong className="text-rose-400">E1/E2</strong> = Foes</span>
+                      {inBattle && <span><strong className="text-rose-400">E1/E2</strong> = Foes</span>}
                       <span>🪨 = Cover</span>
                     </div>
                   </div>
