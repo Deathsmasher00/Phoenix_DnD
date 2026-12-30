@@ -4129,6 +4129,8 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         {/* ================= STORY TAB ================= */}
         {activeTab === 'story' && (
           <div className="space-y-3">
+            {/* Sticky Story Sub-Tabs + Live Story Controls */}
+            <div className={`sticky -top-3 z-20 -mx-3 -mt-3 px-3 pt-3 pb-2.5 space-y-2.5 backdrop-blur border-b ${readTheme === 'parchment' ? 'bg-amber-50/95 border-amber-200' : 'bg-slate-950/95 border-slate-800/80'}`}>
             {/* Story Sub-Tabs */}
             <div className="flex gap-1.5 bg-slate-900/90 p-1 rounded-2xl border border-slate-800">
               <button
@@ -4229,7 +4231,12 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 ))}
               </select>
             </div>
+              </>
+            )}
+            </div>
 
+            {storySubTab === 'play' && (
+              <>
             {/* Messages */}
             <div className="space-y-3">
               {campaign.messages.length === 0 && (
