@@ -1538,6 +1538,12 @@ export default function App() {
   const [selectedRewardItem, setSelectedRewardItem] = useState(null);
   const [partyCommands, setPartyCommands] = useState({});
   const [battleModalMinimized, setBattleModalMinimized] = useState(false);
+  const [partyRows, setPartyRows] = useState({ hero: 'front' });
+  const [lastPartyCommands, setLastPartyCommands] = useState(null);
+  const [reactionPolicies, setReactionPolicies] = useState({
+    hero: 'Opportunity Attack'
+  });
+  const [combatSubMenu, setCombatSubMenu] = useState({});
   const builderPointsSpent = Object.values(builder.stats || {}).reduce(
     (sum, v) => sum + (POINT_BUY_COST[v] ?? 0),
     0
@@ -2554,64 +2560,146 @@ export default function App() {
     return Math.max(Math.abs(tok.x - heroTok.x), Math.abs(tok.y - heroTok.y)) * 5;
   };
 
+  // Auto-calculate D&D 5e/5.5e skill modifier from character sheet
+  const getSkillMod = (skillName, actor) => {
+    const s = actor?.stats || char.stats || {};
+    const lvl = actor?.level || char.level || 1;
+    const pb = getProfBonus(lvl);
+    const skillAbility = {
+      Athletics: 'str',
+      Acrobatics: 'dex', 'Sleight of Hand': 'dex', Stealth: 'dex',
+      Arcana: 'int', History: 'int', Investigation: 'int', Nature: 'int', Religion: 'int',
+      'Animal Handling': 'wis', Insight: 'wis', Medicine: 'wis', Perception: 'wis', Survival: 'wis',
+      Deception: 'cha', Intimidation: 'cha', Performance: 'cha', Persuasion: 'cha'
+    };
+    const abKey = skillAbility[skillName] || 'wis';
+    const base = calcMod(s[abKey] || 10);
+    const isExp = (actor?.rogueExpertise || char.rogueExpertise || []).includes(skillName);
+    const isProf = isExp || (actor?.skills || []).includes(skillName) || (skillRanks[skillName] || 0) > 0;
+    return base + (isExp ? pb * 2 : isProf ? pb : 0);
+  };
+
+  const getWeaponRangeType = (weapon) => {
+    if (!weapon) return 'melee';
+    const n = (weapon.name || '').toLowerCase();
+    if (n.includes('bow') || n.includes('crossbow')) return 'ranged';
+    if (n.includes('halberd') || n.includes('glaive') || n.includes('pike') || n.includes('lance') || n.includes('whip')) return 'reach';
+    return 'melee';
+  };
+
   const executeWizardryRound = () => {
     const enemyTokens = mapTokens.filter(t => t.type === 'enemy');
-    const heroTok = mapTokens.find(t => t.id === 'hero') || { x: 2, y: 8 };
-    const defaultTargetTok = enemyTokens[0] || null;
-    const defaultTarget = defaultTargetTok?.name || 'the nearest foe';
     const equippedWeapon = (char.inventory || []).find(i => i.equipped && i.category === 'Weapon');
     const weaponName = equippedWeapon?.name || 'Unarmed Strike';
     const weaponDmgExpr = equippedWeapon?.dmg || '1d8';
     const weaponMastery = equippedWeapon?.mastery ? equippedWeapon.mastery.split(' ')[0] : '';
-    const heroMod = Math.max(calcMod(char.stats?.str || 10), calcMod(char.stats?.dex || 10));
-    const heroHitBonus = heroMod + profBonus;
+    const weaponRange = getWeaponRangeType(equippedWeapon);
+    const heroFeats = char.feats || selectedFeats || [];
 
-    // Optional positioning move on the 12x12 grid for the hero
-    const heroCmd = partyCommands.hero || { action: `Weapon: ${weaponName}`, target: defaultTarget, move: 'Hold' };
-    let moveNote = '';
-    if (heroCmd.move && heroCmd.move !== 'Hold') {
-      const targetTok = enemyTokens.find(f => f.name === heroCmd.target) || defaultTargetTok;
-      if (targetTok) {
-        const dx = targetTok.x === heroTok.x ? 0 : (targetTok.x > heroTok.x ? 1 : -1);
-        const dy = targetTok.y === heroTok.y ? 0 : (targetTok.y > heroTok.y ? 1 : -1);
-        const dir = heroCmd.move === 'Advance' ? 1 : -1;
-        const steps = 2; // 10 ft tactical shift
-        tryMoveHeroTo(heroTok.x + dx * dir * steps, heroTok.y + dy * dir * steps);
-        moveNote = ` (${heroCmd.move} 10 ft)`;
-      }
-    }
+    const hasEnemyFront = enemyTokens.some(f => (f.row || 'front') === 'front');
+    const hasHeroFront = (partyRows.hero || 'front') === 'front' || (companions || []).some(c => (partyRows[c.id] || 'front') === 'front');
 
     const richComps = (companions || []).map(getRichCompanion);
     const partyMembers = [
-      { id: 'hero', name: char.name, isHero: true, mod: heroHitBonus },
-      ...richComps.map(c => ({ id: c.id, name: c.name, isHero: false, mod: Math.max(calcMod(c.stats?.str || 10), calcMod(c.stats?.dex || 10)) + 2 }))
+      { id: 'hero', name: char.name, isHero: true, stats: char.stats, feats: heroFeats, fightingStyle: char.fightingStyle || '' },
+      ...richComps.map(c => ({ id: c.id, name: c.name, isHero: false, stats: c.stats, feats: c.feats || [], skills: c.skills || [], fightingStyle: '' }))
     ];
-    const lines = partyMembers.map(member => {
+
+    // Save for Repeat Last Turn shortcut
+    setLastPartyCommands(JSON.parse(JSON.stringify(partyCommands)));
+
+    // Sort by Initiative (DEX + Alert +5)
+    const withInit = partyMembers.map(m => {
+      const dexMod = calcMod(m.stats?.dex || 10);
+      const alertBonus = (m.feats || []).some(f => String(f).toLowerCase().includes('alert')) ? 5 : 0;
+      const initRoll = rollDie(20) + dexMod + alertBonus;
+      return { ...m, initRoll };
+    }).sort((a, b) => b.initRoll - a.initRoll);
+
+    // Apply row shifts
+    const nextRows = { ...partyRows };
+    const lines = withInit.map(member => {
+      const row = partyRows[member.id] || (member.isHero ? 'front' : 'front');
       const fallbackAction = member.isHero ? `Weapon: ${weaponName}` : 'Attack';
-      const cmd = partyCommands[member.id] || { action: fallbackAction, target: defaultTarget };
+      const cmd = partyCommands[member.id] || { action: fallbackAction, target: enemyTokens[0]?.name || 'Foe 1', shift: 'Hold', stance: 'Normal' };
+      const stance = cmd.stance || 'Normal';
+      const reaction = reactionPolicies[member.id] || 'Opportunity Attack';
+
+      if (cmd.shift === 'Shift') {
+        nextRows[member.id] = row === 'front' ? 'back' : 'front';
+      }
+      const shiftTag = cmd.shift === 'Shift' ? ` [Shift ${row.toUpperCase()}→${nextRows[member.id].toUpperCase()}]` : ` [${row.toUpperCase()} Row]`;
+
+      const strMod = calcMod(member.stats?.str || 10);
+      const dexMod = calcMod(member.stats?.dex || 10);
+      const atkMod = Math.max(strMod, dexMod);
+      const pb = member.isHero ? profBonus : 2;
+      let hitBonus = atkMod + pb;
+      let dmgBonus = atkMod;
+      const modNotes = [];
+
+      if (member.isHero && weaponRange === 'ranged' && member.fightingStyle === 'Archery') {
+        hitBonus += 2;
+        modNotes.push('Archery +2 Hit');
+      }
+      if (member.isHero && weaponRange === 'melee' && member.fightingStyle === 'Dueling') {
+        dmgBonus += 2;
+        modNotes.push('Dueling +2 Dmg');
+      }
+      if (stance === 'GWM / SS (-5/+10)') {
+        hitBonus -= 5;
+        dmgBonus += 10;
+        modNotes.push('GWM/SS -5/+10');
+      }
+      const hasAdv = stance === 'Reckless Attack';
+      const hasDis = member.isHero && weaponRange === 'ranged' && row === 'front' && hasEnemyFront;
+      const rollD20 = () => {
+        if (hasAdv && !hasDis) return Math.max(rollDie(20), rollDie(20));
+        if (hasDis && !hasAdv) return Math.min(rollDie(20), rollDie(20));
+        return rollDie(20);
+      };
+
+      const advNote = hasAdv && !hasDis ? ' [ADV]' : hasDis && !hasAdv ? ' [DIS]' : '';
+      const coverNote = row === 'back' && hasHeroFront ? ' [Half Cover +2 AC]' : '';
       const targetTok = enemyTokens.find(f => f.name === cmd.target);
-      const distLabel = targetTok ? ` [${getTokenDistFt(targetTok)} ft]` : '';
-      if (cmd.action === 'Defend') return `${member.name}: Defend / Dodge${member.isHero ? moveNote : ''}`;
-      if (cmd.action === 'Heal') return `${member.name}: Heal / Aid (+${rollDie(4) + 2} HP)${member.isHero ? moveNote : ''}`;
+      const targetRow = targetTok?.row || 'front';
+      const enemyCover = targetRow === 'back' && hasEnemyFront && weaponRange !== 'ranged' ? ' (Target Half Cover)' : '';
+
+      // Handle Tactical Skill Actions (18 D&D Skills)
+      if (cmd.action.startsWith('Skill: ')) {
+        const parts = cmd.action.replace('Skill: ', '').split('|');
+        const actionLabel = parts[0].trim();
+        const skillName = (parts[1] || 'Athletics').trim();
+        const skMod = getSkillMod(skillName, member);
+        const d = rollDie(20);
+        return `Init ${member.initRoll} | ${member.name}${shiftTag}${coverNote}: ${actionLabel} (${skillName} ${d}${formatMod(skMod)} = ${d + skMod}) vs ${cmd.target} | React: ${reaction}`;
+      }
+      if (cmd.action === 'Dodge') return `Init ${member.initRoll} | ${member.name}${shiftTag}: Dodge (incoming attacks DIS) | React: ${reaction}`;
+      if (cmd.action === 'Defend') return `Init ${member.initRoll} | ${member.name}${shiftTag}: Defend / Dodge | React: ${reaction}`;
+      if (cmd.action === 'Heal') return `Init ${member.initRoll} | ${member.name}${shiftTag}: First Aid / Aid (+${rollDie(4) + 2} HP) | React: ${reaction}`;
       if (cmd.action === 'Second Wind') {
         const heal = rollDie(10) + (char.level || 1);
         adjustHp(heal);
-        return `${member.name}: Second Wind (Bonus Action, +${heal} HP)${moveNote}`;
+        return `Init ${member.initRoll} | ${member.name}${shiftTag}: Second Wind (+${heal} HP, Bonus Action) | React: ${reaction}`;
       }
       if (cmd.action.startsWith('Spell: ')) {
         const spellName = cmd.action.replace('Spell: ', '');
-        const hitRoll = rollDie(20) + member.mod;
-        return `${member.name}: Casts ${spellName} on ${cmd.target}${distLabel} — Roll ${hitRoll}${member.isHero ? moveNote : ''}`;
+        const d = rollD20();
+        const spellHit = d + pb + Math.max(calcMod(member.stats?.int || 10), calcMod(member.stats?.wis || 10), calcMod(member.stats?.cha || 10));
+        return `Init ${member.initRoll} | ${member.name}${shiftTag}${coverNote}: Casts ${spellName} on ${cmd.target} — Roll ${spellHit}${advNote} | React: ${reaction}`;
       }
-      const hitRoll = rollDie(20) + member.mod;
-      if (member.isHero && cmd.action.startsWith('Weapon: ')) {
-        const dmg = rollDiceExpr(weaponDmgExpr) + Math.max(1, heroMod);
-        return `${member.name}: ${weaponName} on ${cmd.target}${distLabel} — To Hit ${hitRoll}, Dmg ${dmg}${weaponMastery ? ` (Mastery: ${weaponMastery})` : ''}${moveNote}`;
-      }
-      const dmg = cmd.action === 'Heavy Strike' ? rollDie(8) + rollDie(4) + Math.max(1, member.mod - 1) : rollDie(8) + Math.max(1, member.mod - 1);
-      return `${member.name}: ${cmd.action} on ${cmd.target}${distLabel} — To Hit ${hitRoll}, Dmg ${dmg}${member.isHero ? moveNote : ''}`;
+
+      const d = rollD20();
+      const totalHit = d + hitBonus;
+      const isCrit = d === 20;
+      const rawDmg = rollDiceExpr(weaponDmgExpr) + (isCrit ? rollDiceExpr(weaponDmgExpr) : 0);
+      const totalDmg = Math.max(1, rawDmg + dmgBonus);
+      const notesStr = modNotes.length ? ` [${modNotes.join(', ')}]` : '';
+      return `Init ${member.initRoll} | ${member.name}${shiftTag}${coverNote}: ${member.isHero ? weaponName : cmd.action} on ${cmd.target}${enemyCover} — To Hit ${totalHit} (d20:${d}${formatMod(hitBonus)})${isCrit ? ' CRIT!' : ''}${advNote}, Dmg ${totalDmg}${notesStr}${member.isHero && weaponMastery ? ` (Mastery: ${weaponMastery})` : ''} | React: ${reaction}`;
     });
-    sendStoryMessage(`[Wizardry Combat Round]\n${lines.join('\n')}\nResolve the full round (party hits, weapon masteries, spells, enemy HP/counterattacks) in ONE dramatic reply without asking for more rolls.`);
+
+    setPartyRows(nextRows);
+    sendStoryMessage(`[Wizardry 5.5e Combat Round — 4-Row Phase Resolution]\n${lines.join('\n')}\nEnd-of-Round: Resolve ongoing auras, Concentration CON saves (if hit), and Death Saves if any ally is at 0 HP. Resolve the ENTIRE round in ONE dramatic reply without asking for more rolls.`);
   };
 
   // ============================================================
@@ -6274,12 +6362,14 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       {inBattle && !battleModalMinimized && (() => {
         const foes = mapTokens.filter(t => t.type === 'enemy');
         const equippedWeapon = (char.inventory || []).find(i => i.equipped && i.category === 'Weapon');
+        const weaponRange = getWeaponRangeType(equippedWeapon);
         const heroSpells = [...(char.cantrips || []), ...(char.spells || [])];
         const latestAiMsg = [...(campaign.messages || [])].reverse().find(m => m.role === 'assistant');
         const partyList = [
-          { id: 'hero', name: char.name, hp: char.hp, maxHp: char.maxHp, isHero: true },
-          ...(companions || []).map(getRichCompanion).map(c => ({ id: c.id, name: c.name, hp: c.hp, maxHp: c.maxHp, isHero: false }))
+          { id: 'hero', name: char.name, hp: char.hp, maxHp: char.maxHp, isHero: true, stats: char.stats },
+          ...(companions || []).map(getRichCompanion).map(c => ({ id: c.id, name: c.name, hp: c.hp, maxHp: c.maxHp, isHero: false, stats: c.stats, skills: c.skills }))
         ];
+        const hasEnemyFront = foes.some(f => (f.row || 'front') === 'front');
         return (
           <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-sm flex flex-col justify-between p-4">
             <style>{`
@@ -6296,98 +6386,141 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               {/* Battle Banner */}
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-rose-500/40">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-widest text-rose-400">⚔️ Encounter Engaged</div>
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-rose-400">⚔️ 4-Row Phase Encounter (5.5e)</div>
                   <h2 className="text-lg font-black text-amber-300">{currentLocation.name || currentChapter}</h2>
                 </div>
                 <div className="flex gap-1.5">
+                  {lastPartyCommands && (
+                    <button
+                      type="button"
+                      onClick={() => { setPartyCommands(lastPartyCommands); showToast('Re-queued last round!'); }}
+                      className="px-2.5 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-[11px] font-bold text-amber-300"
+                    >
+                      Repeat [R]
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setBattleModalMinimized(true)}
                     className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-[11px] font-bold text-slate-300"
                   >
-                    View Story
+                    Story
                   </button>
                   <button
                     type="button"
                     onClick={() => { setInBattle(false); setBattleModalMinimized(false); setMapMode('world'); }}
                     className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-rose-500/40 text-[11px] font-bold text-rose-300"
                   >
-                    End Battle
+                    End
                   </button>
                 </div>
               </div>
 
-              {/* Enemy Arena Strip */}
-              <div className="grid grid-cols-2 gap-2">
-                {foes.length > 0 ? foes.map(f => (
-                  <div key={f.id} className="p-3 rounded-2xl bg-gradient-to-br from-rose-950/80 to-slate-900 border border-rose-500/50 text-center space-y-1">
-                    <div className="text-xs font-black text-rose-300">{f.name}</div>
-                    <div className="text-[11px] text-slate-300 font-semibold">{getTokenDistFt(f)} ft away</div>
+              {/* 4-Row Formation Overview */}
+              <div className="space-y-1.5 text-[11px]">
+                <div className="p-2 rounded-xl bg-rose-950/35 border border-rose-500/30 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase text-rose-400 shrink-0">Enemy Back</span>
+                  <div className="flex flex-wrap gap-1 justify-end">
+                    {foes.filter(f => f.row === 'back').length > 0
+                      ? foes.filter(f => f.row === 'back').map(f => (
+                          <span key={f.id} className="px-2 py-0.5 rounded bg-rose-900/60 border border-rose-500/40 font-bold text-rose-200">{f.name}</span>
+                        ))
+                      : <span className="text-slate-500 italic">Empty</span>}
                   </div>
-                )) : (
-                  <div className="col-span-2 p-3 rounded-2xl bg-rose-950/40 border border-rose-500/40 text-center text-xs text-rose-200 font-bold">
-                    Hostile Forces Ahead
+                </div>
+                <div className="p-2 rounded-xl bg-rose-950/60 border border-rose-500/50 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase text-rose-300 shrink-0">Enemy Front</span>
+                  <div className="flex flex-wrap gap-1 justify-end">
+                    {foes.filter(f => (f.row || 'front') === 'front').length > 0
+                      ? foes.filter(f => (f.row || 'front') === 'front').map(f => (
+                          <span key={f.id} className="px-2 py-0.5 rounded bg-rose-600/80 border border-rose-400 font-bold text-white">{f.name}</span>
+                        ))
+                      : <span className="text-slate-400 italic">Hostile Forces</span>}
                   </div>
-                )}
+                </div>
               </div>
 
               {/* Latest Combat Beat */}
               {latestAiMsg && (
-                <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 text-xs text-slate-200 leading-relaxed max-h-40 overflow-y-auto whitespace-pre-wrap">
+                <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 text-xs text-slate-200 leading-relaxed max-h-32 overflow-y-auto whitespace-pre-wrap">
                   {renderStoryText(stripHiddenTags(latestAiMsg.text))}
                 </div>
               )}
 
-              {/* Party Status & Commands */}
+              {/* Party Status & 3-Slot Command Bar */}
               <div className="space-y-2">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
-                  Party Commands (5.5e Sheet + Grid Sync)
-                </div>
                 {partyList.map(member => {
+                  const row = partyRows[member.id] || 'front';
                   const defaultAct = member.isHero && equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack';
-                  const cmd = partyCommands[member.id] || { action: defaultAct, target: foes[0]?.name || 'Foe 1', move: 'Hold' };
+                  const cmd = partyCommands[member.id] || { action: defaultAct, target: foes[0]?.name || 'Foe 1', shift: 'Hold', stance: 'Normal' };
                   const hpPct = Math.max(0, Math.min(100, Math.round((member.hp / Math.max(1, member.maxHp)) * 100)));
+                  const menu = combatSubMenu[member.id] || 'action';
+                  const reaction = reactionPolicies[member.id] || 'Opportunity Attack';
+                  const outOfReach = member.isHero && weaponRange === 'melee' && row === 'back' && hasEnemyFront;
+
                   return (
-                    <div key={member.id} className="p-2.5 rounded-2xl bg-slate-900 border border-slate-800 space-y-1.5 text-xs">
+                    <div key={member.id} className="p-2.5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2 text-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-black text-slate-100">{member.name}</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-black text-slate-100">{member.name}</span>
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${row === 'front' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-sky-500/20 text-sky-300 border border-sky-500/40'}`}>
+                            {row} Row
+                          </span>
+                          {row === 'back' && <span className="text-[9px] text-emerald-300 font-bold">+2 Cover</span>}
+                        </div>
                         <span className="text-[11px] font-bold text-emerald-300">HP {member.hp}/{member.maxHp}</span>
                       </div>
                       <div className="w-full h-1.5 rounded-full bg-slate-950 overflow-hidden">
                         <div className={`h-full transition-all ${hpPct > 50 ? 'bg-emerald-500' : hpPct > 25 ? 'bg-amber-500' : 'bg-rose-500'}`} style={{ width: `${hpPct}%` }} />
                       </div>
-                      <div className="flex items-center gap-1.5 pt-0.5">
-                        <select
-                          value={cmd.action}
-                          onChange={e => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, action: e.target.value } }))}
-                          className="flex-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-[11px]"
-                        >
-                          {member.isHero && equippedWeapon && (
-                            <option value={`Weapon: ${equippedWeapon.name}`}>
-                              {equippedWeapon.name} ({equippedWeapon.dmg || '1d8'})
-                            </option>
-                          )}
-                          <option value="Attack">Attack</option>
-                          <option value="Heavy Strike">Heavy Strike</option>
-                          {member.isHero && char.charClass === 'Fighter' && (
-                            <option value="Second Wind">Second Wind (Heal)</option>
-                          )}
-                          {member.isHero && heroSpells.map(sp => (
-                            <option key={sp} value={`Spell: ${sp}`}>Spell: {sp}</option>
-                          ))}
-                          <option value="Defend">Defend</option>
-                          <option value="Heal">Heal / Aid</option>
-                        </select>
-                        {cmd.action !== 'Defend' && cmd.action !== 'Heal' && cmd.action !== 'Second Wind' && (
+
+                      {/* 3-Slot Command Tabs */}
+                      <div className="grid grid-cols-3 gap-1 text-[10px]">
+                        {[
+                          { id: 'action', label: 'Action' },
+                          { id: 'tactics', label: 'Tactics (18)' },
+                          { id: 'setup', label: 'Row / React' }
+                        ].map(t => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setCombatSubMenu(prev => ({ ...prev, [member.id]: t.id }))}
+                            className={`py-1 rounded-lg font-bold border ${menu === t.id ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-950 border-slate-800 text-slate-400'}`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {menu === 'action' && (
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={cmd.action}
+                            onChange={e => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, action: e.target.value } }))}
+                            className="flex-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-[11px]"
+                          >
+                            {member.isHero && equippedWeapon && (
+                              <option value={`Weapon: ${equippedWeapon.name}`}>
+                                {equippedWeapon.name} ({equippedWeapon.dmg || '1d8'}{outOfReach ? ' • Out of 5ft' : ''})
+                              </option>
+                            )}
+                            <option value="Attack">Attack (Basic)</option>
+                            {member.isHero && char.charClass === 'Fighter' && (
+                              <option value="Second Wind">Second Wind (Bonus Heal)</option>
+                            )}
+                            {member.isHero && heroSpells.map(sp => (
+                              <option key={sp} value={`Spell: ${sp}`}>Spell: {sp}</option>
+                            ))}
+                            <option value="Dodge">Dodge (DIS incoming)</option>
+                            <option value="Heal">First Aid (Medicine)</option>
+                          </select>
                           <select
                             value={cmd.target}
                             onChange={e => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, target: e.target.value } }))}
                             className="w-28 px-1.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-[11px]"
                           >
                             {foes.length > 0 ? foes.map(f => (
-                              <option key={f.id} value={f.name}>
-                                {f.name} ({getTokenDistFt(f)} ft)
-                              </option>
+                              <option key={f.id} value={f.name}>{f.name}</option>
                             )) : (
                               <>
                                 <option value="Foe 1">Foe 1</option>
@@ -6395,25 +6528,58 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                               </>
                             )}
                           </select>
-                        )}
-                      </div>
-                      {member.isHero && (
-                        <div className="flex items-center gap-1.5 text-[10px]">
-                          <span className="text-slate-400">Position:</span>
-                          {['Hold', 'Advance', 'Retreat'].map(mv => (
-                            <button
-                              key={mv}
-                              type="button"
-                              onClick={() => setPartyCommands(prev => ({ ...prev, hero: { ...cmd, move: mv } }))}
-                              className={`px-2 py-0.5 rounded-md border font-bold ${
-                                (cmd.move || 'Hold') === mv
-                                  ? 'bg-amber-500 text-slate-950 border-amber-400'
-                                  : 'bg-slate-950 border-slate-800 text-slate-400'
-                              }`}
-                            >
-                              {mv}
-                            </button>
-                          ))}
+                        </div>
+                      )}
+
+                      {menu === 'tactics' && (
+                        <select
+                          value={cmd.action}
+                          onChange={e => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, action: e.target.value } }))}
+                          className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-amber-500/40 text-[11px]"
+                        >
+                          <option value="Skill: Shove / Pull | Athletics">Shove / Pull (Athletics {formatMod(getSkillMod('Athletics', member))})</option>
+                          <option value="Skill: Grapple / Pin | Athletics">Grapple / Pin (Athletics {formatMod(getSkillMod('Athletics', member))})</option>
+                          <option value="Skill: Tumble Shift | Acrobatics">Tumble Evade (Acrobatics {formatMod(getSkillMod('Acrobatics', member))})</option>
+                          <option value="Skill: Hide | Stealth">Hide — Back Row (Stealth {formatMod(getSkillMod('Stealth', member))})</option>
+                          <option value="Skill: Disarm | Sleight of Hand">Disarm / Steal (Sleight of Hand {formatMod(getSkillMod('Sleight of Hand', member))})</option>
+                          <option value="Skill: Taunt | Intimidation">Taunt (Intimidation {formatMod(getSkillMod('Intimidation', member))})</option>
+                          <option value="Skill: Feint | Deception">Feint (Deception {formatMod(getSkillMod('Deception', member))})</option>
+                          <option value="Skill: Command Companion | Animal Handling">Command Companion (Animal Handling {formatMod(getSkillMod('Animal Handling', member))})</option>
+                          <option value="Skill: Inspect Target | Perception">Inspect Target (Perception {formatMod(getSkillMod('Perception', member))})</option>
+                          <option value="Skill: Recall Lore | Arcana">Recall Lore (Arcana {formatMod(getSkillMod('Arcana', member))})</option>
+                          <option value="Skill: First Aid | Medicine">First Aid (Medicine {formatMod(getSkillMod('Medicine', member))})</option>
+                        </select>
+                      )}
+
+                      {menu === 'setup' && (
+                        <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, shift: cmd.shift === 'Shift' ? 'Hold' : 'Shift' } }))}
+                            className={`px-2 py-1 rounded-lg border font-bold ${cmd.shift === 'Shift' ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-slate-950 border-slate-700 text-slate-300'}`}
+                          >
+                            {cmd.shift === 'Shift' ? 'Shift Row' : 'Hold Row'}
+                          </button>
+                          <select
+                            value={cmd.stance || 'Normal'}
+                            onChange={e => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, stance: e.target.value } }))}
+                            className="px-1.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[10px]"
+                          >
+                            <option value="Normal">Stance: Normal</option>
+                            <option value="GWM / SS (-5/+10)">GWM/SS (-5/+10)</option>
+                            <option value="Reckless Attack">Reckless (ADV)</option>
+                          </select>
+                          <select
+                            value={reaction}
+                            onChange={e => setReactionPolicies(prev => ({ ...prev, [member.id]: e.target.value }))}
+                            className="px-1.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[10px]"
+                          >
+                            <option value="Opportunity Attack">OA</option>
+                            <option value="Shield (+5 AC)">Shield</option>
+                            <option value="Sentinel">Sentinel</option>
+                            <option value="Uncanny Dodge">Uncanny Dodge</option>
+                            <option value="Counterspell">Counterspell</option>
+                          </select>
                         </div>
                       )}
                     </div>
@@ -6430,7 +6596,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 onClick={executeWizardryRound}
                 className="w-full py-3 rounded-2xl bg-rose-500 hover:bg-rose-400 text-white font-black text-sm shadow-lg shadow-rose-500/25 disabled:opacity-50"
               >
-                {isSending ? 'Resolving Round...' : '⚔️ Execute Full Combat Round'}
+                {isSending ? 'Resolving Round...' : '⚔️ Execute Full 5.5e Combat Round'}
               </button>
             </div>
           </div>
