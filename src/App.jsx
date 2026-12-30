@@ -1536,6 +1536,7 @@ export default function App() {
   const [showPrepareSpellsModal, setShowPrepareSpellsModal] = useState(false);
   const [rewardPopup, setRewardPopup] = useState(null);
   const [selectedRewardItem, setSelectedRewardItem] = useState(null);
+  const [partyCommands, setPartyCommands] = useState({});
   const builderPointsSpent = Object.values(builder.stats || {}).reduce(
     (sum, v) => sum + (POINT_BUY_COST[v] ?? 0),
     0
@@ -2535,6 +2536,83 @@ export default function App() {
     sendStoryMessage(text);
   };
 
+  const rollDiceExpr = (expr = '1d8') => {
+    const m = String(expr).match(/(\d+)d(\d+)(?:\s*\+\s*(\d+))?/i);
+    if (!m) return rollDie(8);
+    const count = Number(m[1]) || 1;
+    const sides = Number(m[2]) || 8;
+    const flat = Number(m[3]) || 0;
+    let total = flat;
+    for (let i = 0; i < count; i++) total += rollDie(sides);
+    return total;
+  };
+
+  const getTokenDistFt = (tok) => {
+    const heroTok = mapTokens.find(t => t.id === 'hero') || { x: 2, y: 8 };
+    if (!tok) return 0;
+    return Math.max(Math.abs(tok.x - heroTok.x), Math.abs(tok.y - heroTok.y)) * 5;
+  };
+
+  const executeWizardryRound = () => {
+    const enemyTokens = mapTokens.filter(t => t.type === 'enemy');
+    const heroTok = mapTokens.find(t => t.id === 'hero') || { x: 2, y: 8 };
+    const defaultTargetTok = enemyTokens[0] || null;
+    const defaultTarget = defaultTargetTok?.name || 'the nearest foe';
+    const equippedWeapon = (char.inventory || []).find(i => i.equipped && i.category === 'Weapon');
+    const weaponName = equippedWeapon?.name || 'Unarmed Strike';
+    const weaponDmgExpr = equippedWeapon?.dmg || '1d8';
+    const weaponMastery = equippedWeapon?.mastery ? equippedWeapon.mastery.split(' ')[0] : '';
+    const heroMod = Math.max(calcMod(char.stats?.str || 10), calcMod(char.stats?.dex || 10));
+    const heroHitBonus = heroMod + profBonus;
+
+    // Optional positioning move on the 12x12 grid for the hero
+    const heroCmd = partyCommands.hero || { action: `Weapon: ${weaponName}`, target: defaultTarget, move: 'Hold' };
+    let moveNote = '';
+    if (heroCmd.move && heroCmd.move !== 'Hold') {
+      const targetTok = enemyTokens.find(f => f.name === heroCmd.target) || defaultTargetTok;
+      if (targetTok) {
+        const dx = targetTok.x === heroTok.x ? 0 : (targetTok.x > heroTok.x ? 1 : -1);
+        const dy = targetTok.y === heroTok.y ? 0 : (targetTok.y > heroTok.y ? 1 : -1);
+        const dir = heroCmd.move === 'Advance' ? 1 : -1;
+        const steps = 2; // 10 ft tactical shift
+        tryMoveHeroTo(heroTok.x + dx * dir * steps, heroTok.y + dy * dir * steps);
+        moveNote = ` (${heroCmd.move} 10 ft)`;
+      }
+    }
+
+    const richComps = (companions || []).map(getRichCompanion);
+    const partyMembers = [
+      { id: 'hero', name: char.name, isHero: true, mod: heroHitBonus },
+      ...richComps.map(c => ({ id: c.id, name: c.name, isHero: false, mod: Math.max(calcMod(c.stats?.str || 10), calcMod(c.stats?.dex || 10)) + 2 }))
+    ];
+    const lines = partyMembers.map(member => {
+      const fallbackAction = member.isHero ? `Weapon: ${weaponName}` : 'Attack';
+      const cmd = partyCommands[member.id] || { action: fallbackAction, target: defaultTarget };
+      const targetTok = enemyTokens.find(f => f.name === cmd.target);
+      const distLabel = targetTok ? ` [${getTokenDistFt(targetTok)} ft]` : '';
+      if (cmd.action === 'Defend') return `${member.name}: Defend / Dodge${member.isHero ? moveNote : ''}`;
+      if (cmd.action === 'Heal') return `${member.name}: Heal / Aid (+${rollDie(4) + 2} HP)${member.isHero ? moveNote : ''}`;
+      if (cmd.action === 'Second Wind') {
+        const heal = rollDie(10) + (char.level || 1);
+        adjustHp(heal);
+        return `${member.name}: Second Wind (Bonus Action, +${heal} HP)${moveNote}`;
+      }
+      if (cmd.action.startsWith('Spell: ')) {
+        const spellName = cmd.action.replace('Spell: ', '');
+        const hitRoll = rollDie(20) + member.mod;
+        return `${member.name}: Casts ${spellName} on ${cmd.target}${distLabel} — Roll ${hitRoll}${member.isHero ? moveNote : ''}`;
+      }
+      const hitRoll = rollDie(20) + member.mod;
+      if (member.isHero && cmd.action.startsWith('Weapon: ')) {
+        const dmg = rollDiceExpr(weaponDmgExpr) + Math.max(1, heroMod);
+        return `${member.name}: ${weaponName} on ${cmd.target}${distLabel} — To Hit ${hitRoll}, Dmg ${dmg}${weaponMastery ? ` (Mastery: ${weaponMastery})` : ''}${moveNote}`;
+      }
+      const dmg = cmd.action === 'Heavy Strike' ? rollDie(8) + rollDie(4) + Math.max(1, member.mod - 1) : rollDie(8) + Math.max(1, member.mod - 1);
+      return `${member.name}: ${cmd.action} on ${cmd.target}${distLabel} — To Hit ${hitRoll}, Dmg ${dmg}${member.isHero ? moveNote : ''}`;
+    });
+    sendStoryMessage(`[Wizardry Combat Round]\n${lines.join('\n')}\nResolve the full round (party hits, weapon masteries, spells, enemy HP/counterattacks) in ONE dramatic reply without asking for more rolls.`);
+  };
+
   // ============================================================
   // AI DUNGEON MASTER LOOP
   // ============================================================
@@ -2592,6 +2670,7 @@ ${currentPack.gearMask ? `WORLD-FITTING GEAR MASKING RULE:\n- ${currentPack.gear
 PACING (TOKEN-SAVER): Resolve minor actions smoothly in one punchy beat instead of dragging out small back-and-forths, and offer 2-3 clear choices when appropriate.
 TACTICAL BATTLE & INITIATIVE RULES (5.5e):
 - When a fight starts, ambushes, or is initiated, include [BATTLE_START] in your reply.
+- When you receive a [Wizardry Combat Round] message, NEVER ask "Who do you attack?", "Roll to hit", or "Roll damage". Resolve ALL party actions and enemy counterattacks immediately in ONE vivid reply.
 - When combat starts, ALWAYS roll Initiative for every enemy and ally/NPC, ask the player to roll Initiative (1d20 + DEX mod, +5 if they have the Alert feat), and announce the full turn order.
 - Move enemies and allies/NPCs each turn on the 12x12 tabletop grid using [MOVE: id=x,y] (x,y from 1 to 12; ids: ally1, foe1, foe2).
 - When combat concludes, include [BATTLE_END].
@@ -4375,6 +4454,101 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               >
                 <Dices className="w-4 h-4" /> Roll {detectedRoll.label} (1d20{formatMod(detectedRoll.mod)})
               </button>
+            )}
+
+            {/* Wizardry-Style Party Combat Panel */}
+            {inBattle && (
+              <div className="p-3 rounded-2xl bg-slate-900 border border-rose-500/50 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-black text-rose-400 uppercase text-[11px]">⚔️ Party Combat Commands</span>
+                  <span className="text-[10px] text-slate-400">5.5e Sheet + Grid Sync</span>
+                </div>
+                <div className="space-y-1.5">
+                  {[
+                    { id: 'hero', name: char.name, isHero: true },
+                    ...(companions || []).map(getRichCompanion).map(c => ({ id: c.id, name: c.name, isHero: false }))
+                  ].map(member => {
+                    const foes = mapTokens.filter(t => t.type === 'enemy');
+                    const equippedWeapon = (char.inventory || []).find(i => i.equipped && i.category === 'Weapon');
+                    const defaultAct = member.isHero && equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack';
+                    const cmd = partyCommands[member.id] || { action: defaultAct, target: foes[0]?.name || 'Foe 1', move: 'Hold' };
+                    const heroSpells = member.isHero ? [...(char.cantrips || []), ...(char.spells || [])] : [];
+                    return (
+                      <div key={member.id} className="space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-20 truncate font-bold text-slate-200 text-[11px]">{member.name}</span>
+                          <select
+                            value={cmd.action}
+                            onChange={e => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, action: e.target.value } }))}
+                            className="flex-1 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[11px]"
+                          >
+                            {member.isHero && equippedWeapon && (
+                              <option value={`Weapon: ${equippedWeapon.name}`}>
+                                {equippedWeapon.name} ({equippedWeapon.dmg || '1d8'})
+                              </option>
+                            )}
+                            <option value="Attack">Attack</option>
+                            <option value="Heavy Strike">Heavy Strike</option>
+                            {member.isHero && char.charClass === 'Fighter' && (
+                              <option value="Second Wind">Second Wind (Heal)</option>
+                            )}
+                            {heroSpells.map(sp => (
+                              <option key={sp} value={`Spell: ${sp}`}>Spell: {sp}</option>
+                            ))}
+                            <option value="Defend">Defend</option>
+                            <option value="Heal">Heal / Aid</option>
+                          </select>
+                          {cmd.action !== 'Defend' && cmd.action !== 'Heal' && cmd.action !== 'Second Wind' && (
+                            <select
+                              value={cmd.target}
+                              onChange={e => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, target: e.target.value } }))}
+                              className="w-28 px-1.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[11px]"
+                            >
+                              {foes.length > 0 ? foes.map(f => (
+                                <option key={f.id} value={f.name}>
+                                  {f.name} ({getTokenDistFt(f)} ft)
+                                </option>
+                              )) : (
+                                <>
+                                  <option value="Foe 1">Foe 1</option>
+                                  <option value="Foe 2">Foe 2</option>
+                                </>
+                              )}
+                            </select>
+                          )}
+                        </div>
+                        {member.isHero && (
+                          <div className="flex items-center gap-1.5 pl-20 text-[10px]">
+                            <span className="text-slate-400">Move:</span>
+                            {['Hold', 'Advance', 'Retreat'].map(mv => (
+                              <button
+                                key={mv}
+                                type="button"
+                                onClick={() => setPartyCommands(prev => ({ ...prev, hero: { ...cmd, move: mv } }))}
+                                className={`px-2 py-0.5 rounded-md border font-bold ${
+                                  (cmd.move || 'Hold') === mv
+                                    ? 'bg-amber-500 text-slate-950 border-amber-400'
+                                    : 'bg-slate-950 border-slate-800 text-slate-400'
+                                }`}
+                              >
+                                {mv}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  disabled={isSending}
+                  onClick={executeWizardryRound}
+                  className="w-full py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-black text-xs disabled:opacity-50"
+                >
+                  Execute Full Combat Round
+                </button>
+              </div>
             )}
             {/* Do / Say / Story Input Mode Pills */}
             <div className="flex gap-1.5 pt-1">
