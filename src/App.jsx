@@ -3402,6 +3402,117 @@ const inferChapterIndexForLocation = (locName = '', locDesc = '', worldId = 'lot
   return null;
 };
 
+const inferSceneAndChapterFromMessages = (messages = [], worldId = 'lotr', bookTitle = '', currentChapterIndex = 0) => {
+  if (!Array.isArray(messages) || messages.length === 0) return null;
+
+  const isHobbit = worldId === 'lotr' && String(bookTitle || '').trim() === 'The Hobbit';
+
+  const RULES_BY_WORLD = {
+    hobbit: [
+      { chapterIdx: 6, name: 'Erebor & The Lonely Mountain', desc: 'The ancient dwarven realm beneath the Lonely Mountain, guarded by Smaug.', re: /\b(?:erebor|lonely mountain|smaug(?:'s|’s)?\s+lair|front gate|ravenhill)\b/gi },
+      { chapterIdx: 5, name: 'Lake-town (Esgaroth)', desc: 'A wooden trading town built on stilts across the Long Lake.', re: /\b(?:lake-town|laketown|esgaroth|long lake)\b/gi },
+      { chapterIdx: 4, name: 'Mirkwood', desc: 'The vast, shadowed forest of giant spiders and the Elvenking’s halls.', re: /\b(?:mirkwood|elvenking(?:'s|’s)?\s+halls|thranduil(?:'s|’s)?\s+halls|enchanted river|beorn(?:'s|’s)?\s+hall)\b/gi },
+      { chapterIdx: 3, name: 'The High Pass', desc: 'Stony, winding mountain trails rising into the cold, mist-shrouded peaks of the Misty Mountains.', re: /\b(?:high pass|goblin-town|goblin town|gollum(?:'s|’s)?\s+cave|stone[- ]giants?|misty mountains|overhill|underhill)\b/gi },
+      { chapterIdx: 2, name: 'Rivendell / Last Bridge', desc: 'Elrond’s hidden valley refuge and the nearby Last Bridge beneath the eaves of the Misty Mountains.', re: /\b(?:rivendell|last homely house|house of elrond|imladris|last bridge|elven smith)\b/gi },
+      { chapterIdx: 1, name: 'Trollshaws', desc: 'Dark pine hills and stone clearings east of the Shire where trolls prowl.', re: /\b(?:trollshaws|troll cave|troll clearing|lone-lands|lone lands|hoarwell)\b/gi },
+      { chapterIdx: 0, name: 'The Shire & Bag End', desc: 'Rolling green hills of Hobbiton and Bag End, where the journey begins.', re: /\b(?:bag end|hobbiton|the shire|bywater|green dragon(?:\s+inn)?|buckland)\b/gi },
+    ],
+    lotr: [
+      { chapterIdx: 6, name: 'Amon Hen', desc: 'The Hill of Sight above the Great River Anduin and the Falls of Rauros.', re: /\b(?:amon hen|rauros|parth galen)\b/gi },
+      { chapterIdx: 5, name: 'Lothlórien', desc: 'The golden wood of Lady Galadriel and the tree-city of Caras Galadhon.', re: /\b(?:lothl[oó]rien|caras galadhon|galadriel)\b/gi },
+      { chapterIdx: 4, name: 'Mines of Moria', desc: 'The shadowed subterranean halls of Khazad-dûm beneath the Misty Mountains.', re: /\b(?:mines of moria|moria|khazad-d[uû]m|khazad dum|caradhras|balrog)\b/gi },
+      { chapterIdx: 3, name: 'Rivendell', desc: 'The Last Homely House east of the Sea, refuge of Elrond.', re: /\b(?:rivendell|imladris|last homely house|high pass)\b/gi },
+      { chapterIdx: 2, name: 'Weathertop', desc: 'The windswept ruins of Amon Sûl watching over the Great East Road.', re: /\b(?:weathertop|amon s[uû]l|amon sul)\b/gi },
+      { chapterIdx: 1, name: 'Bree', desc: 'A crossroads village of Men and Hobbits home to The Prancing Pony.', re: /\b(?:prancing pony|bree|trollshaws)\b/gi },
+      { chapterIdx: 0, name: 'The Shire', desc: 'Rolling green hills of Hobbiton and Bag End.', re: /\b(?:bag end|hobbiton|the shire|bywater|green dragon(?:\s+inn)?)\b/gi },
+    ],
+    got: [
+      { chapterIdx: 5, name: 'Dragonstone', desc: 'The volcanic island citadel at the mouth of Blackwater Bay.', re: /\b(?:dragonstone)\b/gi },
+      { chapterIdx: 4, name: 'Riverrun', desc: 'The triangular river fortress of House Tully.', re: /\b(?:whispering wood|riverrun)\b/gi },
+      { chapterIdx: 3, name: 'Crossroads Inn', desc: 'The busy tavern where the Kingsroad meets the River Road.', re: /\b(?:crossroads inn|river road|the trident)\b/gi },
+      { chapterIdx: 2, name: 'King’s Landing', desc: 'The sprawling capital of the Seven Kingdoms beneath the Red Keep.', re: /\b(?:king['’]s landing|red keep|iron throne|blackwater)\b/gi },
+      { chapterIdx: 1, name: 'The Kingsroad', desc: 'The long stone highway cutting south through Moat Cailin and the Neck.', re: /\b(?:kingsroad|moat cailin|the neck)\b/gi },
+      { chapterIdx: 0, name: 'Winterfell', desc: 'The ancient stone stronghold of House Stark in the North.', re: /\b(?:winterfell|godswood)\b/gi },
+    ],
+    hp: [
+      { chapterIdx: 5, name: 'Third-Floor Corridor', desc: 'The forbidden corridor guarding the trapdoor beneath Hogwarts.', re: /\b(?:third-floor|third floor|trapdoor|philosopher(?:'s|’s)? stone|sorcerer(?:'s|’s)? stone)\b/gi },
+      { chapterIdx: 4, name: 'Forbidden Forest', desc: 'The ancient, misty woodland bordering Hogwarts grounds.', re: /\b(?:forbidden forest|dark forest)\b/gi },
+      { chapterIdx: 3, name: 'Mirror Hall', desc: 'A forgotten classroom housing the Mirror of Erised.', re: /\b(?:mirror hall|erised)\b/gi },
+      { chapterIdx: 2, name: 'Hogwarts Dungeons', desc: 'Cold stone corridors beneath the castle near the Potions classroom.', re: /\b(?:potions classroom|the dungeons?)\b/gi },
+      { chapterIdx: 1, name: 'Hogwarts', desc: 'The enchanted castle of witchcraft and wizardry.', re: /\b(?:great hall|gryffindor|hogsmeade|hogwarts)\b/gi },
+      { chapterIdx: 0, name: 'Diagon Alley', desc: 'The hidden cobblestone shopping street of the wizarding world.', re: /\b(?:diagon alley|leaky cauldron|ollivanders|gringotts)\b/gi },
+    ],
+    kk: [
+      { chapterIdx: 4, name: 'Cinderella Castle', desc: 'The soaring spire at the heart of the Magic Kingdom.', re: /\b(?:cinderella castle|fantasyland)\b/gi },
+      { chapterIdx: 3, name: 'Utilidor Tunnels', desc: 'The hidden service corridors running beneath the park.', re: /\b(?:utilidor|service tunnels?|backstage tunnels?)\b/gi },
+      { chapterIdx: 2, name: 'Adventureland', desc: 'Torchlit jungles, twisting waterways, and restless magic.', re: /\b(?:adventureland|jungle cruise|tiki room|overtakers?)\b/gi },
+      { chapterIdx: 1, name: 'Main Street, U.S.A.', desc: 'Lantern-lit turn-of-the-century boulevard leading toward the Castle.', re: /\b(?:main street|emporium)\b/gi },
+      { chapterIdx: 0, name: 'Main Gate', desc: 'The park entrance turnstiles beneath the railroad station.', re: /\b(?:main gate|turnstiles?)\b/gi },
+    ],
+    hg: [
+      { chapterIdx: 4, name: 'The Finale', desc: 'The closing storm of the Arena where the last tributes clash.', re: /\b(?:muttations?|the feast)\b/gi },
+      { chapterIdx: 3, name: 'Arena Forest', desc: 'Dense canopy hiding traps, streams, and tracker jacker nests.', re: /\b(?:tracker jackers?|arena forest|arena lake)\b/gi },
+      { chapterIdx: 2, name: 'The Cornucopia', desc: 'The gleaming golden horn at the center of the Arena clearing.', re: /\b(?:cornucopia|bloodbath)\b/gi },
+      { chapterIdx: 1, name: 'The Capitol', desc: 'Towering glass spires and the tribute Training Center.', re: /\b(?:the capitol|training center|tribute parade)\b/gi },
+      { chapterIdx: 0, name: 'District 12', desc: 'The coal-mining district home to the Seam and the Hob.', re: /\b(?:district 12|the reaping|the seam|the hob)\b/gi },
+    ],
+  };
+
+  const rules = isHobbit ? RULES_BY_WORLD.hobbit : (RULES_BY_WORLD[worldId] || RULES_BY_WORLD.lotr);
+
+  const FUTURE_AFTER_RE = /^\s*(?:,)?\s*(?:loom(?:s|ing)?\s+ahead|lies?\s+ahead|lie\s+ahead|are\s+ahead|is\s+ahead|ahead\b|in\s+the\s+distance|far\s+off|on\s+the\s+horizon|beyond\b|still\s+far|await(?:s|ing)?)/i;
+  const FUTURE_BEFORE_RE = /(?:\b(?:toward|towards|heading\s+(?:for|to|toward|towards)|bound\s+for|road\s+to|journey\s+to|way\s+to|path\s+to|quest\s+(?:for|to)|destination\s+(?:is|of)|goal\s+(?:is|of)|to\s+reach|before\s+reaching|far\s+from|distant|someday|eventually|ahead\s+(?:lies?|looms?|stands?)|leaving)\s+(?:the\s+)?)$/i;
+  const STRONG_ARRIVAL_RE = /(?:\b(?:entered|entering|arrived\s+(?:at|in)|reached|reaching|welcome\s+to|standing\s+in|stand\s+in|inside|within|climbing\s+(?:the\s+)?(?:stony\s+)?(?:trails?\s+of\s+)?(?:the\s+)?|winding\s+into|deep\s+in(?:to)?|heart\s+of|assemble\s+by|assembled\s+by|by\s+the|across\s+the)\s+(?:the\s+)?)$/i;
+
+  const assistantMsgs = messages
+    .filter(m => m && m.role === 'assistant' && typeof m.text === 'string' && m.text.trim().length > 0)
+    .slice(-8)
+    .reverse();
+
+  const curIdx = typeof currentChapterIndex === 'number' && currentChapterIndex >= 0 ? currentChapterIndex : 0;
+
+  for (const msg of assistantMsgs) {
+    const text = msg.text;
+    const candidates = [];
+    for (const rule of rules) {
+      const re = new RegExp(rule.re.source, rule.re.flags);
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        const before = text.slice(Math.max(0, m.index - 45), m.index);
+        const after = text.slice(m.index + m[0].length, Math.min(text.length, m.index + m[0].length + 40));
+        const isStrong = STRONG_ARRIVAL_RE.test(before);
+        const isFuture = !isStrong && (FUTURE_BEFORE_RE.test(before) || FUTURE_AFTER_RE.test(after));
+        if (isFuture) continue;
+        // Guard against wild jumps to far-off chapters from a passing mention
+        const explicitJump = /\b(?:entered|arrived\s+(?:at|in)|reached|welcome\s+to|inside)\s+(?:the\s+)?$/i.test(before);
+        if (rule.chapterIdx > curIdx + 2 && !explicitJump) continue;
+        const score = (isStrong ? 3 : 1) + (m.index / Math.max(1, text.length)) * 0.5 + (rule.chapterIdx >= curIdx ? 0.4 : 0);
+        candidates.push({
+          chapterIdx: rule.chapterIdx,
+          name: rule.name,
+          desc: rule.desc,
+          matched: m[0],
+          isStrong,
+          score,
+          index: m.index,
+        });
+      }
+    }
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => b.score - a.score || b.chapterIdx - a.chapterIdx);
+      const best = candidates[0];
+      return {
+        chapterIdx: best.chapterIdx,
+        name: best.name,
+        desc: best.desc,
+        matched: best.matched,
+        isStrong: best.isStrong,
+      };
+    }
+  }
+  return null;
+};
+
 const GEAR_CATALOG = [
   { id: 'longsword', name: 'Longsword', category: 'Weapon', weightKg: 1.4, cost: 15, acBonus: 0, dmg: '1d8 slashing', mastery: 'Sap (Disadv on foe’s next attack)' },
   { id: 'rapier', name: 'Rapier', category: 'Weapon', weightKg: 0.9, cost: 25, acBonus: 0, dmg: '1d8 piercing', mastery: 'Vex (Adv on your next attack vs target)' },
@@ -6039,27 +6150,48 @@ export default function App() {
   const [battleCat, setBattleCat] = useState('strike');
   const [selectedAtlasChapter, setSelectedAtlasChapter] = useState(null);
 
-  // Keep chapterIndex & Atlas pin automatically synced when currentLocation moves into a later chapter region (including legacy saves!)
+  // Keep currentLocation, chapterIndex & Atlas pin synced from location OR recent DM story prose (including legacy saves stuck on "Opening Location")
   useEffect(() => {
-    const inferred = inferChapterIndexForLocation(currentLocation?.name, currentLocation?.desc, campaign?.worldId, campaign?.title);
-    if (typeof inferred !== 'number' || inferred < 0) return;
     const chList = getChaptersForCampaign(campaign);
-    if (inferred >= chList.length) return;
-    if (inferred > (campaign?.chapterIndex || 0)) {
-      const chLabel = chList[inferred] || `Ch. ${inferred + 1}`;
+    const curCh = campaign?.chapterIndex || 0;
+    const locName = String(currentLocation?.name || '').trim();
+    const isPlaceholderLoc = !locName || locName.toLowerCase() === 'opening location';
+
+    let targetCh = inferChapterIndexForLocation(locName, currentLocation?.desc, campaign?.worldId, campaign?.title);
+    if (isPlaceholderLoc || typeof targetCh !== 'number' || targetCh <= curCh) {
+      const fromMsgs = inferSceneAndChapterFromMessages(campaign?.messages || [], campaign?.worldId, campaign?.title, curCh);
+      if (fromMsgs) {
+        if (isPlaceholderLoc) {
+          setCurrentLocation({ name: fromMsgs.name, desc: fromMsgs.desc });
+          setDiscoveredLocations(prev => {
+            if (prev.some(l => l.name.toLowerCase() === fromMsgs.name.toLowerCase())) return prev;
+            const next = [...prev, { name: fromMsgs.name, desc: fromMsgs.desc }];
+            setSelectedLocationIdx(next.length - 1);
+            return next;
+          });
+        }
+        if (fromMsgs.chapterIdx > (typeof targetCh === 'number' ? targetCh : curCh)) {
+          targetCh = fromMsgs.chapterIdx;
+        }
+      }
+    }
+
+    if (typeof targetCh !== 'number' || targetCh < 0 || targetCh >= chList.length) return;
+    if (targetCh > curCh) {
+      const chLabel = chList[targetCh] || `Ch. ${targetCh + 1}`;
       const note = `Reached ${chLabel}.`;
       setCampaign(prev => {
-        if ((prev.chapterIndex || 0) >= inferred) return prev;
+        if ((prev.chapterIndex || 0) >= targetCh) return prev;
         const hasNote = (prev.history || []).includes(note);
         return {
           ...prev,
-          chapterIndex: inferred,
+          chapterIndex: targetCh,
           history: hasNote ? prev.history : [note, ...(prev.history || [])]
         };
       });
       setSelectedAtlasChapter(null);
     }
-  }, [currentLocation?.name, currentLocation?.desc, campaign?.worldId, campaign?.title, campaign?.chapterIndex]);
+  }, [currentLocation?.name, currentLocation?.desc, campaign?.worldId, campaign?.title, campaign?.chapterIndex, campaign?.messages?.length]);
   const [storybookEntries, setStorybookEntries] = useState([]);
   const storybookEndRef = useRef(null);
   const builderPointsSpent = Object.values(builder.stats || {}).reduce(
@@ -8168,28 +8300,40 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           showToast(`Arrived at ${locName}`);
         }
       } else {
-        // Fallback: auto-detect well-known book locations in the DM's prose
-        const knownLocs = [
-          { re: /green dragon(?:\s+inn)?/i, name: 'The Green Dragon Inn', desc: 'A cozy tavern in Bywater where hobbits gather for ale, song, and hearthfire.' },
-          { re: /bag end/i, name: 'Bag End', desc: 'Bilbo Baggins’s comfortable hobbit-hole overlooking the green hills of the Shire.' },
-          { re: /bywater/i, name: 'Bywater', desc: 'A quiet village in the Shire south of Hobbiton.' },
-          { re: /prancing pony/i, name: 'The Prancing Pony', desc: 'A bustling inn in Bree frequented by rangers, travelers, and rumors.' },
-          { re: /rivendell/i, name: 'Rivendell', desc: 'The hidden elven refuge of Elrond, nestled in a steep valley.' },
-          { re: /weathertop/i, name: 'Weathertop', desc: 'The wind-swept ruins of Amon Sûl watching over the East Road.' },
-          { re: /winterfell/i, name: 'Winterfell', desc: 'The ancient stone stronghold of House Stark in the North.' },
-          { re: /hogwarts|great hall/i, name: 'Hogwarts', desc: 'The enchanted castle of witchcraft and wizardry.' },
-          { re: /diagon alley/i, name: 'Diagon Alley', desc: 'The hidden cobblestone shopping street of the wizarding world.' }
-        ];
-        const hit = knownLocs.find(k => k.re.test(reply));
-        if (hit) {
-          setCurrentLocation({ name: hit.name, desc: hit.desc });
+        // Fallback: infer active scene & chapter from the DM's latest prose (ignoring distant future mentions)
+        const inferredScene = inferSceneAndChapterFromMessages(
+          [...(campaign.messages || []), { role: 'assistant', text: reply }],
+          campaign?.worldId,
+          campaign?.title,
+          campaign?.chapterIndex || 0
+        );
+        if (inferredScene) {
+          setCurrentLocation({ name: inferredScene.name, desc: inferredScene.desc });
           setDiscoveredLocations(prev => {
-            const existsIdx = prev.findIndex(l => l.name.toLowerCase() === hit.name.toLowerCase());
-            if (existsIdx >= 0) return prev;
-            const next = [...prev, { name: hit.name, desc: hit.desc }];
+            const existsIdx = prev.findIndex(l => l.name.toLowerCase() === inferredScene.name.toLowerCase());
+            if (existsIdx >= 0) {
+              setSelectedLocationIdx(existsIdx);
+              return prev;
+            }
+            const next = [...prev, { name: inferredScene.name, desc: inferredScene.desc }];
             setSelectedLocationIdx(next.length - 1);
             return next;
           });
+          if (typeof inferredScene.chapterIdx === 'number' && inferredScene.chapterIdx > (campaign?.chapterIndex || 0) && inferredScene.chapterIdx < chapters.length) {
+            setCampaign(prev => {
+              const cur = prev.chapterIndex || 0;
+              if (inferredScene.chapterIdx <= cur) return prev;
+              const chLabel = chapters[inferredScene.chapterIdx] || `Ch. ${inferredScene.chapterIdx + 1}`;
+              const note = `Reached ${chLabel}.`;
+              const hasNote = (prev.history || []).includes(note);
+              return {
+                ...prev,
+                chapterIndex: inferredScene.chapterIdx,
+                history: hasNote ? prev.history : [note, ...(prev.history || [])]
+              };
+            });
+            setSelectedAtlasChapter(null);
+          }
         }
       }
 
@@ -11333,9 +11477,45 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                             Scene: {currentLocation.name}
                           </div>
                         )}
-                        {chapters[activePinIdx] && (
-                          <div className="text-[10px] text-amber-200/70 pt-0.5">{chapters[activePinIdx]}</div>
-                        )}
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          {chapters[activePinIdx] ? (
+                            <div className="text-[10px] text-amber-200/70">{chapters[activePinIdx]}</div>
+                          ) : <span />}
+                          {activePinIdx !== curIdx && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const targetLabel = chapters[activePinIdx] || `Ch. ${activePinIdx + 1}`;
+                                const note = `Moved to ${targetLabel}.`;
+                                setCampaign(prev => {
+                                  if ((prev.chapterIndex || 0) === activePinIdx) return prev;
+                                  const hasNote = (prev.history || []).includes(note);
+                                  return {
+                                    ...prev,
+                                    chapterIndex: activePinIdx,
+                                    history: hasNote ? prev.history : [note, ...(prev.history || [])]
+                                  };
+                                });
+                                setCurrentLocation({ name: activeNode.label, desc: activeNode.note });
+                                setDiscoveredLocations(prev => {
+                                  const existsIdx = prev.findIndex(l => l.name.toLowerCase() === activeNode.label.toLowerCase());
+                                  if (existsIdx >= 0) {
+                                    setSelectedLocationIdx(existsIdx);
+                                    return prev;
+                                  }
+                                  const next = [...prev, { name: activeNode.label, desc: activeNode.note }];
+                                  setSelectedLocationIdx(next.length - 1);
+                                  return next;
+                                });
+                                setSelectedAtlasChapter(null);
+                                showToast(`Synced to ${targetLabel}`);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-[10px] font-black text-amber-200 whitespace-nowrap transition"
+                            >
+                              {activePinIdx > curIdx ? `Jump to Ch. ${activePinIdx + 1}` : 'Move Here'}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
 
