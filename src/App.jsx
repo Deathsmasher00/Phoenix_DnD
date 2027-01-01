@@ -2614,12 +2614,158 @@ const stripTacticalMapLeak = (text = '') =>
     .replace(/\s+at\s*\(\d+\s*,\s*\d+\)/gi, '')
     .replace(/\s*-\s*Cover\/Obstacle[^\n.;]*/gi, '');
 
+const isCombatPromptLeak = (text = '') => {
+  const s = String(text || '');
+  if (!s.trim()) return false;
+  return /^\s*\[Combat Round\s+\d+/i.test(s)
+    || /STRICT NARRATION RULE:/i.test(s)
+    || /Verified round outcomes:/i.test(s);
+};
+
+const stripCombatPromptLeak = (text = '') =>
+  String(text || '')
+    .replace(/\[Combat Round\s+\d+[^\]]*\]\s*(?:STRICT NARRATION RULE:[\s\S]*)?$/gi, '')
+    .replace(/STRICT NARRATION RULE:[\s\S]*?(?=\n\n|$)/gi, '')
+    .replace(/Verified round outcomes:[\s\S]*?(?=\n\n|$)/gi, '')
+    .replace(/\[Combat Round\s+\d+[^\]]*\]/gi, '');
+
 const stripStoryTags = (text = '') =>
-  stripTacticalMapLeak(String(text || ''))
+  stripCombatPromptLeak(stripTacticalMapLeak(String(text || '')))
     .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|CHAPTER_ADVANCE|ADVANCE_CHAPTER|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
     .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|ENEMY|HP|XP|GOLD|MOVE|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+
+const COMPANION_ALIAS_MAP = {
+  'gandalf': 'gandalf',
+  'gandalf the grey': 'gandalf',
+  'gandalf the white': 'gandalf',
+  'mithrandir': 'gandalf',
+  'grey pilgrim': 'gandalf',
+  'stormcrow': 'gandalf',
+  'thorin': 'thorin oakenshield',
+  'thorin oakenshield': 'thorin oakenshield',
+  'thorin ii': 'thorin oakenshield',
+  'bilbo': 'bilbo baggins',
+  'bilbo baggins': 'bilbo baggins',
+  'aragorn': 'aragorn',
+  'strider': 'aragorn',
+  'elessar': 'aragorn',
+  'legolas': 'legolas',
+  'legolas greenleaf': 'legolas',
+  'gimli': 'gimli',
+  'gimli son of gloin': 'gimli',
+  'frodo': 'frodo baggins',
+  'frodo baggins': 'frodo baggins',
+  'sam': 'samwise gamgee',
+  'samwise': 'samwise gamgee',
+  'samwise gamgee': 'samwise gamgee',
+  'merry': 'meriadoc brandybuck',
+  'meriadoc': 'meriadoc brandybuck',
+  'meriadoc brandybuck': 'meriadoc brandybuck',
+  'pippin': 'peregrin took',
+  'peregrin': 'peregrin took',
+  'peregrin took': 'peregrin took',
+  'boromir': 'boromir',
+  'elrond': 'elrond',
+  'galadriel': 'galadriel',
+  'jon': 'jon snow',
+  'jon snow': 'jon snow',
+  'arya': 'arya stark',
+  'arya stark': 'arya stark',
+  'tyrion': 'tyrion lannister',
+  'tyrion lannister': 'tyrion lannister',
+  'ned': 'eddard stark',
+  'ned stark': 'eddard stark',
+  'eddard': 'eddard stark',
+  'eddard stark': 'eddard stark',
+  'harry': 'harry potter',
+  'harry potter': 'harry potter',
+  'hermione': 'hermione granger',
+  'hermione granger': 'hermione granger',
+  'ron': 'ron weasley',
+  'ron weasley': 'ron weasley',
+  'katniss': 'katniss everdeen',
+  'katniss everdeen': 'katniss everdeen',
+  'peeta': 'peeta mellark',
+  'peeta mellark': 'peeta mellark',
+};
+
+const getCanonicalCompanionKey = (rawName = '') => {
+  const norm = String(rawName || '')
+    .toLowerCase()
+    .replace(/['’]/g, "'")
+    .replace(/[^a-z0-9' ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return '';
+  if (COMPANION_ALIAS_MAP[norm]) return COMPANION_ALIAS_MAP[norm];
+  const noThe = norm.replace(/^the\s+/, '').trim();
+  if (COMPANION_ALIAS_MAP[noThe]) return COMPANION_ALIAS_MAP[noThe];
+  return noThe;
+};
+
+const scoreCompanionEntry = (entry) => {
+  if (!entry) return 0;
+  const name = typeof entry === 'string' ? entry : (entry.name || '');
+  let score = 0;
+  if (typeof COMPANION_KITS === 'object' && COMPANION_KITS && COMPANION_KITS[name]) score += 10;
+  if (typeof COMPANION_PROFILES === 'object' && COMPANION_PROFILES && COMPANION_PROFILES[name]) score += 8;
+  if (typeof entry === 'object') {
+    score += (Number(entry.level) || 1) * 2;
+    score += (Number(entry.maxHp || entry.hp) || 0) / 100;
+    if (entry.signatureSkill) score += 2;
+  }
+  return score;
+};
+
+const dedupeCompanions = (list = []) => {
+  if (!Array.isArray(list) || list.length <= 1) return Array.isArray(list) ? list : [];
+  const byKey = new Map();
+  const order = [];
+  for (const item of list) {
+    const rawName = typeof item === 'string' ? item : (item?.name || '');
+    const key = getCanonicalCompanionKey(rawName) || rawName.toLowerCase().trim();
+    if (!key) continue;
+    if (!byKey.has(key)) {
+      byKey.set(key, item);
+      order.push(key);
+    } else {
+      const existing = byKey.get(key);
+      if (scoreCompanionEntry(item) > scoreCompanionEntry(existing)) {
+        byKey.set(key, item);
+      }
+    }
+  }
+  return order.map(k => byKey.get(k));
+};
+
+const buildFreshEnemyToken = (name, idx = 0, options = {}) => {
+  const cleanName = String(name || `Raider ${idx + 1}`).trim();
+  const tmpl = (typeof resolveEnemyTemplate === 'function')
+    ? resolveEnemyTemplate(cleanName, options)
+    : { hp: 22, ac: 12, atk: '+4 (1d6+2)', row: 'front', count: 1, maxCount: 1, unitType: 'single', hpPerUnit: 22 };
+  const maxHp = Math.max(1, Number(tmpl.hp) || 22);
+  const shortLbl = `${cleanName.charAt(0).toUpperCase()}${idx + 1}`;
+  return {
+    id: `enemy-${idx + 1}`,
+    label: shortLbl,
+    name: cleanName,
+    type: 'enemy',
+    hp: maxHp,
+    maxHp,
+    ac: tmpl.ac,
+    atk: tmpl.atk,
+    row: tmpl.row || 'front',
+    count: tmpl.count || 1,
+    maxCount: tmpl.maxCount || 1,
+    unitType: tmpl.unitType || 'single',
+    hpPerUnit: tmpl.hpPerUnit || maxHp,
+    dead: false,
+    x: 6 - (idx % 3),
+    y: 2 + Math.floor(idx / 3)
+  };
+};
 
 const isGenericFoeName = (name = '') => {
   const s = String(name || '').trim();
@@ -6192,6 +6338,49 @@ export default function App() {
       setSelectedAtlasChapter(null);
     }
   }, [currentLocation?.name, currentLocation?.desc, campaign?.worldId, campaign?.title, campaign?.chapterIndex, campaign?.messages?.length]);
+  // Auto-deduplicate canonical companion aliases in existing saves (e.g. Gandalf + Gandalf the Grey)
+  useEffect(() => {
+    const rawComps = campaign?.companions;
+    if (!Array.isArray(rawComps) || rawComps.length <= 1) return;
+    const deduped = dedupeCompanions(rawComps);
+    if (deduped.length < rawComps.length) {
+      setCampaign(prev => ({ ...prev, companions: dedupeCompanions(prev.companions || []) }));
+    }
+  }, [campaign?.companions?.length]);
+
+  // Clear transient battle UI/enemy state cleanly when ending or leaving battle
+  const resetBattleTransientState = (clearEnemies = true) => {
+    setDisplayHpById(null);
+    playbackHpRef.current = null;
+    setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null });
+    setCombatOutcomes([]);
+    setTurnMoveUsed(0);
+    setRoundNumber(1);
+    setPartyCommands(prev => {
+      if (!prev?.hero) return prev;
+      return { ...prev, hero: { ...prev.hero, targetId: null, target: '' } };
+    });
+    if (clearEnemies) {
+      setMapTokens(prev => prev.filter(t => t.type !== 'enemy'));
+    }
+  };
+
+  // Defensive guard: if battle opens and all candidate enemies are dead (0 HP / Fallen), spawn a fresh living roster
+  useEffect(() => {
+    if (!inBattle) return;
+    const enemies = (mapTokens || []).filter(t => t.type === 'enemy');
+    const allDead = enemies.length > 0 && enemies.every(e => (e.hp ?? 0) <= 0);
+    if (!allDead) return;
+    const lastDm = [...(campaign?.messages || [])].reverse().find(m => m && m.role === 'assistant' && !isCombatPromptLeak(m.text));
+    const names = resolveBattleEnemyNames({ prose: lastDm?.text || '', existingEnemies: [] });
+    const fresh = names.map((nm, idx) => buildFreshEnemyToken(nm, idx, { heroLevel: campaign?.character?.level || 1, world: campaign?.worldId }));
+    setMapTokens(prev => [...prev.filter(t => t.type !== 'enemy'), ...fresh]);
+    setDisplayHpById(null);
+    playbackHpRef.current = null;
+    setCombatOutcomes([]);
+    setRoundNumber(1);
+  }, [inBattle]);
+
   const [storybookEntries, setStorybookEntries] = useState([]);
   const storybookEndRef = useRef(null);
   const builderPointsSpent = Object.values(builder.stats || {}).reduce(
@@ -7775,7 +7964,7 @@ export default function App() {
       setInBattle(false);
       setBattleModalMinimized(false);
       setMapMode('world');
-      setTurnMoveUsed(0);
+      resetBattleTransientState(true);
     }
 
     // Send ONLY semantic outcomes (zero dice, d20s, modifiers, or AC numbers) to AI DM
@@ -7984,30 +8173,22 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       }
 
       if (parsedActions.battleStart) {
-        const currentEnemies = mapTokens.filter(t => t.type === 'enemy');
         const resolvedNames = resolveBattleEnemyNames({
           taggedNames: parsedActions.battleEnemies,
           prose: reply,
-          existingEnemies: currentEnemies
+          existingEnemies: []
         });
-        setMapTokens(prev => {
-          const nonEnemies = prev.filter(t => t.type !== 'enemy');
-          const oldEnemies = prev.filter(t => t.type === 'enemy');
-          const nextEnemies = resolvedNames.map((nm, idx) => {
-            const base = oldEnemies[idx] || {};
-            const shortLbl = `${nm.charAt(0).toUpperCase()}${idx + 1}`;
-            return {
-              ...base,
-              id: base.id || `enemy-${idx + 1}`,
-              label: shortLbl,
-              name: nm,
-              type: 'enemy',
-              x: typeof base.x === 'number' ? base.x : (6 - (idx % 3)),
-              y: typeof base.y === 'number' ? base.y : (2 + Math.floor(idx / 3))
-            };
-          });
-          return [...nonEnemies, ...nextEnemies];
-        });
+        const freshEnemies = resolvedNames.map((nm, idx) =>
+          buildFreshEnemyToken(nm, idx, { heroLevel: char?.level || 1, world: campaign?.worldId })
+        );
+        setMapTokens(prev => [...prev.filter(t => t.type !== 'enemy'), ...freshEnemies]);
+        setDisplayHpById(null);
+        playbackHpRef.current = null;
+        setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null });
+        setPartyCommands(prev => ({
+          ...prev,
+          hero: { ...(prev?.hero || {}), targetId: freshEnemies[0]?.id || null, target: freshEnemies[0]?.name || '' }
+        }));
         setInBattle(true);
         setBattleModalMinimized(false);
         setMapMode('battle');
@@ -8019,8 +8200,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         setInBattle(false);
         setBattleModalMinimized(false);
         setMapMode('world');
-        setTurnMoveUsed(0);
-        setRoundNumber(1);
+        resetBattleTransientState(true);
       }
       if (parsedActions.shopOpen) {
         setShopOpen(true);
@@ -8180,7 +8360,11 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           parsedActions.companionsJoined.forEach(entry => {
             const [rawName, rawRole] = entry.split('|').map(s => s.trim());
             if (!rawName) return;
-            const exists = nextComps.some(c => (typeof c === 'string' ? c : c.name).toLowerCase() === rawName.toLowerCase());
+            const joinKey = getCanonicalCompanionKey(rawName) || rawName.toLowerCase();
+            const exists = nextComps.some(c => {
+              const nm = typeof c === 'string' ? c : c.name;
+              return (getCanonicalCompanionKey(nm) || nm.toLowerCase()) === joinKey;
+            });
             if (!exists) {
               nextComps.push(getRichCompanion({
                 id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -8193,8 +8377,12 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           parsedActions.companionsLeft.forEach(rawName => {
             const name = rawName.trim().toLowerCase();
             if (!name) return;
+            const leaveKey = getCanonicalCompanionKey(rawName) || name;
             const before = nextComps.length;
-            nextComps = nextComps.filter(c => (typeof c === 'string' ? c : c.name).toLowerCase() !== name);
+            nextComps = nextComps.filter(c => {
+              const nm = typeof c === 'string' ? c : c.name;
+              return (getCanonicalCompanionKey(nm) || nm.toLowerCase()) !== leaveKey;
+            });
             if (nextComps.length < before) {
               showToast(`${rawName.trim()} left your party.`);
             }
@@ -13766,8 +13954,8 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         const heroLevel = char.level || 1;
         const isRagingNow = hasCondition(conditions, 'hero', 'raging');
 
-        const latestAiMsg = [...(campaign.messages || [])].reverse().find(m => m.role === 'assistant');
-        const richComps = (companions || []).map(getRichCompanion);
+        const latestAiMsg = [...(campaign.messages || [])].reverse().find(m => m && m.role === 'assistant' && !isCombatPromptLeak(m.text) && stripStoryTags(m.text).length > 0);
+        const richComps = dedupeCompanions((companions || []).map(getRichCompanion));
 
         const heroRow = partyRows.hero || 'front';
         const heroDefaultAct = equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack';
@@ -14004,7 +14192,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             {
               label: 'Break away from the skirmish',
               hint: 'Retreat',
-              onClick: () => { setInBattle(false); setBattleModalMinimized(false); setMapMode('world'); setRoundNumber(1); }
+              onClick: () => { setInBattle(false); setBattleModalMinimized(false); setMapMode('world'); resetBattleTransientState(true); }
             }
           ];
         })();
@@ -14113,7 +14301,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setInBattle(false); setBattleModalMinimized(false); setMapMode('world'); setRoundNumber(1); }}
+                  onClick={() => { setInBattle(false); setBattleModalMinimized(false); setMapMode('world'); resetBattleTransientState(true); }}
                   className="px-2 py-1 rounded-md bg-rose-950/60 border border-rose-500/40 hover:border-rose-400 text-[10px] font-semibold text-rose-200"
                 >
                   End
@@ -14347,7 +14535,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   }
                   const isSquad = u.comp?.unitType === 'allied_squad';
                   const squadCount = isSquad ? getLiveMobCount(u.comp) : 1;
-                  const stance = (companionStances[u.id] || u.comp?.stance || 'Protect Hero').replace(' Hero', '').replace(' Resources', '');
+                  const stance = (companionStances[u.id] || u.comp?.stance || 'Protect Hero').replace(' Hero', '').replace(' Resources', '').replace('Aggressive', 'Aggro');
                   return (
                     <div
                       key={u.id}
@@ -14359,7 +14547,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       onDragEnd={onPartyDragEnd}
                       onPointerDown={(e) => onPartyPointerDown(e, u)}
                       style={partyRectStyle}
-                      className={`min-w-[104px] max-w-[180px] px-2 py-1 rounded border flex flex-col gap-0.5 cursor-grab active:cursor-grabbing select-none transition ${
+                      className={`min-w-[110px] max-w-[215px] px-2 py-1 rounded border flex flex-col gap-0.5 cursor-grab active:cursor-grabbing select-none transition ${
                         isSquad
                           ? 'border-sky-500/50 bg-sky-950/30'
                           : 'border-stone-700/80 bg-stone-900/75'
