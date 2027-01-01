@@ -2316,6 +2316,8 @@ const parseStoryTags = (reply = '', options = {}) => {
     itemsAdded: [],
     itemsRemoved: [],
     itemsUpgraded: [],
+    chapterTarget: null,
+    chapterAdvance: false,
     moves: [],
     location: null,
     petAdded: null,
@@ -2467,6 +2469,18 @@ const parseStoryTags = (reply = '', options = {}) => {
         break;
       }
 
+      case 'CHAPTER_ADVANCE':
+      case 'ADVANCE_CHAPTER':
+        actions.chapterAdvance = true;
+        break;
+
+      case 'CHAPTER': {
+        const m = payload.match(/(\d+)/);
+        if (m) actions.chapterTarget = Math.max(0, parseInt(m[1], 10) - 1);
+        else warnings.push(`Malformed CHAPTER tag ignored: ${full}`);
+        break;
+      }
+
       case 'LOCATION': {
         const parts = payload.split('|').map((s) => s.trim());
         if (!parts[0]) {
@@ -2602,8 +2616,8 @@ const stripTacticalMapLeak = (text = '') =>
 
 const stripStoryTags = (text = '') =>
   stripTacticalMapLeak(String(text || ''))
-    .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|ENEMY|HP|XP|GOLD|MOVE|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
+    .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|CHAPTER_ADVANCE|ADVANCE_CHAPTER|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
+    .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|ENEMY|HP|XP|GOLD|MOVE|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -3313,6 +3327,80 @@ const WORLD_ATLAS_DATA = {
 // ============================================================
 // EQUIPMENT, BESTIARY, SKILLS, SPELLS, LOOT, GENERATORS
 // ============================================================
+
+const inferChapterIndexForLocation = (locName = '', locDesc = '', worldId = 'lotr', bookTitle = '') => {
+  const hay = `${String(locName || '')} ${String(locDesc || '')}`.toLowerCase();
+  if (!hay.trim()) return null;
+
+  const mapByRules = (rules) => {
+    for (const [idx, re] of rules) {
+      if (re.test(hay)) return idx;
+    }
+    return null;
+  };
+
+  if (worldId === 'lotr' && String(bookTitle || '').trim() === 'The Hobbit') {
+    return mapByRules([
+      [6, /\b(?:erebor|lonely mountain|smaug|front gate|ravenhill)\b/i],
+      [5, /\b(?:lake-town|laketown|esgaroth|long lake)\b/i],
+      [4, /\b(?:mirkwood|elvenking|thranduil|enchanted river|giant spiders?)\b/i],
+      [3, /\b(?:high pass|misty mountains|goblin-town|goblin town|gollum|overhill|underhill)\b/i],
+      [2, /\b(?:rivendell|elrond|last homely house|imladris)\b/i],
+      [1, /\b(?:trollshaws|last bridge|hoarwell|lone-lands|lone lands|troll cave|troll clearing)\b/i],
+      [0, /\b(?:the shire|shire|bag end|hobbiton|bywater|green dragon|buckland)\b/i],
+    ]);
+  }
+  if (worldId === 'lotr') {
+    return mapByRules([
+      [6, /\b(?:amon hen|rauros|parth galen)\b/i],
+      [5, /\b(?:lothl[oó]rien|galadriel|caras galadhon)\b/i],
+      [4, /\b(?:moria|khazad-d[uû]m|khazad dum|caradhras|balrog)\b/i],
+      [3, /\b(?:rivendell|elrond|imladris|high pass|misty mountains)\b/i],
+      [2, /\b(?:weathertop|amon s[uû]l|amon sul)\b/i],
+      [1, /\b(?:bree|prancing pony|trollshaws)\b/i],
+      [0, /\b(?:the shire|shire|bag end|hobbiton|bywater|green dragon)\b/i],
+    ]);
+  }
+  if (worldId === 'got') {
+    return mapByRules([
+      [5, /\b(?:dragonstone)\b/i],
+      [4, /\b(?:whispering wood|riverrun)\b/i],
+      [3, /\b(?:crossroads inn|river road|trident)\b/i],
+      [2, /\b(?:king['’]s landing|red keep|iron throne|blackwater)\b/i],
+      [1, /\b(?:kingsroad|moat cailin|the neck)\b/i],
+      [0, /\b(?:winterfell|godswood)\b/i],
+    ]);
+  }
+  if (worldId === 'hp') {
+    return mapByRules([
+      [5, /\b(?:third-floor|third floor|trapdoor|fluffy|philosopher|sorcerer|vault)\b/i],
+      [4, /\b(?:forbidden forest|dark forest)\b/i],
+      [3, /\b(?:mirror hall|erised)\b/i],
+      [2, /\b(?:dungeons?|potions classroom)\b/i],
+      [1, /\b(?:hogwarts|great hall|gryffindor|hogsmeade)\b/i],
+      [0, /\b(?:diagon alley|leaky cauldron|ollivanders|gringotts)\b/i],
+    ]);
+  }
+  if (worldId === 'kk') {
+    return mapByRules([
+      [4, /\b(?:cinderella castle|the castle|fantasyland)\b/i],
+      [3, /\b(?:utilidor|service tunnel|backstage tunnel|tunnels?)\b/i],
+      [2, /\b(?:adventureland|jungle cruise|tiki|overtaker)\b/i],
+      [1, /\b(?:main street|emporium)\b/i],
+      [0, /\b(?:main gate|turnstile)\b/i],
+    ]);
+  }
+  if (worldId === 'hg') {
+    return mapByRules([
+      [4, /\b(?:feast|muttation|finale)\b/i],
+      [3, /\b(?:tracker jacker|arena forest|arena lake)\b/i],
+      [2, /\b(?:cornucopia|bloodbath|the arena)\b/i],
+      [1, /\b(?:the capitol|capitol|training center|tribute parade)\b/i],
+      [0, /\b(?:district 12|reaping|the seam|the hob)\b/i],
+    ]);
+  }
+  return null;
+};
 
 const GEAR_CATALOG = [
   { id: 'longsword', name: 'Longsword', category: 'Weapon', weightKg: 1.4, cost: 15, acBonus: 0, dmg: '1d8 slashing', mastery: 'Sap (Disadv on foe’s next attack)' },
@@ -4959,8 +5047,8 @@ const FEAT_STAT_BONUSES = {
 const stripHiddenTags = (text = '') =>
   stripTacticalMapLeak(String(text))
     .replace(/\[(HP|XP|GOLD|PET_HP):\s*[+-]?\d+\]/gi, '')
-    .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|ENEMY|PET_ADD|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|LOCATION|MOVE):[^\]]+\]/gi, '')
+    .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|CHAPTER_ADVANCE|ADVANCE_CHAPTER|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
+    .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|ENEMY|PET_ADD|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|MOVE):[^\]]+\]/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -5950,6 +6038,28 @@ export default function App() {
   });
   const [battleCat, setBattleCat] = useState('strike');
   const [selectedAtlasChapter, setSelectedAtlasChapter] = useState(null);
+
+  // Keep chapterIndex & Atlas pin automatically synced when currentLocation moves into a later chapter region (including legacy saves!)
+  useEffect(() => {
+    const inferred = inferChapterIndexForLocation(currentLocation?.name, currentLocation?.desc, campaign?.worldId, campaign?.title);
+    if (typeof inferred !== 'number' || inferred < 0) return;
+    const chList = getChaptersForCampaign(campaign);
+    if (inferred >= chList.length) return;
+    if (inferred > (campaign?.chapterIndex || 0)) {
+      const chLabel = chList[inferred] || `Ch. ${inferred + 1}`;
+      const note = `Reached ${chLabel}.`;
+      setCampaign(prev => {
+        if ((prev.chapterIndex || 0) >= inferred) return prev;
+        const hasNote = (prev.history || []).includes(note);
+        return {
+          ...prev,
+          chapterIndex: inferred,
+          history: hasNote ? prev.history : [note, ...(prev.history || [])]
+        };
+      });
+      setSelectedAtlasChapter(null);
+    }
+  }, [currentLocation?.name, currentLocation?.desc, campaign?.worldId, campaign?.title, campaign?.chapterIndex]);
   const [storybookEntries, setStorybookEntries] = useState([]);
   const storybookEndRef = useRef(null);
   const builderPointsSpent = Object.values(builder.stats || {}).reduce(
@@ -7605,7 +7715,7 @@ COMPANION BALANCE & TRADE RULES:
 - If a canonical character (e.g., Bilbo Baggins, Thorin, Balin, Kili, Fili, etc.) joins the traveling party in the story, emit [COMP_JOIN: FullName | ShortRole] (e.g., [COMP_JOIN: Bilbo Baggins | Burglar • Hobbit]) so the Companions tab updates automatically.
 - If a companion leaves, separates, or falls in the story, emit [COMP_LEAVE: FullName] to remove them from the active party.
 - If the player gives or trades an item/gold with a companion, include [COMP_GEAR_ADD: CompanionName | ItemName], [COMP_GEAR_REMOVE: CompanionName | ItemName], or [COMP_GOLD: CompanionName | +/-amount].
-- LOCATION TRACKING: Whenever the party arrives at a new town, building, landmark, or area, emit [LOCATION: LocationName | Short 1-2 sentence description] so the World Map updates automatically.
+- LOCATION & CHAPTER TRACKING: Whenever the party arrives at a new town, building, landmark, or area, emit [LOCATION: LocationName | Short 1-2 sentence description]. Whenever the party enters a new chapter region of the book, also emit [CHAPTER: N] (1-based chapter number matching the book's chapter path) so the header, World Atlas pin, and Chronicle stay in sync.
 AUTO-SHEET SYNC RULES:
 - Whenever the player takes damage, heals, earns XP, gains/spends gold, receives, loses, crafts, tempers, or enchants an item, you MUST emit concrete tags (never just narrate it in prose!): [HP: -6] (or +6), [XP: +50], [GOLD: +12] (or -10), [ITEM_ADD: Exact Item Name], [ITEM_REMOVE: Exact Item Name], or [ITEM_UPGRADE: Old Name -> New Name | effect] (e.g., [ITEM_UPGRADE: Steel Shield -> Elven-Tempered Steel Shield | +1 AC ward, lighter weight]). NEVER emit placeholder letters like N, X, or ? inside any tag.
 - Only when the final chapter/climax of the book truly concludes and the story ends, emit [BOOK_END] so the player automatically earns their Phoenix Points.
@@ -7994,12 +8104,57 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           return next;
         });
       }
+      if (parsedActions.chapterTarget !== null && parsedActions.chapterTarget >= 0 && parsedActions.chapterTarget < chapters.length) {
+        const targetIdx = parsedActions.chapterTarget;
+        setCampaign(prev => {
+          if ((prev.chapterIndex || 0) === targetIdx) return prev;
+          const chLabel = chapters[targetIdx] || `Ch. ${targetIdx + 1}`;
+          const note = `Reached ${chLabel}.`;
+          const hasNote = (prev.history || []).includes(note);
+          return {
+            ...prev,
+            chapterIndex: targetIdx,
+            history: hasNote ? prev.history : [note, ...(prev.history || [])]
+          };
+        });
+        setSelectedAtlasChapter(null);
+      } else if (parsedActions.chapterAdvance) {
+        setCampaign(prev => {
+          const nextIdx = Math.min(Math.max(0, chapters.length - 1), (prev.chapterIndex || 0) + 1);
+          if (nextIdx === (prev.chapterIndex || 0)) return prev;
+          const chLabel = chapters[nextIdx] || `Ch. ${nextIdx + 1}`;
+          const note = `Reached ${chLabel}.`;
+          const hasNote = (prev.history || []).includes(note);
+          return {
+            ...prev,
+            chapterIndex: nextIdx,
+            history: hasNote ? prev.history : [note, ...(prev.history || [])]
+          };
+        });
+        setSelectedAtlasChapter(null);
+      }
       const locMatch = reply.match(/\[LOCATION:\s*([^|\]]+?)(?:\s*\|\s*([^\]]+?))?\s*\]/i);
       if (locMatch) {
         const locName = locMatch[1].trim();
         const locDesc = (locMatch[2] || `A notable location visited during ${currentChapter}.`).trim();
         if (locName) {
           setCurrentLocation({ name: locName, desc: locDesc });
+          const inferredCh = inferChapterIndexForLocation(locName, locDesc, campaign?.worldId, campaign?.title);
+          if (typeof inferredCh === 'number' && inferredCh >= 0 && inferredCh < chapters.length) {
+            setCampaign(prev => {
+              const cur = prev.chapterIndex || 0;
+              if (inferredCh <= cur) return prev;
+              const chLabel = chapters[inferredCh] || `Ch. ${inferredCh + 1}`;
+              const note = `Reached ${chLabel}.`;
+              const hasNote = (prev.history || []).includes(note);
+              return {
+                ...prev,
+                chapterIndex: inferredCh,
+                history: hasNote ? prev.history : [note, ...(prev.history || [])]
+              };
+            });
+            setSelectedAtlasChapter(null);
+          }
           setDiscoveredLocations(prev => {
             const existsIdx = prev.findIndex(l => l.name.toLowerCase() === locName.toLowerCase());
             if (existsIdx >= 0) {
@@ -11010,13 +11165,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                           />
                         ))}
 
-                        {/* Compass Rose */}
-                        <g transform="translate(362, 34)" opacity="0.72">
-                          <circle r="16" fill="none" stroke="#d4a45a" strokeWidth="0.8" />
-                          <path d="M 0,-14 L 3,0 L 0,14 L -3,0 Z" fill="#d4a45a" fillOpacity="0.85" />
-                          <path d="M -14,0 L 0,-3 L 14,0 L 0,3 Z" fill="#9a753f" fillOpacity="0.7" />
-                          <text x="0" y="-18" textAnchor="middle" fill="#e9c88c" fontSize="6.5" fontWeight="bold">N</text>
-                        </g>
+
 
                         {/* Sea label */}
                         <text x="26" y="226" fill="#8bb9d4" fillOpacity="0.45" fontSize="7.5" fontStyle="italic">
@@ -11156,6 +11305,13 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                             </g>
                           );
                         })}
+                        {/* Compass Rose (layered cleanly above landmass) */}
+                        <g transform="translate(364, 34)" opacity="0.92">
+                          <circle r="16" fill="#0f1722" fillOpacity="0.78" stroke="#d4a45a" strokeWidth="0.9" />
+                          <path d="M 0,-12.5 L 2.8,0 L 0,12.5 L -2.8,0 Z" fill="#d4a45a" fillOpacity="0.95" />
+                          <path d="M -12.5,0 L 0,-2.8 L 12.5,0 L 0,2.8 Z" fill="#9a753f" fillOpacity="0.85" />
+                          <text x="0" y="-18.5" textAnchor="middle" fill="#fde68a" fontSize="6.5" fontWeight="bold">N</text>
+                        </g>
                       </svg>
                     </div>
 
@@ -11172,6 +11328,11 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-300 leading-relaxed">{activeNode.note}</p>
+                        {activePinIdx === curIdx && currentLocation?.name && currentLocation.name.toLowerCase() !== String(activeNode.label || '').toLowerCase() && (
+                          <div className="text-[10px] text-emerald-300/90 font-semibold pt-0.5">
+                            Scene: {currentLocation.name}
+                          </div>
+                        )}
                         {chapters[activePinIdx] && (
                           <div className="text-[10px] text-amber-200/70 pt-0.5">{chapters[activePinIdx]}</div>
                         )}
