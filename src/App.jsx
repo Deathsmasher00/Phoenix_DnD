@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+
 import {
   Sword, Shield, Dices, BookOpen, Save, Sparkles, Plus, Minus,
   Trash2, Check, X, Download, Upload, Settings, ChevronRight,
@@ -6,6 +7,1649 @@ import {
   Mic, MicOff, Volume2, VolumeX, Users, Gift, Compass, GitBranch, BarChart3,
   Search, BookMarked, UserPlus, Zap
 } from 'lucide-react';
+
+// ============================================================
+// INLINED COMBAT RULES (formerly src/combat/rules.js)
+// ============================================================
+/**
+ * src/combat/rules.js
+ * Pure 2024 5.5e combat math, dice expression parsing, weapon/spell ability scaling,
+ * fighting styles (all 8), weapon masteries (all 8), conditions, and death saves.
+ *
+ * All functions are deterministic-friendly (accept an optional `rng` returning [0, 1))
+ * so they can be unit-tested cleanly without globals.
+ */
+
+const calcMod = (score) => Math.floor(((score ?? 10) - 10) / 2);
+
+const getProfBonus = (level) => Math.ceil((Math.max(1, level || 1)) / 4) + 1;
+
+const rollDie = (sides, rng = Math.random) => {
+  const s = Math.max(1, Math.floor(sides || 6));
+  return Math.floor(rng() * s) + 1;
+};
+
+/**
+ * Parses and rolls complex dice expressions supporting:
+ * - multiple dice terms: "2d6 + 1d4"
+ * - positive and negative flat modifiers: "1d8 + 3", "2d6 + 1d4 - 1", "1d6-2"
+ * - plain flat numbers: "5", "-2"
+ * - optional Great Weapon Fighting (reroll 1s and 2s once on weapon dice)
+ *
+ * Returns { total, min, max, rolls }.
+ */
+const rollDiceExprCore = (expr = '1d8', options = {}) => {
+  const {
+    rng = Math.random,
+    rerollLow = false,       // GWF: reroll 1s and 2s once
+    doubleDice = false,      // Critical hit: double dice count
+    minimum = 0              // Floor for total damage (caller usually sets 1 for hits)
+  } = options;
+
+  const cleaned = String(expr || '1d8')
+    .replace(/\b(slashing|piercing|bludgeoning|necrotic|cold|fire|radiant|psychic|lightning|thunder|poison|acid|force)\b/gi, '')
+    .trim();
+
+  // Tokenize signed terms like "+2d6", "-1d4", "+3", "-1"
+  const tokenRegex = /([+-]?\s*(?:\d+d\d+|\d+))/gi;
+  const matches = cleaned.match(tokenRegex);
+
+  if (!matches || matches.length === 0) {
+    const val = rollDie(8, rng);
+    return { total: Math.max(minimum, val), min: 1, max: 8, rolls: [val] };
+  }
+
+  let total = 0;
+  let minPossible = 0;
+  let maxPossible = 0;
+  const rolls = [];
+
+  for (const rawToken of matches) {
+    const token = rawToken.replace(/\s+/g, '');
+    const sign = token.startsWith('-') ? -1 : 1;
+    const body = token.replace(/^[+-]/, '');
+
+    const dieMatch = body.match(/^(\d+)d(\d+)$/i);
+    if (dieMatch) {
+      const baseCount = Math.max(0, Number(dieMatch[1]) || 0);
+      const sides = Math.max(1, Number(dieMatch[2]) || 6);
+      const count = doubleDice && sign > 0 ? baseCount * 2 : baseCount;
+
+      for (let i = 0; i < count; i++) {
+        let r = rollDie(sides, rng);
+        if (rerollLow && sides >= 3 && (r === 1 || r === 2)) {
+          r = rollDie(sides, rng);
+        }
+        rolls.push(sign * r);
+        total += sign * r;
+      }
+      minPossible += sign > 0 ? count * 1 : -count * sides;
+      maxPossible += sign > 0 ? count * sides : -count * 1;
+    } else {
+      const flat = Number(body) || 0;
+      total += sign * flat;
+      minPossible += sign * flat;
+      maxPossible += sign * flat;
+    }
+  }
+
+  return {
+    total: Math.max(minimum, total),
+    min: minPossible,
+    max: maxPossible,
+    rolls
+  };
+};
+
+/**
+ * Class-specific spellcasting ability matching CLASSES_DB in src/App.jsx.
+ */
+const CLASS_SPELLCASTING_ABILITY = {
+  Bard: 'cha',
+  Cleric: 'wis',
+  Druid: 'wis',
+  Paladin: 'cha',
+  Ranger: 'wis',
+  Sorcerer: 'cha',
+  Warlock: 'cha',
+  Wizard: 'int',
+  // Half/third/non-casters fallback sensibly
+  Fighter: 'int',
+  Rogue: 'int',
+  Monk: 'wis',
+  Barbarian: 'con'
+};
+
+const getSpellcastingAbility = (charClass) => {
+  if (!charClass) return 'wis';
+  return CLASS_SPELLCASTING_ABILITY[charClass] || 'wis';
+};
+
+const getSpellcastingMod = (actor) => {
+  const ability = actor?.spellcastingAbility || getSpellcastingAbility(actor?.charClass || actor?.role);
+  const score = actor?.stats?.[ability] ?? 10;
+  return calcMod(score);
+};
+
+/**
+ * Class-based tactical skill table (11 complete, grounded options — fixes the "Tactics (18)" mismatch).
+ */
+const TACTICAL_ACTIONS = [
+  { id: 'shove', label: 'Shove Back', skill: 'Athletics', effect: 'push_or_prone', summary: 'forces the foe off-balance or back a step' },
+  { id: 'grapple', label: 'Grapple / Pin', skill: 'Athletics', effect: 'restrained', summary: 'pins the foe in place' },
+  { id: 'tumble', label: 'Tumble Evade', skill: 'Acrobatics', effect: 'dodge', summary: 'slips clear of incoming strikes' },
+  { id: 'hide', label: 'Fade Into Cover', skill: 'Stealth', effect: 'hidden', summary: 'slips out of sight to set up an ambush' },
+  { id: 'disarm', label: 'Disarm / Snatch', skill: 'Sleight of Hand', effect: 'sapped', summary: 'throws off the foe’s weapon grip' },
+  { id: 'taunt', label: 'Draw Attention', skill: 'Intimidation', effect: 'frightened', summary: 'rattles the foe’s nerve' },
+  { id: 'feint', label: 'Feint Opening', skill: 'Deception', effect: 'vexed', summary: 'baits the foe into dropping their guard' },
+  { id: 'inspect', label: 'Read Weakness', skill: 'Insight', effect: 'vexed', summary: 'spots a gap in the foe’s defense' },
+  { id: 'lore', label: 'Recall Lore', skill: 'Arcana', effect: 'vexed', summary: 'identifies a telling vulnerability' },
+  { id: 'first_aid', label: 'Field First Aid', skill: 'Medicine', effect: 'heal_small', summary: 'patches wounds mid-skirmish' },
+  { id: 'command', label: 'Rally Ally', skill: 'Persuasion', effect: 'rally', summary: 'steadies a companion for the next exchange' }
+];
+
+const SKILL_ABILITY_MAP = {
+  Athletics: 'str',
+  Acrobatics: 'dex',
+  'Sleight of Hand': 'dex',
+  Stealth: 'dex',
+  Arcana: 'int',
+  History: 'int',
+  Investigation: 'int',
+  Nature: 'int',
+  Religion: 'int',
+  'Animal Handling': 'wis',
+  Insight: 'wis',
+  Medicine: 'wis',
+  Perception: 'wis',
+  Survival: 'wis',
+  Deception: 'cha',
+  Intimidation: 'cha',
+  Performance: 'cha',
+  Persuasion: 'cha'
+};
+
+const getActorSkillProfLevel = (skillName, actor, fallbackSkillRanks = {}) => {
+  const rank = Math.max(
+    Number(actor?.skillRanks?.[skillName] || 0),
+    Number(fallbackSkillRanks?.[skillName] || 0)
+  );
+  if ((actor?.rogueExpertise || []).includes(skillName) || rank >= 2) return 'expert';
+  if ((actor?.skills || []).includes(skillName) || rank >= 1) return 'proficient';
+  return 'none';
+};
+
+const getSkillModCore = (skillName, actor, fallbackSkillRanks = {}) => {
+  const stats = actor?.stats || {};
+  const level = actor?.level || 1;
+  const pb = getProfBonus(level);
+  const abKey = SKILL_ABILITY_MAP[skillName] || 'wis';
+  const base = calcMod(stats[abKey] ?? 10);
+  const profLevel = getActorSkillProfLevel(skillName, actor, fallbackSkillRanks);
+  return base + (profLevel === 'expert' ? pb * 2 : profLevel === 'proficient' ? pb : 0);
+};
+
+/**
+ * Infers weapon properties (rangeType, ability, twoHanded, light, reach, masteryKey)
+ * cleanly from existing GEAR_CATALOG items in src/App.jsx even when optional fields are omitted.
+ */
+const getWeaponProperties = (weapon) => {
+  if (!weapon) {
+    return {
+      rangeType: 'melee',
+      ability: 'str',
+      twoHanded: false,
+      versatile: false,
+      light: false,
+      reachFt: 5,
+      dmg: '1d4 bludgeoning',
+      masteryKey: null
+    };
+  }
+
+  const name = String(weapon.name || '').toLowerCase();
+  const masteryRaw = String(weapon.mastery || '').toLowerCase();
+
+  // Range classification
+  let rangeType = weapon.rangeType || 'melee';
+  if (!weapon.rangeType) {
+    if (/bow|crossbow|sling|dart|blowgun/.test(name)) rangeType = 'ranged';
+    else if (/halberd|glaive|pike|lance|whip/.test(name)) rangeType = 'reach';
+  }
+
+  // Ability scaling (fixes the old Math.max(strMod, dexMod) shortcut)
+  let ability = weapon.ability;
+  if (!ability) {
+    if (rangeType === 'ranged' && !/javelin|handaxe|spear|dagger|light hammer|trident/.test(name)) {
+      ability = 'dex';
+    } else if (/rapier|dagger|scimitar|shortsword|whip|valyrian/.test(name)) {
+      ability = 'finesse';
+    } else {
+      ability = 'str';
+    }
+  }
+
+  const twoHanded = Boolean(
+    weapon.twoHanded ?? /greatsword|greataxe|maul|halberd|glaive|pike|longbow|heavy crossbow|2h/.test(name)
+  );
+  const versatile = Boolean(
+    weapon.versatile ?? /longsword|battleaxe|warhammer|quarterstaff|spear|trident/.test(name)
+  );
+  const light = Boolean(
+    weapon.light ?? /dagger|shortsword|scimitar|handaxe|sickle|light hammer|nick/.test(name)
+  );
+  const reachFt = weapon.reachFt ?? (rangeType === 'ranged' ? 60 : rangeType === 'reach' ? 10 : 5);
+
+  const masteryMatch = masteryRaw.match(/^(sap|vex|graze|topple|push|cleave|slow|nick)\b/i);
+  const masteryKey = weapon.masteryKey || (masteryMatch ? masteryMatch[1].toLowerCase() : null);
+
+  return {
+    rangeType,
+    ability,
+    twoHanded,
+    versatile,
+    light,
+    reachFt,
+    dmg: weapon.dmg || '1d8',
+    masteryKey
+  };
+};
+
+const getWeaponAbilityMod = (weapon, actor) => {
+  const stats = actor?.stats || {};
+  const strMod = calcMod(stats.str ?? 10);
+  const dexMod = calcMod(stats.dex ?? 10);
+  const props = getWeaponProperties(weapon);
+
+  if (props.ability === 'dex') return dexMod;
+  if (props.ability === 'finesse') return Math.max(strMod, dexMod);
+  return strMod;
+};
+
+/**
+ * Pure AC calculator compatible with campaign.character.inventory and companion objects.
+ */
+const getItemMagicBonus = (item) => {
+  if (!item) return 0;
+  if (typeof item.magicBonus === 'number') return item.magicBonus;
+  const m = String(item.name || '').match(/\+(\d+)\b/);
+  return m ? Number(m[1]) : 0;
+};
+
+const getActorFeats = (actor) =>
+  (actor?.feats || []).map((f) => String(f || '').toLowerCase());
+
+const calculateActorAC = (actor, coverBonus = 0) => {
+  if (!actor) return 10;
+  const inventory = actor.inventory || actor.gear || [];
+  const equippedItems = inventory.filter((i) => i && typeof i === 'object' && i.equipped);
+  const equippedArmor = equippedItems.find((i) => i.category === 'Armor');
+  const equippedShield = equippedItems.find((i) => i.category === 'Shield');
+  const equippedWeapons = equippedItems.filter((i) => i.category === 'Weapon');
+
+  if (!equippedArmor && !equippedShield && typeof actor.ac === 'number' && !actor.isHero) {
+    return actor.ac + (coverBonus || 0);
+  }
+
+  const dexMod = calcMod(actor.stats?.dex ?? 10);
+  const conMod = calcMod(actor.stats?.con ?? 10);
+  const wisMod = calcMod(actor.stats?.wis ?? 10);
+
+  let ac;
+  if (equippedArmor) {
+    const armorMagic = typeof equippedArmor.bonusAc === 'number' ? equippedArmor.bonusAc : getItemMagicBonus(equippedArmor);
+    ac = equippedArmor.baseAc + Math.min(dexMod, equippedArmor.dexCap ?? 10) + armorMagic;
+  } else if (actor.charClass === 'Barbarian' && !equippedShield) {
+    ac = 10 + dexMod + conMod;
+  } else if (actor.charClass === 'Barbarian') {
+    ac = 10 + dexMod + conMod;
+  } else if (actor.charClass === 'Monk' && !equippedShield) {
+    ac = 10 + dexMod + wisMod;
+  } else {
+    ac = 10 + dexMod;
+  }
+
+  if (equippedShield) {
+    const shieldMagic = typeof equippedShield.bonusAc === 'number' ? equippedShield.bonusAc : getItemMagicBonus(equippedShield);
+    ac += (equippedShield.acBonus || 2) + shieldMagic;
+  }
+
+  // Misc equipped AC bonuses (Ring/Cloak of Protection, Bracers, etc.)
+  for (const item of equippedItems) {
+    if (item === equippedArmor || item === equippedShield) continue;
+    if (typeof item.bonusAc === 'number') ac += item.bonusAc;
+    else if (typeof item.acBonus === 'number' && item.acBonus > 0) ac += item.acBonus;
+  }
+
+  if (equippedArmor && actor.fightingStyle === 'Defense') ac += 1;
+
+  // Dual Wielder feat: +1 AC while wielding two weapons
+  const feats = getActorFeats(actor);
+  if (feats.some((f) => f.includes('dual_wielder') || f.includes('dual wielder')) && equippedWeapons.length >= 2) {
+    ac += 1;
+  }
+
+  return ac + (coverBonus || 0);
+};
+
+/**
+ * Parses BESTIARY `atk` strings like "+7 (2d6+4)" or "+8 (1d8+4 + necrotic)" or "+6 (psychic drain)".
+ */
+const parseBestiaryAttack = (atkStr = '+4 (1d6+2)') => {
+  const s = String(atkStr || '+4 (1d6+2)');
+  const hitMatch = s.match(/([+-]\d+)/);
+  const dmgMatch = s.match(/\(([^)]+)\)/);
+  const hitBonus = hitMatch ? Number(hitMatch[1]) : 4;
+  let dmgExpr = dmgMatch ? dmgMatch[1].trim() : '1d6+2';
+  // If a bestiary entry has descriptive-only damage like "psychic drain", default to a fair 1d8+2
+  if (!/\d+d\d+/i.test(dmgExpr)) {
+    dmgExpr = '1d8+2';
+  }
+  return { hitBonus, dmgExpr };
+};
+
+/**
+ * Second Wind resource rules (2024 5.5e Fighter: 2 uses at L1-3, 3 at L4-9, 4 at L10+).
+ * Returns 0 for non-Fighters unless explicitly granted.
+ */
+const getMaxSecondWindUses = (actor) => {
+  if (!actor) return 0;
+  if (actor.charClass !== 'Fighter' && actor.role !== 'Fighter') return 0;
+  const lvl = actor.level || 1;
+  if (lvl >= 10) return 4;
+  if (lvl >= 4) return 3;
+  return 2;
+};
+
+/**
+ * Action Surge resource rules (2024 5.5e Fighter: 1 use at L2-16, 2 at L17+).
+ */
+const getMaxActionSurgeUses = (actor) => {
+  if (!actor) return 0;
+  if (actor.charClass !== 'Fighter' && actor.role !== 'Fighter') return 0;
+  const lvl = actor.level || 1;
+  if (lvl < 2) return 0;
+  return lvl >= 17 ? 2 : 1;
+};
+
+/**
+ * Rage resource rules (2024 5.5e Barbarian: 2 L1-2, 3 L3-5, 4 L6-11, 5 L12-16, 6 L17+).
+ */
+const getMaxRageUses = (actor) => {
+  if (!actor) return 0;
+  if (actor.charClass !== 'Barbarian' && actor.role !== 'Barbarian') return 0;
+  const lvl = actor.level || 1;
+  if (lvl >= 17) return 6;
+  if (lvl >= 12) return 5;
+  if (lvl >= 6) return 4;
+  if (lvl >= 3) return 3;
+  return 2;
+};
+
+/**
+ * Checks whether an actor can cast a spell of a given level, returning { ok, slotLevel }.
+ * Level 0 (cantrips) are always allowed.
+ */
+const canCastSpell = (spellSlots = {}, spellLevel = 0) => {
+  const lvl = Math.max(0, Number(spellLevel) || 0);
+  if (lvl === 0) return { ok: true, slotLevel: 0 };
+  const slot = spellSlots[lvl];
+  if (slot && (slot.used || 0) < (slot.max || 0)) {
+    return { ok: true, slotLevel: lvl };
+  }
+  return { ok: false, slotLevel: lvl };
+};
+
+const spendSpellSlot = (spellSlots = {}, spellLevel = 0) => {
+  const lvl = Math.max(0, Number(spellLevel) || 0);
+  if (lvl === 0) return spellSlots;
+  const slot = spellSlots[lvl];
+  if (!slot || (slot.used || 0) >= (slot.max || 0)) return spellSlots;
+  return {
+    ...spellSlots,
+    [lvl]: { ...slot, used: (slot.used || 0) + 1 }
+  };
+};
+
+/**
+ * Active condition helpers. Each condition entry:
+ * { id, name, targetId, sourceId, rounds } (rounds: remaining turns, -1 for permanent until cleared)
+ */
+const CONDITION_LABELS = {
+  prone: 'knocked prone',
+  poisoned: 'poisoned',
+  restrained: 'pinned down',
+  frightened: 'shaken',
+  sapped: 'thrown off balance',
+  vexed: 'exposed',
+  slowed: 'slowed',
+  dodge: 'on guard',
+  hidden: 'hidden from view',
+  blinded: 'blinded',
+  bless: 'blessed',
+  bane: 'hexed',
+  raging: 'raging',
+  stabilized: 'stabilized',
+  unconscious: 'unconscious'
+};
+
+const hasCondition = (conditions = [], targetId, name) =>
+  conditions.some((c) => c.targetId === targetId && c.name === name && c.rounds !== 0);
+
+const addCondition = (conditions = [], { targetId, name, rounds = 1, sourceId = null }) => {
+  const filtered = conditions.filter((c) => !(c.targetId === targetId && c.name === name));
+  return [...filtered, { id: `${targetId}:${name}`, targetId, name, rounds, sourceId }];
+};
+
+const consumeCondition = (conditions = [], targetId, name) =>
+  conditions.filter((c) => !(c.targetId === targetId && c.name === name));
+
+const tickConditions = (conditions = [], targetId) => {
+  const expired = [];
+  const next = [];
+  for (const c of conditions) {
+    if (c.targetId !== targetId || c.rounds === -1) {
+      next.push(c);
+      continue;
+    }
+    const remaining = c.rounds - 1;
+    if (remaining <= 0) expired.push(c);
+    else next.push({ ...c, rounds: remaining });
+  }
+  return { next, expired };
+};
+
+/**
+ * Hidden d20 resolver respecting advantage / disadvantage cancellation.
+ */
+const rollD20Check = ({ adv = false, dis = false, rng = Math.random } = {}) => {
+  if (adv && !dis) return Math.max(rollDie(20, rng), rollDie(20, rng));
+  if (dis && !adv) return Math.min(rollDie(20, rng), rollDie(20, rng));
+  return rollDie(20, rng);
+};
+
+/**
+ * Resolves a single attack silently under the hood, applying:
+ * - Weapon-property ability scaling
+ * - Fighting Styles: Archery (+2 hit ranged), Dueling (+2 dmg 1H melee),
+ *   Great Weapon Fighting (reroll 1s & 2s on 2H/versatile), Two-Weapon Fighting (offhand mod),
+ *   Blind Fighting (ignores hidden/obscured penalty)
+ * - Weapon Masteries: Sap, Vex, Graze, Topple, Push, Cleave, Slow, Nick
+ * - Active conditions (Prone, Poisoned, Restrained, Frightened, Sapped, Vexed, Dodge, Hidden)
+ */
+const resolveAttackRoll = ({
+  attacker,
+  defender,
+  weapon = null,
+  isOffhand = false,
+  attackerHitBonusOverride = null,
+  attackerDmgExprOverride = null,
+  attackerRow = 'front',
+  defenderRow = 'front',
+  hasEnemyInFront = false,
+  coverBonus = 0,
+  stance = 'Normal',
+  conditions = [],
+  rng = Math.random
+}) => {
+  const props = getWeaponProperties(weapon);
+  const atkLevel = attacker?.level || 1;
+  const pb = getProfBonus(atkLevel);
+  const style = attacker?.fightingStyle || '';
+  const atkInv = attacker?.inventory || attacker?.gear || [];
+  const equippedWeapons = atkInv.filter((i) => i && typeof i === 'object' && i.equipped && i.category === 'Weapon');
+  const isDualWielding = equippedWeapons.length >= 2;
+  const atkFeats = getActorFeats(attacker);
+  const defFeats = getActorFeats(defender);
+
+  // Weapon magic / custom bonuses (+1/+2/+3 in name, or explicit bonusAtk/bonusDmg/magicBonus)
+  const wMagic = getItemMagicBonus(weapon);
+  const wBonusAtk = typeof weapon?.bonusAtk === 'number' ? weapon.bonusAtk : wMagic;
+  const wBonusDmg = typeof weapon?.bonusDmg === 'number' ? weapon.bonusDmg : wMagic;
+
+  let abilityMod = getWeaponAbilityMod(weapon, attacker);
+  let hitBonus = attackerHitBonusOverride !== null ? attackerHitBonusOverride : abilityMod + pb + wBonusAtk;
+  let dmgBonus = attackerHitBonusOverride !== null ? 0 : abilityMod + wBonusDmg;
+  const dmgExpr = attackerDmgExprOverride || props.dmg;
+
+  // Bless (+1d4 to hit) / Bane (-1d4 to hit)
+  if (hasCondition(conditions, attacker?.id, 'bless')) hitBonus += rollDie(4, rng);
+  if (hasCondition(conditions, attacker?.id, 'bane')) hitBonus -= rollDie(4, rng);
+
+  // Fighting Style bonuses (Dueling works WITH a shield; only blocked by 2H or dual-wielding)
+  if (attackerHitBonusOverride === null) {
+    if (style === 'Archery' && props.rangeType === 'ranged') hitBonus += 2;
+    if (style === 'Dueling' && props.rangeType !== 'ranged' && !props.twoHanded && !isDualWielding) dmgBonus += 2;
+    if (isOffhand && style !== 'Two-Weapon Fighting') dmgBonus = Math.min(0, dmgBonus);
+  }
+
+  // Barbarian Rage bonus melee damage (+2 L1-8, +3 L9-15, +4 L16+)
+  const isRaging = hasCondition(conditions, attacker?.id, 'raging') || (attacker?.charClass === 'Barbarian' && stance === 'Reckless Attack');
+  if (attackerHitBonusOverride === null && isRaging && props.rangeType !== 'ranged') {
+    dmgBonus += atkLevel >= 16 ? 4 : atkLevel >= 9 ? 3 : 2;
+  }
+
+  // Optional stance modifiers (GWM / SS)
+  if (stance === 'GWM / SS (-5/+10)') {
+    hitBonus -= 5;
+    dmgBonus += 10;
+  }
+
+  // Advantage / Disadvantage sources
+  const isBlindFighter = style === 'Blind Fighting';
+  const defHasAlert = defFeats.some((f) => f.includes('alert'));
+  const hasCrossbowExpert = atkFeats.some((f) => f.includes('crossbow_expert') || f.includes('crossbow expert'));
+
+  const adv =
+    stance === 'Reckless Attack' ||
+    (hasCondition(conditions, defender?.id, 'prone') && props.rangeType !== 'ranged') ||
+    hasCondition(conditions, defender?.id, 'restrained') ||
+    hasCondition(conditions, defender?.id, 'unconscious') ||
+    hasCondition(conditions, defender?.id, 'vexed') ||
+    hasCondition(conditions, defender?.id, 'blinded') ||
+    (hasCondition(conditions, attacker?.id, 'hidden') && !defHasAlert);
+
+  const dis =
+    (props.rangeType === 'ranged' && attackerRow === 'front' && hasEnemyInFront && !hasCrossbowExpert) ||
+    (hasCondition(conditions, defender?.id, 'prone') && props.rangeType === 'ranged') ||
+    hasCondition(conditions, attacker?.id, 'poisoned') ||
+    hasCondition(conditions, attacker?.id, 'restrained') ||
+    hasCondition(conditions, attacker?.id, 'frightened') ||
+    hasCondition(conditions, attacker?.id, 'blinded') ||
+    hasCondition(conditions, attacker?.id, 'sapped') ||
+    hasCondition(conditions, defender?.id, 'dodge') ||
+    (hasCondition(conditions, defender?.id, 'hidden') && !isBlindFighter);
+
+  const d20 = rollD20Check({ adv, dis, rng });
+  const isCrit = d20 === 20;
+  const isCritMiss = d20 === 1;
+  const targetAC = calculateActorAC(defender, coverBonus);
+  const hit = isCrit || (!isCritMiss && d20 + hitBonus >= targetAC);
+
+  const rerollLow = style === 'Great Weapon Fighting' && props.rangeType !== 'ranged' && (props.twoHanded || props.versatile);
+  let damage = 0;
+  const appliedEffects = [];
+  let bonusFollowUp = null;
+
+  if (hit) {
+    const rolled = rollDiceExprCore(dmgExpr, { rng, rerollLow, doubleDice: isCrit });
+    // Rogue Sneak Attack (finesse or ranged with advantage)
+    let sneakDmg = 0;
+    if (
+      attackerHitBonusOverride === null &&
+      attacker?.charClass === 'Rogue' &&
+      (props.ability === 'finesse' || props.rangeType === 'ranged') &&
+      adv && !dis
+    ) {
+      const sneakDice = Math.ceil(atkLevel / 2);
+      sneakDmg = rollDiceExprCore(`${sneakDice}d6`, { rng, doubleDice: isCrit }).total;
+    }
+
+    damage = Math.max(1, rolled.total + dmgBonus + sneakDmg);
+
+    // Heavy Armor Master: reduce incoming weapon damage by 3 when defender wears heavy armor (dexCap === 0)
+    const defArmor = (defender?.inventory || []).find((i) => i && i.equipped && i.category === 'Armor');
+    const defHasHAM = defFeats.some((f) => f.includes('heavy_armor_master') || f.includes('heavy armor master'));
+    if (defHasHAM && defArmor && defArmor.dexCap === 0 && !wMagic) {
+      damage = Math.max(1, damage - 3);
+    }
+
+    // 2024 5.5e Weapon Masteries (mechanical)
+    if (props.masteryKey === 'sap') appliedEffects.push({ name: 'sapped', rounds: 1 });
+    if (props.masteryKey === 'vex') appliedEffects.push({ name: 'vexed', rounds: 1 });
+    if (props.masteryKey === 'slow') appliedEffects.push({ name: 'slowed', rounds: 1 });
+    if (props.masteryKey === 'push') appliedEffects.push({ name: 'push', rounds: 0 });
+    if (props.masteryKey === 'cleave') bonusFollowUp = 'cleave';
+    if (props.masteryKey === 'nick' && !isOffhand) bonusFollowUp = 'nick';
+    if (props.masteryKey === 'topple') {
+      const conSave = rollDie(20, rng) + calcMod(defender?.stats?.con ?? 10);
+      const dc = 8 + pb + abilityMod;
+      if (conSave < dc) appliedEffects.push({ name: 'prone', rounds: 2 });
+    }
+  } else if (props.masteryKey === 'graze' && attackerHitBonusOverride === null) {
+    // Graze: deal ability modifier damage on a miss (min 1 if positive)
+    const grazeDmg = Math.max(0, abilityMod);
+    if (grazeDmg > 0) damage = grazeDmg;
+  }
+
+  return {
+    hit,
+    isCrit,
+    isCritMiss,
+    damage,
+    grazed: !hit && damage > 0,
+    appliedEffects,
+    bonusFollowUp,
+    masteryKey: props.masteryKey,
+    hadAdvantage: adv && !dis,
+    hadDisadvantage: dis && !adv,
+    defenderRow,
+    // Internal only — never serialize these into UI logs or AI DM prompts
+    _internal: { d20, hitBonus, dmgBonus, targetAC }
+  };
+};
+
+/**
+ * Hidden Death Save resolution for an unconscious hero (0 HP).
+ * - Nat 20: regain 1 HP, reset saves
+ * - Nat 1: 2 failures
+ * - >= 10: 1 success (3 successes = stabilized)
+ * - < 10: 1 failure (3 failures = fallen)
+ */
+const resolveDeathSave = (deathSaves = { success: 0, fail: 0 }, rng = Math.random) => {
+  const d = rollDie(20, rng);
+  let success = deathSaves.success || 0;
+  let fail = deathSaves.fail || 0;
+  let status = 'pending';
+  let hpRegained = 0;
+
+  if (d === 20) {
+    success = 0;
+    fail = 0;
+    status = 'revived';
+    hpRegained = 1;
+  } else if (d === 1) {
+    fail = Math.min(3, fail + 2);
+    status = fail >= 3 ? 'fallen' : 'pending';
+  } else if (d >= 10) {
+    success = Math.min(3, success + 1);
+    status = success >= 3 ? 'stabilized' : 'pending';
+  } else {
+    fail = Math.min(3, fail + 1);
+    status = fail >= 3 ? 'fallen' : 'pending';
+  }
+
+  return { deathSaves: { success, fail }, status, hpRegained };
+};
+
+// ============================================================
+// INLINED BATTLE ENGINE (formerly src/combat/battleEngine.js)
+// ============================================================
+/**
+ * src/combat/battleEngine.js
+ * Deterministic, client-side round resolution for Phoenix_DnD:
+ *   1. Hero's chosen action (solo player control only)
+ *   2. AI-controlled companion turns (archetype + toggleable stance)
+ *   3. Deterministic enemy turns (BESTIARY stats + 12x12 grid proximity)
+ *   4. Condition ticking & Death Saves
+ *   5. Outcome-only event log + strict no-rolls AI DM narration prompt
+ *
+ * ZERO dice, d20 results, modifiers, AC numbers, or roll formulas ever enter
+ * the returned `outcomes`, `summaryLines`, or `dmPrompt`.
+ */
+
+const COMPANION_ARCHETYPES = ['Tank', 'Healer', 'Striker', 'Skirmisher'];
+const COMPANION_STANCES = ['Protect Hero', 'Aggressive', 'Save Resources'];
+
+const inferCompanionArchetype = (companion) => {
+  if (COMPANION_ARCHETYPES.includes(companion?.archetype)) return companion.archetype;
+  const text = `${companion?.role || ''} ${companion?.name || ''}`.toLowerCase();
+  if (/cleric|healer|druid|bard|priest|paladin|guide/.test(text)) return 'Healer';
+  if (/tank|guard|knight|fighter|warrior|shield|barbarian/.test(text)) return 'Tank';
+  if (/ranger|rogue|scout|archer|skirmish|assassin/.test(text)) return 'Skirmisher';
+  return 'Striker';
+};
+
+const getGridDistFt = (a, b) => {
+  if (!a || !b) return 0;
+  return Math.max(Math.abs((a.x ?? 0) - (b.x ?? 0)), Math.abs((a.y ?? 0) - (b.y ?? 0))) * 5;
+};
+
+const stepToward = (from, to, maxSteps = 1) => {
+  let x = from.x;
+  let y = from.y;
+  for (let i = 0; i < maxSteps; i++) {
+    const dx = Math.sign((to.x ?? x) - x);
+    const dy = Math.sign((to.y ?? y) - y);
+    if (dx === 0 && dy === 0) break;
+    if (Math.abs((to.x ?? x) - x) >= Math.abs((to.y ?? y) - y)) x += dx;
+    else y += dy;
+    if (Math.abs(x - to.x) <= 1 && Math.abs(y - to.y) <= 1) break;
+  }
+  return { x: Math.max(0, Math.min(11, x)), y: Math.max(0, Math.min(11, y)) };
+};
+
+const formatConditionText = (name) => CONDITION_LABELS[name] || name;
+
+const resolveBestiaryStats = (enemyToken, bestiary = [], options = {}) => {
+  if (typeof enemyToken.hp === 'number' && typeof enemyToken.ac === 'number' && enemyToken.atk) {
+    return {
+      ac: enemyToken.ac,
+      hp: enemyToken.hp,
+      maxHp: enemyToken.maxHp ?? enemyToken.hp,
+      atk: enemyToken.atk
+    };
+  }
+  if (typeof resolveEnemyTemplate === 'function') {
+    const tmpl = resolveEnemyTemplate(enemyToken.name, { bestiary, ...options });
+    return {
+      ac: enemyToken.ac ?? tmpl.ac,
+      hp: enemyToken.hp ?? tmpl.hp,
+      maxHp: enemyToken.maxHp ?? tmpl.hp,
+      atk: enemyToken.atk ?? tmpl.atk
+    };
+  }
+  return {
+    ac: enemyToken.ac ?? 13,
+    hp: enemyToken.hp ?? 20,
+    maxHp: enemyToken.maxHp ?? 20,
+    atk: enemyToken.atk ?? '+4 (1d6+2)'
+  };
+};
+
+const getWeaponForActor = (actor, weaponName = null) => {
+  const inv = actor?.inventory || actor?.gear || [];
+  if (weaponName) {
+    const found = inv.find((i) => i.name === weaponName && i.category === 'Weapon');
+    if (found) return found;
+  }
+  return inv.find((i) => i.equipped && i.category === 'Weapon') || inv.find((i) => i.category === 'Weapon') || null;
+};
+
+const getOffhandWeapon = (actor, mainWeapon) => {
+  const inv = actor?.inventory || actor?.gear || [];
+  return inv.find(
+    (i) => i.equipped && i.category === 'Weapon' && i !== mainWeapon && getWeaponProperties(i).light
+  ) || null;
+};
+
+const makeOutcome = (actor, type, text, meta = {}) => ({
+  actorId: actor?.id || 'system',
+  actorName: actor?.name || 'Battle',
+  type, // 'hit' | 'crit' | 'miss' | 'graze' | 'heal' | 'status' | 'move' | 'resource' | 'defeat' | 'death_save' | 'error'
+  text,
+  ...meta
+});
+
+const describeHit = (attackerName, targetName, damage, isCrit, masteryEffects = []) => {
+  const verb = isCrit ? 'lands a devastating critical blow on' : 'strikes';
+  const effectNote = masteryEffects.length
+    ? `, leaving ${targetName} ${masteryEffects.map((e) => formatConditionText(e.name)).join(' and ')}`
+    : '';
+  return `${attackerName} ${verb} ${targetName} for ${damage} damage${effectNote}.`;
+};
+
+const applyAttackEffects = ({
+  state,
+  attacker,
+  target,
+  result,
+  isEnemyTarget,
+  targetToken,
+  allEnemies
+}) => {
+  if (result.damage > 0) {
+    target.hp = Math.max(0, (target.hp ?? 0) - result.damage);
+  }
+
+  // Apply mastery conditions
+  for (const eff of result.appliedEffects || []) {
+    if (eff.name === 'push' && targetToken) {
+      const dx = Math.sign((targetToken.x ?? 0) - (attacker.x ?? 0)) || 1;
+      const dy = Math.sign((targetToken.y ?? 0) - (attacker.y ?? 0));
+      targetToken.x = Math.max(0, Math.min(11, targetToken.x + dx));
+      targetToken.y = Math.max(0, Math.min(11, targetToken.y + dy));
+      state.outcomes.push(makeOutcome(attacker, 'move', `${target.name} is driven back a step.`));
+    } else if (eff.name !== 'push') {
+      state.conditions = addCondition(state.conditions, {
+        targetId: target.id,
+        name: eff.name,
+        rounds: eff.rounds,
+        sourceId: attacker.id
+      });
+    }
+  }
+
+  // Consume one-shot exposure/hidden states
+  if (hasCondition(state.conditions, target.id, 'vexed')) {
+    state.conditions = consumeCondition(state.conditions, target.id, 'vexed');
+  }
+  if (hasCondition(state.conditions, attacker.id, 'hidden')) {
+    state.conditions = consumeCondition(state.conditions, attacker.id, 'hidden');
+  }
+
+  if (result.hit) {
+    const isMobTarget = isEnemyTarget && (target.maxCount || 1) > 1 && (target.hpPerUnit || 0) > 0;
+    const prevCount = isMobTarget ? getLiveMobCount({ ...target, hp: (target.hp || 0) + result.damage }) : 1;
+    const nextCount = isMobTarget ? getLiveMobCount(target) : 1;
+    const fallenNow = isMobTarget ? Math.max(0, prevCount - nextCount) : 0;
+    if (isMobTarget) {
+      target.count = nextCount;
+      // Cleave splash deals extra thinning damage to mobs/swarms
+      if (result.bonusFollowUp === 'cleave' && target.hp > 0) {
+        const splash = Math.max(2, target.hpPerUnit || 3);
+        target.hp = Math.max(0, target.hp - splash);
+        target.count = getLiveMobCount(target);
+      }
+    }
+    const baseText = describeHit(attacker.name, target.name, result.damage, result.isCrit, (result.appliedEffects || []).filter((e) => e.name !== 'push'));
+    const mobTail = isMobTarget && fallenNow > 0
+      ? (target.count > 0
+        ? ` (${fallenNow} fall — ${target.count} remain!)`
+        : ' (The entire group falls!)')
+      : '';
+    state.outcomes.push(
+      makeOutcome(
+        attacker,
+        result.isCrit ? 'crit' : 'hit',
+        `${baseText}${mobTail}`,
+        { targetId: target.id, damage: result.damage }
+      )
+    );
+  } else if (result.grazed) {
+    state.outcomes.push(
+      makeOutcome(
+        attacker,
+        'graze',
+        `${attacker.name}'s strike glances off ${target.name} for ${result.damage} damage.`,
+        { targetId: target.id, damage: result.damage }
+      )
+    );
+  } else {
+    state.outcomes.push(
+      makeOutcome(attacker, 'miss', `${attacker.name} swings at ${target.name} and misses.`, { targetId: target.id })
+    );
+  }
+
+  // Cleave mastery: strike a second nearby enemy on a hit
+  if (result.bonusFollowUp === 'cleave' && isEnemyTarget) {
+    const secondary = allEnemies.find((e) => e.id !== target.id && e.hp > 0);
+    if (secondary) {
+      const cleaveDmg = Math.max(1, rollDiceExprCore('1d6', { rng: state.rng }).total);
+      secondary.hp = Math.max(0, secondary.hp - cleaveDmg);
+      state.outcomes.push(
+        makeOutcome(attacker, 'hit', `${attacker.name}'s follow-through clips ${secondary.name} for ${cleaveDmg} damage.`, {
+          targetId: secondary.id,
+          damage: cleaveDmg
+        })
+      );
+      if (secondary.hp === 0) {
+        state.outcomes.push(makeOutcome(attacker, 'defeat', `${secondary.name} falls!`, { targetId: secondary.id }));
+      }
+    }
+  }
+
+  if (target.hp === 0) {
+    if (isEnemyTarget) {
+      state.outcomes.push(makeOutcome(attacker, 'defeat', `${target.name} is defeated!`, { targetId: target.id }));
+    } else if (target.id === 'hero') {
+      state.conditions = addCondition(state.conditions, { targetId: 'hero', name: 'unconscious', rounds: -1 });
+      state.outcomes.push(makeOutcome(target, 'defeat', `${target.name} collapses, gravely wounded!`));
+    } else {
+      state.outcomes.push(makeOutcome(target, 'defeat', `${target.name} is knocked out of the fight!`));
+    }
+  }
+};
+
+/**
+ * Resolves a single full combat round deterministically on the client.
+ */
+const resolveCombatRound = ({
+  hero,
+  companions = [],
+  companionStances = {},
+  heroCommand = { action: 'Attack', targetId: null, shift: 'Hold', stance: 'Normal' },
+  mapTokens = [],
+  partyRows = { hero: 'front' },
+  spellSlots = {},
+  resources = {}, // { secondWindUsed: 0, companionHealingUses: {} }
+  conditions = [],
+  deathSaves = { success: 0, fail: 0 },
+  moveRemainingFt = 30,
+  bestiary = [],
+  roundNumber = 1,
+  rng = Math.random
+}) => {
+  // Clone mutable working state
+  const nextHero = { ...hero, id: 'hero', isHero: true, stats: { ...(hero.stats || {}) } };
+  const partitionedParty = partitionAlliedCompany(companions, 3);
+  const nextCompanions = partitionedParty.combatList.map((c) => ({
+    ...c,
+    id: c.id || `comp-${c.name}`,
+    isHero: false,
+    level: c.level || hero.level || 1,
+    archetype: c.unitType === 'allied_squad' ? 'Tank' : inferCompanionArchetype(c),
+    stance: companionStances[c.id || `comp-${c.name}`] || c.stance || 'Protect Hero',
+    stats: { ...(c.stats || {}) }
+  }));
+
+  const nextTokens = mapTokens.map((t) => ({ ...t }));
+  const nextRows = { ...partyRows };
+  let nextSpellSlots = { ...spellSlots };
+  const nextResources = {
+    secondWindUsed: resources.secondWindUsed || 0,
+    actionSurgeUsed: resources.actionSurgeUsed || 0,
+    rageUsed: resources.rageUsed || 0,
+    companionHealingUses: { ...(resources.companionHealingUses || {}) }
+  };
+
+  const enemies = nextTokens
+    .filter((t) => t.type === 'enemy' && (t.hp ?? 1) > 0)
+    .map((t) => {
+      const stats = resolveBestiaryStats(t, bestiary, { heroLevel: nextHero.level || 1, world: nextHero.world || null });
+      return {
+        ...t,
+        hp: stats.hp,
+        maxHp: stats.maxHp,
+        ac: stats.ac,
+        atk: stats.atk,
+        row: t.row || (t.y <= 3 ? 'back' : 'front')
+      };
+    });
+
+  const syncEnemyToken = (enemy) => {
+    const tok = nextTokens.find((t) => t.id === enemy.id);
+    if (tok) {
+      tok.hp = enemy.hp;
+      tok.maxHp = enemy.maxHp;
+      tok.ac = enemy.ac;
+      tok.atk = enemy.atk;
+      tok.x = enemy.x;
+      tok.y = enemy.y;
+      if ((enemy.maxCount || 1) > 1) {
+        tok.maxCount = enemy.maxCount;
+        tok.hpPerUnit = enemy.hpPerUnit;
+        tok.unitType = enemy.unitType;
+        tok.count = getLiveMobCount(enemy);
+      }
+    }
+  };
+
+  const state = {
+    conditions: [...conditions],
+    deathSaves: { ...deathSaves },
+    outcomes: [],
+    turnMoveUsed: 0,
+    rng
+  };
+
+  const heroToken = nextTokens.find((t) => t.id === 'hero') || { id: 'hero', x: 2, y: 8 };
+  nextHero.x = heroToken.x;
+  nextHero.y = heroToken.y;
+
+  const hasEnemyInFront = () => enemies.some((e) => e.hp > 0 && e.row === 'front');
+
+  const pickTarget = (preferredIdOrName) => {
+    if (preferredIdOrName) {
+      const exact = enemies.find(
+        (e) => e.hp > 0 && (e.id === preferredIdOrName || e.name === preferredIdOrName)
+      );
+      if (exact) return exact;
+    }
+    return enemies.find((e) => e.hp > 0) || null;
+  };
+
+  // Optional hero row shift before acting
+  if (heroCommand.shift === 'Shift') {
+    nextRows.hero = (nextRows.hero || 'front') === 'front' ? 'back' : 'front';
+    state.outcomes.push(
+      makeOutcome(nextHero, 'move', `${nextHero.name} shifts to the ${nextRows.hero} line.`)
+    );
+  }
+
+  // =========================================================================
+  // PHASE 1: HERO TURN (Player-controlled only)
+  // =========================================================================
+  if (nextHero.hp <= 0) {
+    if (!hasCondition(state.conditions, 'hero', 'stabilized')) {
+      const ds = resolveDeathSave(state.deathSaves, rng);
+      state.deathSaves = ds.deathSaves;
+      if (ds.status === 'revived') {
+        nextHero.hp = ds.hpRegained;
+        state.conditions = consumeCondition(state.conditions, 'hero', 'unconscious');
+        state.outcomes.push(makeOutcome(nextHero, 'death_save', `${nextHero.name} gasps awake, clinging to life!`));
+      } else if (ds.status === 'stabilized') {
+        state.conditions = addCondition(state.conditions, { targetId: 'hero', name: 'stabilized', rounds: -1 });
+        state.outcomes.push(makeOutcome(nextHero, 'death_save', `${nextHero.name}'s breathing steadies—stabilized for now.`));
+      } else if (ds.status === 'fallen') {
+        state.outcomes.push(makeOutcome(nextHero, 'death_save', `${nextHero.name}'s strength slips away completely.`));
+      } else {
+        state.outcomes.push(makeOutcome(nextHero, 'death_save', `${nextHero.name} struggles to hold on while unconscious.`));
+      }
+    }
+  } else {
+    const action = String(heroCommand.action || 'Attack');
+    const target = pickTarget(heroCommand.targetId || heroCommand.target);
+
+    if (action === 'Dodge') {
+      state.conditions = addCondition(state.conditions, { targetId: 'hero', name: 'dodge', rounds: 1 });
+      state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} adopts a guarded stance, ready to evade.`));
+    } else if (action === 'Second Wind') {
+      const maxUses = getMaxSecondWindUses(nextHero);
+      if (maxUses <= 0) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `${nextHero.name} does not have Second Wind available.`));
+      } else if (nextResources.secondWindUsed >= maxUses) {
+        state.outcomes.push(makeOutcome(nextHero, 'resource', `${nextHero.name} has already spent Second Wind and catches a brief breath instead.`));
+      } else {
+        const heal = Math.max(1, rollDie(10, rng) + (nextHero.level || 1));
+        nextHero.hp = Math.min(nextHero.maxHp, nextHero.hp + heal);
+        nextResources.secondWindUsed += 1;
+        state.outcomes.push(
+          makeOutcome(nextHero, 'heal', `${nextHero.name} rallies with renewed grit, recovering ${heal} HP.`, { heal })
+        );
+      }
+    } else if (action === 'Action Surge') {
+      const maxUses = getMaxActionSurgeUses(nextHero);
+      if (maxUses <= 0) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `${nextHero.name} has not acquired Action Surge.`));
+      } else if (nextResources.actionSurgeUsed >= maxUses) {
+        state.outcomes.push(makeOutcome(nextHero, 'resource', `${nextHero.name} has already spent Action Surge and must rest before surging again.`));
+      } else {
+        nextResources.actionSurgeUsed += 1;
+        state.outcomes.push(
+          makeOutcome(nextHero, 'status', `${nextHero.name} pushes beyond mortal limits in a sudden surge of speed—ready to act again immediately!`)
+        );
+        const surgeLines = state.outcomes.map((o) => o.text);
+        return {
+          hero: nextHero,
+          companions: nextCompanions,
+          mapTokens: nextTokens,
+          partyRows: nextRows,
+          spellSlots: nextSpellSlots,
+          resources: nextResources,
+          conditions: state.conditions,
+          deathSaves: state.deathSaves,
+          turnMoveUsed: state.turnMoveUsed,
+          outcomes: state.outcomes,
+          summaryLines: surgeLines,
+          battleEnded: false,
+          victory: false,
+          grantExtraAction: true,
+          dmPrompt: buildNarrationPrompt({ summaryLines: surgeLines, roundNumber, battleEnded: false, victory: false })
+        };
+      }
+    } else if (action === 'Rage') {
+      const maxUses = getMaxRageUses(nextHero);
+      const alreadyRaging = hasCondition(state.conditions, 'hero', 'raging');
+      if (maxUses <= 0) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `${nextHero.name} has not acquired Rage.`));
+      } else if (alreadyRaging) {
+        state.conditions = consumeCondition(state.conditions, 'hero', 'raging');
+        state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} lets the battle-fury ebb, breathing hard.`));
+      } else if (nextResources.rageUsed >= maxUses) {
+        state.outcomes.push(makeOutcome(nextHero, 'resource', `${nextHero.name} has no Rage left until a long rest.`));
+      } else {
+        nextResources.rageUsed += 1;
+        state.conditions = addCondition(state.conditions, { targetId: 'hero', name: 'raging', rounds: 10 });
+        state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} erupts into primal Rage—fierce fury steadies every blow!`));
+      }
+    } else if (action.startsWith('Spell:')) {
+      const spellName = action.replace(/^Spell:\s*/i, '').trim();
+      const spellLevel = Number(heroCommand.spellLevel ?? 1);
+      const check = canCastSpell(nextSpellSlots, spellLevel);
+      if (!check.ok) {
+        state.outcomes.push(
+          makeOutcome(nextHero, 'resource', `${nextHero.name} lacks the arcane reserve to cast ${spellName} and holds back.`)
+        );
+      } else if (target) {
+        nextSpellSlots = spendSpellSlot(nextSpellSlots, spellLevel);
+        const castMod = getSpellcastingMod(nextHero);
+        const pb = getProfBonus(nextHero.level || 1);
+        const dmgExpr = heroCommand.spellDmg || (spellLevel === 0 ? '1d10' : `${Math.max(2, spellLevel + 1)}d6`);
+        const res = resolveAttackRoll({
+          attacker: nextHero,
+          defender: target,
+          attackerHitBonusOverride: castMod + pb,
+          attackerDmgExprOverride: dmgExpr,
+          attackerRow: nextRows.hero || 'front',
+          defenderRow: target.row,
+          hasEnemyInFront: hasEnemyInFront(),
+          conditions: state.conditions,
+          rng
+        });
+        state.outcomes.push(
+          makeOutcome(
+            nextHero,
+            res.hit ? (res.isCrit ? 'crit' : 'hit') : 'miss',
+            res.hit
+              ? `${nextHero.name} unleashes ${spellName} into ${target.name} for ${res.damage} damage.`
+              : `${nextHero.name} casts ${spellName}, but ${target.name} evades the brunt of it.`,
+            { targetId: target.id, damage: res.damage }
+          )
+        );
+        if (res.hit) {
+          target.hp = Math.max(0, target.hp - res.damage);
+          if (target.hp === 0) {
+            state.outcomes.push(makeOutcome(nextHero, 'defeat', `${target.name} is defeated!`, { targetId: target.id }));
+          }
+        }
+      }
+    } else if (action.startsWith('Tactic:')) {
+      const tacticId = action.replace(/^Tactic:\s*/i, '').trim().toLowerCase();
+      const tactic = TACTICAL_ACTIONS.find((t) => t.id === tacticId || t.label.toLowerCase() === tacticId) || TACTICAL_ACTIONS[0];
+      const skillMod = getSkillModCore(tactic.skill, nextHero, nextHero.skillRanks || {});
+      const dc = 12;
+      const checkTotal = rollDie(20, rng) + skillMod;
+      const success = checkTotal >= dc;
+
+      if (tactic.effect === 'heal_small') {
+        const heal = success ? rollDie(4, rng) + 2 : 1;
+        nextHero.hp = Math.min(nextHero.maxHp, nextHero.hp + heal);
+        state.outcomes.push(makeOutcome(nextHero, 'heal', `${nextHero.name} patches wounds in the fray, recovering ${heal} HP.`, { heal }));
+      } else if (tactic.effect === 'dodge' || tactic.effect === 'hidden') {
+        if (success) {
+          state.conditions = addCondition(state.conditions, { targetId: 'hero', name: tactic.effect, rounds: 1 });
+          state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} uses ${tactic.label} and ${tactic.summary}.`));
+        } else {
+          state.outcomes.push(makeOutcome(nextHero, 'miss', `${nextHero.name} tries ${tactic.label} but cannot find an opening.`));
+        }
+      } else if (target && success) {
+        if (tactic.effect === 'push_or_prone') {
+          state.conditions = addCondition(state.conditions, { targetId: target.id, name: 'prone', rounds: 2 });
+        } else if (tactic.effect !== 'rally') {
+          state.conditions = addCondition(state.conditions, { targetId: target.id, name: tactic.effect, rounds: 1 });
+        }
+        state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} uses ${tactic.label}—${target.name} ${tactic.summary}.`));
+      } else {
+        state.outcomes.push(makeOutcome(nextHero, 'miss', `${nextHero.name} attempts ${tactic.label}, but it fails to take hold.`));
+      }
+    } else if (target) {
+      // Weapon / basic attack with range & row enforcement
+      const weaponName = action.startsWith('Weapon:') ? action.replace(/^Weapon:\s*/i, '').trim() : null;
+      const weapon = getWeaponForActor(nextHero, weaponName);
+      const props = getWeaponProperties(weapon);
+
+      // Enforce melee range consistency with row + 12x12 grid
+      const needsFrontRow = props.rangeType === 'melee' && (nextRows.hero || 'front') === 'back' && hasEnemyInFront();
+      const distFt = getGridDistFt(heroToken, target);
+      const outOfReach = props.rangeType !== 'ranged' && (needsFrontRow || distFt > props.reachFt);
+
+      if (outOfReach) {
+        if (moveRemainingFt >= 5) {
+          // Auto-shift forward into range using movement
+          nextRows.hero = 'front';
+          const step = stepToward(heroToken, target, Math.max(1, Math.floor(moveRemainingFt / 5)));
+          const movedFt = getGridDistFt(heroToken, step);
+          heroToken.x = step.x;
+          heroToken.y = step.y;
+          nextHero.x = step.x;
+          nextHero.y = step.y;
+          state.turnMoveUsed += Math.max(5, movedFt);
+          state.outcomes.push(makeOutcome(nextHero, 'move', `${nextHero.name} surges forward to close the gap with ${target.name}.`));
+        } else {
+          state.outcomes.push(
+            makeOutcome(nextHero, 'error', `${nextHero.name} cannot reach ${target.name} with a melee strike this turn.`, { blocked: true })
+          );
+          syncEnemyToken(target);
+          return finalizeResult({ state, nextHero, nextCompanions, nextTokens, nextRows, nextSpellSlots, nextResources, roundNumber, heroToken });
+        }
+      }
+
+      const coverBonus = props.rangeType !== 'ranged' && target.row === 'back' && hasEnemyInFront() ? 2 : 0;
+      const res = resolveAttackRoll({
+        attacker: nextHero,
+        defender: target,
+        weapon,
+        attackerRow: nextRows.hero || 'front',
+        defenderRow: target.row,
+        hasEnemyInFront: hasEnemyInFront(),
+        coverBonus,
+        stance: heroCommand.stance || 'Normal',
+        conditions: state.conditions,
+        rng
+      });
+      applyAttackEffects({ state, attacker: nextHero, target, result: res, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
+
+      // Two-Weapon Fighting / Nick offhand follow-up
+      const offhand = getOffhandWeapon(nextHero, weapon);
+      if (target.hp > 0 && (res.bonusFollowUp === 'nick' || (props.light && offhand))) {
+        const offRes = resolveAttackRoll({
+          attacker: nextHero,
+          defender: target,
+          weapon: offhand || weapon,
+          isOffhand: true,
+          attackerRow: nextRows.hero || 'front',
+          defenderRow: target.row,
+          hasEnemyInFront: hasEnemyInFront(),
+          conditions: state.conditions,
+          rng
+        });
+        applyAttackEffects({ state, attacker: nextHero, target, result: offRes, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
+      }
+    }
+  }
+
+  // =========================================================================
+  // PHASE 2: AI COMPANION TURNS (Autonomous by archetype + stance)
+  // =========================================================================
+  for (const comp of nextCompanions) {
+    if ((comp.hp ?? 0) <= 0) continue;
+    const compToken = nextTokens.find((t) => t.id === comp.id || t.name === comp.name);
+    const compRow = nextRows[comp.id] || (comp.archetype === 'Tank' ? 'front' : 'back');
+    const livingEnemies = enemies.filter((e) => e.hp > 0);
+    if (livingEnemies.length === 0) break;
+
+    const healUses = nextResources.companionHealingUses[comp.id] || 0;
+    const maxHealUses = comp.archetype === 'Healer' ? 3 : 0;
+    const heroHurt = nextHero.hp > 0 && nextHero.hp / Math.max(1, nextHero.maxHp) < 0.6;
+
+    // Healer stance logic
+    if (
+      comp.archetype === 'Healer' &&
+      healUses < maxHealUses &&
+      ((comp.stance === 'Protect Hero' && heroHurt) || (comp.stance === 'Save Resources' && nextHero.hp / Math.max(1, nextHero.maxHp) < 0.35))
+    ) {
+      const heal = Math.max(2, rollDie(8, rng) + Math.max(1, calcMod(comp.stats?.wis ?? 12)));
+      nextHero.hp = Math.min(nextHero.maxHp, nextHero.hp + heal);
+      nextResources.companionHealingUses[comp.id] = healUses + 1;
+      state.outcomes.push(
+        makeOutcome(comp, 'heal', `${comp.name} rushes in with restorative aid, healing ${nextHero.name} for ${heal} HP.`, { heal })
+      );
+      continue;
+    }
+
+    // Tank guarding hero when stance is Protect Hero or Save Resources
+    if (comp.archetype === 'Tank' && comp.stance === 'Save Resources') {
+      state.conditions = addCondition(state.conditions, { targetId: comp.id, name: 'dodge', rounds: 1 });
+      state.outcomes.push(makeOutcome(comp, 'status', `${comp.name} braces behind a guard stance, holding the line.`));
+      continue;
+    }
+
+    // Select target: Aggressive picks lowest HP enemy to finish off; Protect Hero picks front-line threat
+    const target = comp.stance === 'Aggressive'
+      ? [...livingEnemies].sort((a, b) => a.hp - b.hp)[0]
+      : livingEnemies.find((e) => e.row === 'front') || livingEnemies[0];
+
+    const weapon = getWeaponForActor(comp);
+    const props = getWeaponProperties(weapon);
+    const res = resolveAttackRoll({
+      attacker: { ...comp, x: compToken?.x ?? 2, y: compToken?.y ?? 8 },
+      defender: target,
+      weapon,
+      attackerRow: compRow,
+      defenderRow: target.row,
+      hasEnemyInFront: hasEnemyInFront(),
+      stance: comp.stance === 'Aggressive' && comp.archetype === 'Striker' ? 'Reckless Attack' : 'Normal',
+      conditions: state.conditions,
+      rng
+    });
+    if (comp.unitType === 'allied_squad') {
+      const liveNow = getLiveMobCount(comp);
+      comp.count = liveNow;
+      if (liveNow <= 0) continue;
+      const ratio = Math.max(0.4, liveNow / Math.max(1, comp.maxCount || liveNow));
+      const bonusDmg = Math.max(1, Math.round(rollDie(8, rng) * ratio * (comp.stance === 'Aggressive' ? 1.4 : 1.0)));
+      const hitTarget = res.hit || rng() < 0.72;
+      if (hitTarget && target) {
+        const wasMob = (target.maxCount || 1) > 1 && (target.hpPerUnit || 0) > 0;
+        const prevEnemyCnt = wasMob ? getLiveMobCount(target) : 1;
+        target.hp = Math.max(0, target.hp - bonusDmg);
+        const nextEnemyCnt = wasMob ? getLiveMobCount(target) : (target.hp > 0 ? 1 : 0);
+        if (wasMob) target.count = nextEnemyCnt;
+        const dropped = wasMob ? Math.max(0, prevEnemyCnt - nextEnemyCnt) : 0;
+        const squadVerb = comp.stance === 'Protect Hero'
+          ? 'locks shields and drives into'
+          : comp.stance === 'Aggressive'
+            ? 'charges in a fierce wave against'
+            : 'harries the flanks of';
+        const tail = wasMob && dropped > 0
+          ? (nextEnemyCnt > 0 ? ` — ${dropped} fall!` : ' — routing the entire group!')
+          : (target.hp <= 0 ? ' — bringing them down!' : '!');
+        state.outcomes.push(makeOutcome(comp, 'hit', `The ${comp.name} ${squadVerb} ${target.name}${tail}`, { targetId: target.id, damage: bonusDmg }));
+        syncEnemyToken(target);
+      } else {
+        state.outcomes.push(makeOutcome(comp, 'status', `The ${comp.name} holds formation tightly, trading blows with ${target ? target.name : 'the enemy line'}.`));
+      }
+      continue;
+    }
+
+    applyAttackEffects({
+      state,
+      attacker: comp,
+      target,
+      result: res,
+      isEnemyTarget: true,
+      targetToken: target,
+      allEnemies: enemies
+    });
+  }
+
+  // =========================================================================
+  // PHASE 3: DETERMINISTIC ENEMY TURNS (BESTIARY stats + grid proximity)
+  // =========================================================================
+  const partyAllies = [nextHero, ...nextCompanions].filter((a) => (a.hp ?? 0) > 0);
+  for (const enemy of enemies) {
+    if (enemy.hp <= 0) {
+      syncEnemyToken(enemy);
+      continue;
+    }
+    const livingAllies = partyAllies.filter((a) => (a.hp ?? 0) > 0);
+    if (livingAllies.length === 0) break;
+
+    // Prefer Tanks in Protect Hero stance or closest party member
+    const protector = livingAllies.find((a) => !a.isHero && a.archetype === 'Tank' && a.stance === 'Protect Hero');
+    const chosenTarget = protector || [...livingAllies].sort((a, b) => {
+      const ta = nextTokens.find((t) => t.id === a.id) || heroToken;
+      const tb = nextTokens.find((t) => t.id === b.id) || heroToken;
+      return getGridDistFt(enemy, ta) - getGridDistFt(enemy, tb);
+    })[0];
+
+    const { hitBonus, dmgExpr } = parseBestiaryAttack(enemy.atk);
+    const targetRow = nextRows[chosenTarget.id] || 'front';
+    const backRowCover = targetRow === 'back' && livingAllies.some((a) => (nextRows[a.id] || 'front') === 'front') ? 2 : 0;
+
+    // Protection fighting style reaction (adjacent ally with shield imposes disadvantage)
+    const protectedByAlly = livingAllies.some(
+      (a) => a.id !== chosenTarget.id && a.fightingStyle === 'Protection' && (a.inventory || []).some((i) => i.equipped && i.category === 'Shield')
+    );
+
+    const res = resolveAttackRoll({
+      attacker: { id: enemy.id, name: enemy.name, level: nextHero.level || 1, stats: { str: 14, dex: 12, con: 14 } },
+      defender: chosenTarget,
+      attackerHitBonusOverride: hitBonus,
+      attackerDmgExprOverride: dmgExpr,
+      attackerRow: enemy.row,
+      defenderRow: targetRow,
+      hasEnemyInFront: true,
+      coverBonus: backRowCover,
+      conditions: protectedByAlly
+        ? addCondition(state.conditions, { targetId: chosenTarget.id, name: 'dodge', rounds: 1 })
+        : state.conditions,
+      rng
+    });
+
+    // Interception fighting style reaction reduces damage to ally by 1d10 + PB
+    const interceptor = livingAllies.find(
+      (a) => a.id !== chosenTarget.id && a.fightingStyle === 'Interception'
+    );
+    // Weakened mobs/swarms strike softer as their numbers fall
+    if (res.hit && (enemy.maxCount || 1) > 1 && (enemy.hpPerUnit || 0) > 0) {
+      const liveNow = getLiveMobCount(enemy);
+      const ratio = Math.max(0.3, liveNow / enemy.maxCount);
+      res.damage = Math.max(1, Math.round(res.damage * ratio));
+    }
+
+    if (res.hit && interceptor && res.damage > 0) {
+      const reduced = rollDie(10, rng) + getProfBonus(interceptor.level || 1);
+      res.damage = Math.max(1, res.damage - reduced);
+      state.outcomes.push(
+        makeOutcome(interceptor, 'status', `${interceptor.name} intercepts part of the blow aimed at ${chosenTarget.name}!`)
+      );
+    }
+
+    applyAttackEffects({
+      state,
+      attacker: enemy,
+      target: chosenTarget,
+      result: res,
+      isEnemyTarget: false,
+      targetToken: nextTokens.find((t) => t.id === chosenTarget.id),
+      allEnemies: enemies
+    });
+
+    syncEnemyToken(enemy);
+  }
+
+  // =========================================================================
+  // PHASE 4: TICK CONDITIONS & FINALIZE
+  // =========================================================================
+  for (const entity of [nextHero, ...nextCompanions, ...enemies]) {
+    const ticked = tickConditions(state.conditions, entity.id);
+    state.conditions = ticked.next;
+  }
+
+  return finalizeResult({ state, nextHero, nextCompanions, nextTokens, nextRows, nextSpellSlots, nextResources, roundNumber, heroToken });
+};
+
+const finalizeResult = ({ state, nextHero, nextCompanions, nextTokens, nextRows, nextSpellSlots, nextResources, roundNumber, heroToken }) => {
+  const livingEnemies = nextTokens.filter((t) => t.type === 'enemy' && (t.hp ?? 1) > 0);
+  const heroAlive = nextHero.hp > 0;
+  const battleEnded = livingEnemies.length === 0 || (!heroAlive && state.deathSaves.fail >= 3);
+  const victory = livingEnemies.length === 0;
+
+  // Compute initiative / speed order (DEX mod + Alert +5 for party; speed bonus for foes)
+  const initRng = state?.rng || Math.random;
+  const initEnemies = (nextTokens || []).filter((t) => t.type === 'enemy');
+  const initiativeScores = new Map();
+  const heroFeats = getActorFeats(nextHero);
+  const heroAlert = heroFeats.some((f) => f.includes('alert')) ? 5 : 0;
+  initiativeScores.set('hero', rollDie(20, initRng) + calcMod(nextHero.stats?.dex ?? 10) + heroAlert);
+  nextCompanions.forEach((c) => {
+    const cFeats = getActorFeats(c);
+    const cAlert = cFeats.some((f) => f.includes('alert')) ? 5 : 0;
+    initiativeScores.set(c.id, rollDie(20, initRng) + calcMod(c.stats?.dex ?? 10) + cAlert);
+  });
+  initEnemies.forEach((e) => {
+    const spdBonus = Math.floor(((e.speed || 30) - 25) / 5);
+    initiativeScores.set(e.id, rollDie(20, initRng) + Math.max(0, spdBonus));
+  });
+  const initiativeOrder = [...initiativeScores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([id, score]) => ({ id, score }));
+
+  const initRank = new Map(initiativeOrder.map((entry, idx) => [entry.id, idx]));
+  const orderedOutcomes = [...state.outcomes].sort((a, b) => {
+    const ra = initRank.has(a.actorId) ? initRank.get(a.actorId) : 999;
+    const rb = initRank.has(b.actorId) ? initRank.get(b.actorId) : 999;
+    return ra - rb;
+  });
+
+  const summaryLines = orderedOutcomes.map((o) => o.text);
+  const dmPrompt = buildNarrationPrompt({ summaryLines, roundNumber, battleEnded, victory });
+
+  return {
+    hero: nextHero,
+    companions: nextCompanions,
+    mapTokens: nextTokens,
+    partyRows: nextRows,
+    spellSlots: nextSpellSlots,
+    resources: nextResources,
+    conditions: state.conditions,
+    deathSaves: state.deathSaves,
+    turnMoveUsed: state.turnMoveUsed,
+    outcomes: orderedOutcomes,
+    initiativeOrder,
+    summaryLines,
+    battleEnded,
+    victory,
+    dmPrompt
+  };
+};
+
+/**
+ * Builds a strict, hidden-roll narration prompt for the AI DM.
+ * Contains ONLY semantic outcomes (never dice, d20s, modifiers, or AC numbers).
+ */
+const buildNarrationPrompt = ({ summaryLines = [], roundNumber = 1, battleEnded = false, victory = false }) => {
+  const lines = summaryLines.length ? summaryLines.map((l) => `- ${l}`).join('\n') : '- The combatants circle warily.';
+  const endingNote = battleEnded
+    ? victory
+      ? '\nAll foes are defeated. Close the clash cleanly and include [BATTLE_END] plus appropriate [XP: +N] and [GOLD: +N] tags if warranted.'
+      : '\nThe hero has fallen. Narrate the dramatic turn and include [BATTLE_END].'
+    : '';
+
+  return [
+    `[Combat Round ${roundNumber} — Narrate Outcomes Only]`,
+    'STRICT NARRATION RULE: Write 2–3 punchy, vivid story sentences describing the exchange below.',
+    'Do NOT mention dice, die rolls, d20 results, modifiers, saving throws, difficulty numbers, or AC numbers anywhere.',
+    'Do NOT override or change any damage, healing, or defeat outcomes listed below, and do NOT emit [HP:] tags (HP is already updated on the client).',
+    'Verified round outcomes:',
+    lines + endingNote
+  ].join('\n');
+};
+
+// ============================================================
+// INLINED TAG PARSER (formerly src/combat/tagParser.js)
+// ============================================================
+/**
+ * src/combat/tagParser.js
+ * Strict bracketed tag parser for AI Dungeon Master replies in Phoenix_DnD.
+ * Validates coordinate bounds, numeric deltas, and malformed tags, returning
+ * structured `actions`, `warnings`, and `cleanText` instead of silently desyncing state.
+ */
+
+const MAP_SIZE_DEFAULT = 12;
+
+const parseStoryTags = (reply = '', options = {}) => {
+  const { mapSize = MAP_SIZE_DEFAULT, inBattle = false } = options;
+  const raw = String(reply || '');
+  const warnings = [];
+
+  const actions = {
+    battleStart: false,
+    battleEnd: false,
+    shopOpen: false,
+    shopClose: false,
+    hpDelta: 0,
+    xpDelta: 0,
+    goldDelta: 0,
+    itemsAdded: [],
+    moves: [],
+    location: null,
+    petAdded: null,
+    petHpDelta: 0,
+    petRemoved: false,
+    companionsJoined: [],
+    companionsLeft: []
+  };
+
+  // Match all [TAG...] blocks for inspection & unknown/malformed detection
+  const tagBlocks = [...raw.matchAll(/\[([A-Z_]+)(?::\s*([^\]]*))?\]/gi)];
+
+  for (const match of tagBlocks) {
+    const full = match[0];
+    const tag = match[1].toUpperCase();
+    const payload = (match[2] ?? '').trim();
+
+    switch (tag) {
+      case 'BATTLE_START':
+        actions.battleStart = true;
+        break;
+      case 'BATTLE_END':
+        actions.battleEnd = true;
+        break;
+      case 'SHOP_OPEN':
+        actions.shopOpen = true;
+        break;
+      case 'SHOP_CLOSE':
+        actions.shopClose = true;
+        break;
+
+      case 'HP': {
+        const m = payload.match(/^([+-]?\d+)$/);
+        if (!m) {
+          warnings.push(`Malformed HP tag ignored: ${full}`);
+        } else if (inBattle) {
+          warnings.push(`Ignored AI [HP] tag during client-resolved battle: ${full}`);
+        } else {
+          actions.hpDelta += Number(m[1]);
+        }
+        break;
+      }
+
+      case 'XP': {
+        const m = payload.match(/^([+-]?\d+)$/);
+        if (!m) warnings.push(`Malformed XP tag ignored: ${full}`);
+        else actions.xpDelta += Number(m[1]);
+        break;
+      }
+
+      case 'GOLD': {
+        const m = payload.match(/^([+-]?\d+)$/);
+        if (!m) warnings.push(`Malformed GOLD tag ignored: ${full}`);
+        else actions.goldDelta += Number(m[1]);
+        break;
+      }
+
+      case 'MOVE': {
+        const m = payload.match(/^([a-zA-Z0-9_]+)\s*=\s*(-?\d+)\s*,\s*(-?\d+)$/);
+        if (!m) {
+          warnings.push(`Malformed MOVE tag ignored: ${full}`);
+        } else {
+          const rawX = Number(m[2]);
+          const rawY = Number(m[3]);
+          if (rawX < 1 || rawX > mapSize || rawY < 1 || rawY > mapSize) {
+            warnings.push(`Out-of-bounds MOVE clamped for "${m[1]}": (${rawX}, ${rawY})`);
+          }
+          actions.moves.push({
+            id: m[1],
+            x: Math.max(0, Math.min(mapSize - 1, rawX - 1)),
+            y: Math.max(0, Math.min(mapSize - 1, rawY - 1))
+          });
+        }
+        break;
+      }
+
+      case 'ITEM_ADD': {
+        const parts = payload.split('|').map((s) => s.trim());
+        if (!parts[0]) {
+          warnings.push(`Malformed ITEM_ADD tag ignored (missing name): ${full}`);
+        } else {
+          actions.itemsAdded.push({
+            name: parts[0],
+            category: parts[1] || 'Gear',
+            desc: parts[2] || ''
+          });
+        }
+        break;
+      }
+
+      case 'LOCATION': {
+        const parts = payload.split('|').map((s) => s.trim());
+        if (!parts[0]) {
+          warnings.push(`Malformed LOCATION tag ignored: ${full}`);
+        } else {
+          actions.location = { name: parts[0], desc: parts[1] || '' };
+        }
+        break;
+      }
+
+      case 'PET_ADD': {
+        const parts = payload.split('|').map((s) => s.trim());
+        if (!parts[0]) warnings.push(`Malformed PET_ADD tag ignored: ${full}`);
+        else actions.petAdded = { name: parts[0], type: parts[1] || 'Wolf' };
+        break;
+      }
+
+      case 'PET_HP': {
+        const m = payload.match(/^([+-]?\d+)$/);
+        if (!m) warnings.push(`Malformed PET_HP tag ignored: ${full}`);
+        else actions.petHpDelta += Number(m[1]);
+        break;
+      }
+
+      case 'PET_REMOVE':
+        actions.petRemoved = true;
+        break;
+
+      case 'COMP_JOIN': {
+        if (!payload) warnings.push(`Malformed COMP_JOIN tag ignored: ${full}`);
+        else actions.companionsJoined.push(payload);
+        break;
+      }
+
+      case 'COMP_LEAVE': {
+        if (!payload) warnings.push(`Malformed COMP_LEAVE tag ignored: ${full}`);
+        else actions.companionsLeft.push(payload);
+        break;
+      }
+
+      default:
+        // Do not fail on narrative bracketed text unless it looks like a command tag
+        if (payload || tag.includes('_')) {
+          warnings.push(`Unrecognized control tag ignored: ${full}`);
+        }
+        break;
+    }
+  }
+
+  // Guard against conflicting start/end in the same reply
+  if (actions.battleStart && actions.battleEnd) {
+    warnings.push('Both [BATTLE_START] and [BATTLE_END] found in one reply; prioritizing [BATTLE_END].');
+    actions.battleStart = false;
+  }
+
+  const cleanText = stripStoryTags(raw);
+
+  return { actions, warnings, cleanText };
+};
+
+const stripStoryTags = (text = '') =>
+  String(text || '')
+    .replace(/\[(?:BATTLE_START|BATTLE_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
+    .replace(/\[(?:HP|XP|GOLD|MOVE|ITEM_ADD|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 
 // ============================================================
 // DATABASES: XP, ABILITIES, ANCESTRIES, 12 CLASSES + SUBCLASSES
@@ -489,13 +2133,308 @@ const CLASS_STARTER_PACKS = {
 };
 
 const BESTIARY = [
-  { name: 'Orc Marauder', ac: 13, hp: 15, atk: '+5 (1d12+3)', note: 'Aggressive bonus-action dash toward foes.' },
-  { name: 'Cave Troll', ac: 15, hp: 84, atk: '+7 (2d6+4)', note: 'Multiattack: bite and two claws.' },
-  { name: 'Nazgûl (Ringwraith)', ac: 18, hp: 112, atk: '+8 (1d8+4 + necrotic)', note: 'Aura of Dread; resists non-magical steel.' },
-  { name: 'White Walker', ac: 16, hp: 78, atk: '+7 (1d8+4 + cold)', note: 'Shatters ordinary iron; vulnerable to Valyrian steel.' },
-  { name: 'Dementor', ac: 14, hp: 52, atk: '+6 (psychic drain)', note: 'Chills air; weak to radiant Patronus light.' },
-  { name: 'Young Dragon', ac: 18, hp: 178, atk: '+10 (2d10+6)', note: 'Breath weapon on recharge 5–6.' }
+  // --- TIER 1: Early / Skirmish ---
+  { name: 'Goblin Cutthroat', tier: 1, ac: 13, hp: 11, atk: '+4 (1d6+2)', dmg: '1d6+2 piercing', speed: 30, row: 'front', xp: 50, gold: [4, 12], traits: ['nimble', 'ambush'], loot: ['Jagged Dagger', 'Tarnished Silver Ring', 'Goblin Coin Pouch'], note: 'Darts between shadows to strike unwary flanks.', introVerb: 'scuttles out of the brush with a rusted blade', attackVerb: 'lunges low with a crooked dagger', defeatVerb: 'drops its blade and vanishes into a heap of rags' },
+  { name: 'Bandit Archer', tier: 1, ac: 12, hp: 14, atk: '+4 (1d8+2)', dmg: '1d8+2 piercing', speed: 30, row: 'back', xp: 60, gold: [6, 16], traits: ['ranged', 'humanoid'], loot: ['Fletched Arrows (10)', 'Worn Leather Quiver', 'Roadside Purse'], note: 'Keeps to the rear line and peppers exposed foes.', introVerb: 'draws a taut string from the shadows', attackVerb: 'looses a stinging shaft across the field', defeatVerb: 'slumps back as the bow clatters to the stone' },
+  { name: 'Skeleton Swordsman', tier: 1, ac: 13, hp: 16, atk: '+4 (1d6+2)', dmg: '1d6+2 slashing', speed: 30, row: 'front', xp: 50, gold: [2, 8], traits: ['undead', 'relentless'], loot: ['Notched Shortsword', 'Cracked Signet', 'Grave-Dirt Medallion'], note: 'Silent bone warrior bound by lingering necromancy.', introVerb: 'rises with a dry rattle of bleached ribs', attackVerb: 'hacks stiffly with a grave-pitted sword', defeatVerb: 'collapses in a clatter of scattered bones' },
+  { name: 'Giant Wolf', tier: 1, ac: 13, hp: 18, atk: '+4 (2d4+2)', dmg: '2d4+2 piercing', speed: 40, row: 'front', xp: 75, gold: [0, 4], traits: ['beast', 'pack'], loot: ['Silvered Wolf Pelt', 'Curved Fang'], note: 'Fast hunter that tries to drag prey off-balance.', introVerb: 'pads into the light, low growl rumbling in its chest', attackVerb: 'snaps forward with bone-crushing jaws', defeatVerb: 'lets out a final whimper and crashes to the earth' },
+  { name: 'Cult Acolyte', tier: 1, ac: 11, hp: 13, atk: '+3 (1d8+1)', dmg: '1d8+1 necrotic', speed: 30, row: 'back', xp: 50, gold: [5, 14], traits: ['caster', 'humanoid'], loot: ['Blackened Talisman', 'Stained Prayer Scroll', 'Obsidian Bead'], note: 'Whispers bitter hexes from behind shielded zealots.', introVerb: 'steps forward beneath a hooded cowl, murmuring dark vows', attackVerb: 'hurls a crackling shard of shadow-fire', defeatVerb: 'falls breathless, dark prayers dying on its lips' },
+  { name: 'Blighted Briar-Hound', tier: 1, ac: 12, hp: 17, atk: '+4 (1d8+2)', dmg: '1d8+2 piercing', speed: 35, row: 'front', xp: 65, gold: [1, 6], traits: ['plant', 'thorns'], loot: ['Bramble Heartwood', 'Sap-Stained Collar'], note: 'Thorn-bound predator steeped in bitter swamp rot.', introVerb: 'bursts through dead brambles, splinters bristling along its spine', attackVerb: 'tears in with barbed, twisting fangs', defeatVerb: 'shrivels into dry bark and smoking ash' },
+
+  // --- TIER 2: Mid / Classic D&D ---
+  { name: 'Orc Marauder', tier: 2, ac: 13, hp: 15, atk: '+5 (1d12+3)', dmg: '1d12+3 slashing', speed: 30, row: 'front', xp: 100, gold: [8, 22], traits: ['aggressive', 'humanoid'], loot: ['Heavy Cleaver', 'Iron War-Tusk', 'Raider Satchel'], note: 'Aggressive bonus-action dash toward foes.', introVerb: 'charges out of the gloom with a guttural war-cry', attackVerb: 'heaves a jagged greataxe in a brutal arc', defeatVerb: 'falls face-first, fingers still locked around its axe' },
+  { name: 'Ghoul Stalker', tier: 2, ac: 12, hp: 26, atk: '+4 (2d4+2)', dmg: '2d4+2 slashing', speed: 30, row: 'front', xp: 200, gold: [5, 18], traits: ['undead', 'paralytic'], loot: ['Chipped Burial Ring', 'Cold Crypt Key', 'Frayed Silk Sash'], note: 'Carrion feeder whose icy claws numb the flesh.', introVerb: 'creeps forward on knotted limbs, reeking of old earth', attackVerb: 'rakes wildly with filthy, numbing claws', defeatVerb: 'crumples motionless back into the dust of the crypt' },
+  { name: 'Dire Bear', tier: 2, ac: 13, hp: 54, atk: '+6 (2d6+4)', dmg: '2d6+4 slashing', speed: 40, row: 'front', xp: 450, gold: [0, 8], traits: ['beast', 'brute'], loot: ['Thick Dire Hide', 'Ivory Bear Claws'], note: 'Towering woodland brute with crushing reach.', introVerb: 'rears to terrifying height, roaring loud enough to shake dust free', attackVerb: 'swipes a massive paw like a falling tree trunk', defeatVerb: 'topples sideways with a ground-shaking thud' },
+  { name: 'Hobgoblin Captain', tier: 2, ac: 16, hp: 39, atk: '+5 (1d8+3)', dmg: '1d8+3 slashing', speed: 30, row: 'front', xp: 450, gold: [18, 42], traits: ['tactical', 'humanoid'], loot: ['Tempered Longsword', 'Crimson War Banner', 'Steel Signet'], note: 'Disciplined officer who exploits allies in formation.', introVerb: 'marches into position, blade raised in crisp salute', attackVerb: 'drives forward with cold, drilled precision', defeatVerb: 'drops to one knee in disbelief before collapsing in iron silence' },
+  { name: 'Shadow Wraith', tier: 2, ac: 13, hp: 38, atk: '+5 (2d6+2)', dmg: '2d6+2 necrotic', speed: 40, row: 'back', xp: 350, gold: [10, 28], traits: ['undead', 'incorporeal'], loot: ['Wisp-Touched Locket', 'Ghostly Ash Vial'], note: 'Drifting shade that chills the lantern light around it.', introVerb: 'peels away from the darkness as a ragged silhouette', attackVerb: 'reaches through steel with frost-cold spirit fingers', defeatVerb: 'shreds into pale mist that sighs away into nothing' },
+  { name: 'Mimic', tier: 2, ac: 12, hp: 58, atk: '+5 (1d8+3)', dmg: '1d8+3 bludgeoning', speed: 15, row: 'front', xp: 450, gold: [25, 65], traits: ['ambush', 'adhesive'], loot: ['Amber Gem', 'Gilded Brooch', 'Merchant Ledger'], note: 'Predatory shapeshifter disguised as prized treasure.', introVerb: 'splits open along a false iron seam, revealing jagged rows of teeth', attackVerb: 'lashes out with a glistening, grasping tongue', defeatVerb: 'goes limp as a slack heap of splintered wood and dull hide' },
+  { name: 'Owlbear', tier: 2, ac: 13, hp: 59, atk: '+7 (2d8+5)', dmg: '2d8+5 slashing', speed: 40, row: 'front', xp: 700, gold: [0, 12], traits: ['monstrosity', 'brute'], loot: ['Tufted Owlbear Plume', 'Iron-Hard Beak'], note: 'Fierce feathered nightmare driven by relentless hunger.', introVerb: 'screeches through the air like a tearing sail and thunders forward', attackVerb: 'tears at armor with curved beak and crushing talons', defeatVerb: 'crashes hard onto its broad, feathered flanks and lies still' },
+
+  // --- TIER 3: Dangerous / Arcane & Dark ---
+  { name: 'Cave Troll', tier: 3, ac: 15, hp: 84, atk: '+7 (2d6+4)', dmg: '2d6+4 bludgeoning', speed: 30, row: 'front', xp: 1100, gold: [20, 55], traits: ['giant', 'regenerates'], loot: ['Moss-Crusted Club', 'Troll-Blood Vial', 'Crude Gold Torque'], note: 'Multiattack: bite and two claws.', introVerb: 'lumbers out of the cavern shadow, knuckles scraping stone', attackVerb: 'brings a boulder-like fist crashing down', defeatVerb: 'falls with a heavy rumble that rattles every pebble nearby' },
+  { name: 'Nazgûl (Ringwraith)', tier: 3, ac: 18, hp: 112, atk: '+8 (1d8+4 + necrotic)', dmg: '1d8+4 necrotic', speed: 35, row: 'front', xp: 1800, gold: [40, 95], traits: ['undead', 'dread', 'resists_steel'], loot: ['Wraith-Forged Cloak Clasp', 'Cursed Morgul Shard', 'Dark Silver Ring'], note: 'Aura of Dread; resists non-magical steel.', introVerb: 'glides closer in ragged black robes as the air turns to ice', attackVerb: 'sweeps a dread-steeped blade straight for the soul', defeatVerb: 'shrieks thinly as tattered black cloth collapses onto empty stone' },
+  { name: 'White Walker', tier: 3, ac: 16, hp: 78, atk: '+7 (1d8+4 + cold)', dmg: '1d8+4 cold', speed: 30, row: 'front', xp: 1400, gold: [15, 45], traits: ['cold', 'brittle_iron'], loot: ['Rime-Glass Spearhead', 'Frostbound Amulet'], note: 'Shatters ordinary iron; vulnerable to Valyrian steel.', introVerb: 'steps forth on silent frost as the warmth drains from the room', attackVerb: 'slashes with a razor-clear shard of living ice', defeatVerb: 'cracks like frozen glass and explodes into glittering snow' },
+  { name: 'Dementor', tier: 3, ac: 14, hp: 52, atk: '+6 (psychic drain)', dmg: '2d6+2 psychic', speed: 40, row: 'back', xp: 900, gold: [0, 15], traits: ['dread', 'floating', 'radiant_weak'], loot: ['Frozen Tear Gem', 'Torn Shroud Ribbon'], note: 'Chills air; weak to radiant Patronus light.', introVerb: 'drifts down from the rafters, frost blooming across every stone', attackVerb: 'pulls deep, drawing light and breath from the air itself', defeatVerb: 'dissolves into a howling ribbon of bitter winter mist' },
+  { name: 'Vampire Spawn', tier: 3, ac: 15, hp: 82, atk: '+6 (2d6+3)', dmg: '2d6+3 necrotic', speed: 30, row: 'front', xp: 1800, gold: [35, 80], traits: ['undead', 'regenerates'], loot: ['Velvet Noble Signet', 'Ruby Goblet', 'Crimson Vial'], note: 'Swift night hunter with unnatural grip and bite.', introVerb: 'drops silently to the flagstones with a pale, hungry grin', attackVerb: 'strikes faster than the eye can follow with bared fangs', defeatVerb: 'arch-backs in silent fury before crumbling into gray cinder' },
+  { name: 'Stone Golem', tier: 3, ac: 17, hp: 118, atk: '+8 (2d8+5)', dmg: '2d8+5 bludgeoning', speed: 25, row: 'front', xp: 2000, gold: [30, 70], traits: ['construct', 'armored'], loot: ['Runed Granite Core', 'Gilded Inlay Plate'], note: 'Implacable guardian carved from ancient temple rock.', introVerb: 'wakes with a grinding groan as twin runes blaze beneath its brow', attackVerb: 'swings a pillar-thick stone arm with inexorable weight', defeatVerb: 'fractures down the chest and tumbles into quiet rubble' },
+  { name: 'Fire Elemental', tier: 3, ac: 13, hp: 96, atk: '+7 (2d6+4)', dmg: '2d6+4 fire', speed: 45, row: 'back', xp: 1800, gold: [12, 35], traits: ['elemental', 'burning'], loot: ['Cinder-Core Ember', 'Fused Brass Ring'], note: 'Living furnace that sears everything within arm’s reach.', introVerb: 'erupts upward in a roaring column of gold and crimson flame', attackVerb: 'whips out a searing lash of white-hot fire', defeatVerb: 'sputters out in a sudden hiss of glowing sparks and dark smoke' },
+
+  // --- TIER 4: Mini-Bosses / Bosses ---
+  { name: 'Young Dragon', tier: 4, ac: 18, hp: 178, atk: '+10 (2d10+6)', dmg: '2d10+6 fire', speed: 40, row: 'front', xp: 5900, gold: [120, 260], traits: ['dragon', 'boss', 'breath_weapon'], loot: ['Crimson Dragon Scale', 'Dragonfire Amber', 'Ancient Sovereign Crown'], note: 'Breath weapon on recharge 5–6.', introVerb: 'unfolds colossal wings as heat rolls over the chamber in waves', attackVerb: 'rakes across the stone with furnace-hot claws and fangs', defeatVerb: 'crashes down in a thunderous cascade of splintered stone and embers' },
+  { name: 'Lich Adept', tier: 4, ac: 17, hp: 135, atk: '+9 (3d6+5)', dmg: '3d6+5 necrotic', speed: 30, row: 'back', xp: 5200, gold: [100, 240], traits: ['undead', 'boss', 'caster'], loot: ['Phylactery Fragment', 'Spell-Bound Staff', 'Astral Scroll Case'], note: 'Undying arch-scholar wielding ruinous necromancy.', introVerb: 'floats over the ash in tattered finery, cold stars burning in hollow sockets', attackVerb: 'unleashes a spiraling lance of grave-cold sorcery', defeatVerb: 'unravels with an echoing shriek as dark runes flare and die' },
+  { name: 'Ironclad Warlord', tier: 4, ac: 18, hp: 148, atk: '+9 (2d8+6)', dmg: '2d8+6 slashing', speed: 30, row: 'front', xp: 4800, gold: [90, 210], traits: ['boss', 'tactical', 'armored'], loot: ['Warlord Greatblade', 'Plumed Steel Helm', 'Campaign War-Chest'], note: 'Battle-hardened conqueror draped in blackened plate.', introVerb: 'plants a towering greaves-clad boot forward, visor gleaming dimly', attackVerb: 'drives a crushing two-handed sweep through steel and shield', defeatVerb: 'drops heavily to both knees, greatblade buried upright in the stone' },
+  { name: 'Basilisk Matriarch', tier: 4, ac: 16, hp: 126, atk: '+8 (2d8+5)', dmg: '2d8+5 piercing', speed: 25, row: 'front', xp: 4500, gold: [70, 160], traits: ['monstrosity', 'boss', 'petrifying'], loot: ['Jade Basilisk Eye', 'Venom-Etched Fang', 'Petrified Relic'], note: 'Ancient scaled queen whose stare stiffens living bone.', introVerb: 'slithers around the broken pillar, pale emerald eyes fixing on its prey', attackVerb: 'snaps forward with venom-slick jaws and crushing coils', defeatVerb: 'spasms once against the cold floor before stiffening into stone' }
 ];
+
+const findBestiaryEntry = (name = '') => {
+  const needle = String(name || '').toLowerCase();
+  if (!needle) return null;
+  return BESTIARY.find((b) => needle === b.name.toLowerCase())
+    || BESTIARY.find((b) => needle.includes(b.name.toLowerCase()) || b.name.toLowerCase().includes(needle))
+    || null;
+};
+
+
+/**
+ * 50 balanced generic human (31) & animal/beast (19) enemy archetypes tailored
+ * to the 5 built-in WORLD_PACKS novels: Middle-earth (lotr), Westeros (got),
+ * Wizarding World (hp), Kingdom Keepers (kk), and The Hunger Games (hg).
+ */
+const ENEMY_ARCHETYPES = [
+  // === HUMAN / HUMANOID ARCHETYPES (31) ===
+  // Middle-earth (LotR) — 7
+  { id: 'brigand_footpad', name: 'Brigand Footpad', category: 'human', role: 'skirmisher', tier: 1, worlds: ['lotr', 'got'], keywords: ['brigand', 'footpad', 'bandit', 'cutpurse', 'ruffian', 'outlaw', 'highwayman', 'thief', 'bree'], hp: 14, ac: 12, atk: '+4 (1d6+2)', dmg: '1d6+2 piercing', speed: 30, row: 'front', xp: 50, gold: [4, 14], traits: ['ambush'], loot: ['Worn Dagger', 'Leather Pouch'], introVerb: 'steps out from the roadside shadows, steel bare', attackVerb: 'darts in with a cheap, stinging thrust', defeatVerb: 'drops its blade and slumps into the mud' },
+  { id: 'ranger_scout', name: 'Ranger Scout', category: 'human', role: 'marksman', tier: 2, worlds: ['lotr', 'got', 'hg'], keywords: ['scout', 'tracker', 'ranger', 'lookout', 'huntsman', 'poacher', 'archer'], hp: 28, ac: 14, atk: '+5 (1d8+3)', dmg: '1d8+3 piercing', speed: 35, row: 'back', xp: 200, gold: [8, 22], traits: ['ranged', 'keen'], loot: ['Weathered Bow', 'Oil-Skin Cloak'], introVerb: 'lowers a dark hood and draws an arrow to the ear', attackVerb: 'looses a swift shaft straight through the gloom', defeatVerb: 'collapses silently beside its fallen quiver' },
+  { id: 'haradrim_archer', name: 'Haradrim Archer', category: 'human', role: 'marksman', tier: 2, worlds: ['lotr'], keywords: ['haradrim', 'southron', 'desert', 'archer', 'bowman', 'mumak'], hp: 24, ac: 13, atk: '+5 (1d8+3)', dmg: '1d8+3 piercing', speed: 30, row: 'back', xp: 175, gold: [10, 26], traits: ['ranged', 'poison_tip'], loot: ['Scarlet Sash', 'Curved Horn Bow'], introVerb: 'raises a scarlet-wrapped bow from the ridge', attackVerb: 'fires a dark-feathered arrow whistling across the line', defeatVerb: 'falls face-down, crimson cloth pooling in the dust' },
+  { id: 'easterling_halberdier', name: 'Easterling Halberdier', category: 'human', role: 'soldier', tier: 3, worlds: ['lotr'], keywords: ['easterling', 'halberdier', 'pikeman', 'spearman', 'phalanx', 'rhun'], hp: 48, ac: 16, atk: '+6 (1d10+4)', dmg: '1d10+4 slashing', speed: 30, row: 'front', xp: 450, gold: [18, 42], traits: ['reach', 'armored'], loot: ['Gilded Halberd', 'Bronzed Helm'], introVerb: 'sets a gilded polearm across its shoulder in tight formation', attackVerb: 'sweeps a gleaming halberd edge in a wide arc', defeatVerb: 'clangs to the flagstones beneath heavy plated scales' },
+  { id: 'dunlending_raider', name: 'Dunlending Raider', category: 'human', role: 'brute', tier: 2, worlds: ['lotr', 'got'], keywords: ['dunlending', 'raider', 'barbarian', 'wildman', 'marauder', 'hillman'], hp: 34, ac: 13, atk: '+5 (1d10+3)', dmg: '1d10+3 slashing', speed: 30, row: 'front', xp: 200, gold: [6, 18], traits: ['fierce'], loot: ['Notched Handaxe', 'Fur Mantle'], introVerb: 'roars down the slope with iron raised high', attackVerb: 'hacks downward in a furious, reckless chop', defeatVerb: 'hits the stones hard with a final snarling breath' },
+  { id: 'corsair_deckhand', name: 'Corsair Deckhand', category: 'human', role: 'skirmisher', tier: 2, worlds: ['lotr', 'got'], keywords: ['corsair', 'pirate', 'reaver', 'sailor', 'ironborn', 'deckhand', 'raider'], hp: 26, ac: 13, atk: '+5 (1d6+3)', dmg: '1d6+3 slashing', speed: 30, row: 'front', xp: 150, gold: [12, 30], traits: ['nimble'], loot: ['Curved Cutlass', 'Salt-Stained Coin'], introVerb: 'leaps clear of the rigging with a curved blade gleaming', attackVerb: 'slashes swiftly from a low, rolling stance', defeatVerb: 'sprawls backwards as its blade skitters away' },
+  { id: 'dark_cult_zealot', name: 'Dark Cult Zealot', category: 'human', role: 'caster', tier: 3, worlds: ['lotr', 'hp'], keywords: ['cultist', 'zealot', 'acolyte', 'dark servant', 'fanatic', 'worshipper'], hp: 40, ac: 13, atk: '+6 (2d6+3)', dmg: '2d6+3 necrotic', speed: 30, row: 'back', xp: 450, gold: [14, 34], traits: ['caster'], loot: ['Blackened Sigil', 'Charred Scroll'], introVerb: 'chants low and feverish beneath a torn hood', attackVerb: 'flings a jagged bolt of bitter shadow', defeatVerb: 'crumples mid-incantation into quiet ash' },
+
+  // Westeros (GoT) — 8
+  { id: 'sellsword_mercenary', name: 'Sellsword Mercenary', category: 'human', role: 'soldier', tier: 2, worlds: ['got'], keywords: ['sellsword', 'mercenary', 'frey', 'lannister', 'bolton', 'man-at-arms', 'guard', 'soldier'], hp: 32, ac: 15, atk: '+5 (1d8+3)', dmg: '1d8+3 slashing', speed: 30, row: 'front', xp: 200, gold: [10, 28], traits: ['tactical'], loot: ['Steel Longsword', 'Silver Stag Pouch'], introVerb: 'tests the balance of a scarred sword with a cold smirk', attackVerb: 'presses forward with practiced, ruthless steel', defeatVerb: 'drops heavily, paid service finally at an end' },
+  { id: 'hedge_knight', name: 'Hedge Knight', category: 'human', role: 'soldier', tier: 2, worlds: ['got', 'lotr'], keywords: ['hedge knight', 'knight', 'ser', 'tourney', 'lancer', 'paladin'], hp: 42, ac: 16, atk: '+6 (1d8+3)', dmg: '1d8+3 slashing', speed: 30, row: 'front', xp: 350, gold: [18, 45], traits: ['armored'], loot: ['Dented Greathelm', 'Kite Shield'], introVerb: 'drops a scarred visor and spurs into battle stance', attackVerb: 'drives a heavy broadsword squarely at your guard', defeatVerb: 'crashes down in a thunder of dented plate' },
+  { id: 'city_watchman', name: 'City Watchman', category: 'human', role: 'soldier', tier: 1, worlds: ['got', 'kk'], keywords: ['watchman', 'gold cloak', 'guard', 'constable', 'sentry', 'patrol', 'policeman'], hp: 18, ac: 14, atk: '+4 (1d6+2)', dmg: '1d6+2 bludgeoning', speed: 30, row: 'front', xp: 75, gold: [6, 16], traits: ['formation'], loot: ['Iron Cudgel', 'Watch Lantern'], introVerb: 'blows a warning whistle and advances with baton raised', attackVerb: 'swings hard to crack through your defense', defeatVerb: 'staggers back and collapses beside a spilled lantern' },
+  { id: 'northern_clansman', name: 'Northern Clansman', category: 'human', role: 'brute', tier: 2, worlds: ['got'], keywords: ['clansman', 'northman', 'hill tribe', 'highlander', 'berserker', 'mountain'], hp: 38, ac: 13, atk: '+6 (1d12+4)', dmg: '1d12+4 slashing', speed: 30, row: 'front', xp: 250, gold: [8, 20], traits: ['fierce'], loot: ['Heavy Greataxe', 'Wolf-Fur Cloak'], introVerb: 'snarls through frost-flecked beard and hefts a broad axe', attackVerb: 'whips a two-handed swing aimed to cleave wood and bone', defeatVerb: 'drops hard into the dirt, breath steaming in the cold' },
+  { id: 'free_folk_raider', name: 'Free Folk Raider', category: 'human', role: 'skirmisher', tier: 1, worlds: ['got'], keywords: ['wildling', 'free folk', 'thenn', 'raider', 'spearwife', 'north'], hp: 16, ac: 12, atk: '+4 (1d6+2)', dmg: '1d6+2 piercing', speed: 35, row: 'front', xp: 60, gold: [2, 10], traits: ['nimble'], loot: ['Bone Spear', 'Stitched Hide Vest'], introVerb: 'vaults low over the ridge with bone-tipped spear poised', attackVerb: 'jabs swiftly from an unexpected angle', defeatVerb: 'falls motionless into the drifting snow' },
+  { id: 'dothraki_screamer', name: 'Dothraki Screamer', category: 'human', role: 'skirmisher', tier: 3, worlds: ['got'], keywords: ['dothraki', 'screamer', 'arakh', 'rider', 'khalasar', 'horseman'], hp: 52, ac: 14, atk: '+7 (1d10+4)', dmg: '1d10+4 slashing', speed: 40, row: 'front', xp: 600, gold: [18, 48], traits: ['fast', 'fierce'], loot: ['Curved Arakh', 'Braided War-Bell'], introVerb: 'gallops free of the dust with a wicked arakh raised overhead', attackVerb: 'whirls a crescent blade in a whistling lethal arc', defeatVerb: 'drops hard as its bronze war-bell falls silent' },
+  { id: 'faceless_assassin', name: 'Faceless Assassin', category: 'human', role: 'skirmisher', tier: 4, worlds: ['got'], keywords: ['faceless', 'assassin', 'spy', 'cutthroat', 'braavos', 'shadowblade'], hp: 78, ac: 16, atk: '+8 (2d6+5)', dmg: '2d6+5 piercing', speed: 35, row: 'front', xp: 1800, gold: [40, 110], traits: ['ambush', 'boss'], loot: ['Poisoned Stiletto', 'Iron Coin'], introVerb: 'wears a stranger’s quiet smile as twin steel flashes free', attackVerb: 'strikes without a sound for the narrowest seam in armor', defeatVerb: 'melts silently back into the hush of the chamber' },
+  { id: 'armored_knight_captain', name: 'Armored Knight-Captain', category: 'human', role: 'boss', tier: 4, worlds: ['got', 'lotr'], keywords: ['captain', 'commander', 'kingsguard', 'warlord', 'lord', 'general', 'champion'], hp: 112, ac: 18, atk: '+8 (2d8+5)', dmg: '2d8+5 slashing', speed: 30, row: 'front', xp: 2900, gold: [65, 160], traits: ['boss', 'armored'], loot: ['Masterwork Greatsword', 'Crested Plate'], introVerb: 'marches forward as lesser soldiers part in hushed awe', attackVerb: 'drives a crushing steel arc with veteran command', defeatVerb: 'drops to one knee in iron silence before toppling' },
+
+  // Wizarding World (HP) — 5
+  { id: 'dark_wizard_duelist', name: 'Dark Wizard Duelist', category: 'human', role: 'caster', tier: 3, worlds: ['hp'], keywords: ['death eater', 'dark wizard', 'witch', 'warlock', 'duelist', 'malfo', 'voldemort'], hp: 46, ac: 14, atk: '+7 (2d8+3)', dmg: '2d8+3 necrotic', speed: 30, row: 'back', xp: 700, gold: [20, 55], traits: ['caster'], loot: ['Blackthorn Wand', 'Silver Mask Shard'], introVerb: 'snaps a polished wand upright, emerald sparks dancing at its tip', attackVerb: 'slashes a blistering curse straight across the hall', defeatVerb: 'falls breathless as its wand skitters across the stone' },
+  { id: 'snatcher_tracker', name: 'Snatcher Tracker', category: 'human', role: 'skirmisher', tier: 2, worlds: ['hp'], keywords: ['snatcher', 'bounty', 'smuggler', 'tracker', 'scavenger'], hp: 28, ac: 13, atk: '+5 (1d8+3)', dmg: '1d8+3 force', speed: 30, row: 'front', xp: 200, gold: [12, 30], traits: ['ambush'], loot: ['Tarnished Galleon Pouch', 'Worn Cloak'], introVerb: 'grins through crooked teeth while circling closer with wand drawn', attackVerb: 'fires a harsh stinging hex from the hip', defeatVerb: 'trips hard over its coat and lies motionless' },
+  { id: 'ministry_auror_hunter', name: 'Ministry Auror-Hunter', category: 'human', role: 'caster', tier: 3, worlds: ['hp'], keywords: ['auror', 'ministry', 'enforcer', 'mage hunter', 'inquisitor', 'wizard'], hp: 54, ac: 15, atk: '+7 (2d6+4)', dmg: '2d6+4 force', speed: 30, row: 'back', xp: 850, gold: [25, 65], traits: ['caster', 'tactical'], loot: ['Brass Spell-Compass', 'Enchanted Badge'], introVerb: 'plants a steady boot and raises a shield-warded wand', attackVerb: 'unleashes a crisp bolt of stunning force', defeatVerb: 'crashes back beneath a dying burst of blue sparks' },
+  { id: 'cursed_artifact_smuggler', name: 'Cursed-Artifact Smuggler', category: 'human', role: 'skirmisher', tier: 1, worlds: ['hp', 'kk'], keywords: ['smuggler', 'borgin', 'burkes', 'fence', 'dealer', 'peddler'], hp: 18, ac: 12, atk: '+4 (1d6+2)', dmg: '1d6+2 necrotic', speed: 30, row: 'back', xp: 75, gold: [10, 26], traits: ['cunning'], loot: ['Curios Tin', 'Dusty Relic'], introVerb: 'clutches a wrapped parcel and whips a jittery hex across the room', attackVerb: 'hurls a crackling trinket of spiteful hex-fire', defeatVerb: 'sprawls amidst spilled oddities and smoke' },
+  { id: 'rogue_potions_alchemist', name: 'Rogue Potions Alchemist', category: 'human', role: 'caster', tier: 2, worlds: ['hp', 'lotr'], keywords: ['alchemist', 'potions', 'apothecary', 'brewer', 'chemist'], hp: 26, ac: 12, atk: '+5 (2d4+3)', dmg: '2d4+3 acid', speed: 30, row: 'back', xp: 200, gold: [14, 34], traits: ['caster'], loot: ['Fizzing Vial', 'Glass Stopper'], introVerb: 'uncorks a smoking flask with wide, manic eyes', attackVerb: 'lobs a searing splash of stinging brew', defeatVerb: 'falls into a cloud of sour green vapor' },
+
+  // Kingdom Keepers (KK) — 5
+  { id: 'park_security_enforcer', name: 'Park Security Enforcer', category: 'human', role: 'soldier', tier: 1, worlds: ['kk'], keywords: ['security', 'guard', 'night watch', 'staff', 'cast member', 'officer'], hp: 20, ac: 13, atk: '+4 (1d6+2)', dmg: '1d6+2 bludgeoning', speed: 30, row: 'front', xp: 75, gold: [6, 18], traits: ['formation'], loot: ['Heavy Flashlight Baton', 'Keycard Lanyard'], introVerb: 'flicks on a blinding beam and steps out into the corridor', attackVerb: 'swings a heavy steel baton straight toward you', defeatVerb: 'tumbles down as the flashlight rolls spinning away' },
+  { id: 'overtaker_operative', name: 'Overtaker Operative', category: 'human', role: 'skirmisher', tier: 2, worlds: ['kk'], keywords: ['overtaker', 'maleficent', 'jafar', 'cruella', 'villain', 'operative', 'agent'], hp: 36, ac: 14, atk: '+5 (1d8+3)', dmg: '1d8+3 necrotic', speed: 35, row: 'front', xp: 300, gold: [12, 32], traits: ['shadow'], loot: ['Encoded Access Chip', 'Obsidian Pin'], introVerb: 'steps out from behind a glittering facade with an icy grin', attackVerb: 'lashes out with a crackling arc of stolen power', defeatVerb: 'flickers out of focus and collapses on the pavement' },
+  { id: 'hijacked_drone_tech', name: 'Hijacked Maintenance Tech', category: 'human', role: 'marksman', tier: 2, worlds: ['kk', 'hg'], keywords: ['tech', 'mechanic', 'engineer', 'operator', 'hacker', 'technician'], hp: 28, ac: 13, atk: '+5 (1d8+2)', dmg: '1d8+2 lightning', speed: 30, row: 'back', xp: 200, gold: [10, 28], traits: ['ranged'], loot: ['Spool of Copper Wire', 'Diagnostic Pad'], introVerb: 'raises a sparking tool rig beneath humming floodlights', attackVerb: 'discharges a jagged snap of blue static', defeatVerb: 'falls beside a fizzing, blackened pack' },
+  { id: 'cloaked_saboteur', name: 'Cloaked Saboteur', category: 'human', role: 'skirmisher', tier: 3, worlds: ['kk', 'hp'], keywords: ['saboteur', 'infiltrator', 'shadow', 'phantom', 'stalker'], hp: 44, ac: 15, atk: '+6 (2d6+3)', dmg: '2d6+3 piercing', speed: 35, row: 'front', xp: 550, gold: [20, 50], traits: ['ambush'], loot: ['Silent Grappling Reel', 'Black Gloves'], introVerb: 'drops silently off the catwalk into the neon gloom', attackVerb: 'strikes fast and slips back toward the dark', defeatVerb: 'hits the tile with a muffled clatter of gear' },
+  { id: 'shadow_corrupted_captain', name: 'Shadow-Corrupted Captain', category: 'human', role: 'boss', tier: 4, worlds: ['kk'], keywords: ['overtaker leader', 'dark captain', 'hologram king', 'warden', 'boss'], hp: 98, ac: 17, atk: '+8 (2d8+5)', dmg: '2d8+5 necrotic', speed: 30, row: 'front', xp: 2600, gold: [55, 130], traits: ['boss', 'shadow'], loot: ['Fractured DHI Prism', 'Master Park Key'], introVerb: 'towers beneath flickering spotlights as dark static crackles around it', attackVerb: 'drives a crushing shock-arc straight across the plaza', defeatVerb: 'shatters into a fading storm of glowing blue pixels' },
+
+  // The Hunger Games (HG) — 6
+  { id: 'career_tribute', name: 'Career Tribute', category: 'human', role: 'soldier', tier: 2, worlds: ['hg'], keywords: ['career', 'tribute', 'cato', 'clove', 'district 1', 'district 2', 'district 4', 'gladiator'], hp: 34, ac: 14, atk: '+5 (1d8+3)', dmg: '1d8+3 slashing', speed: 30, row: 'front', xp: 250, gold: [8, 22], traits: ['tactical'], loot: ['Arena Survival Knife', 'Sponsor Bandage'], introVerb: 'steps clear of the Cornucopia with cold, trained eyes', attackVerb: 'lunges with brutal arena speed and steel', defeatVerb: 'collapses silently onto the blood-dark earth' },
+  { id: 'district_tracker', name: 'District Tracker', category: 'human', role: 'marksman', tier: 1, worlds: ['hg'], keywords: ['district', 'hunter', 'survivor', 'sling', 'trapper'], hp: 18, ac: 13, atk: '+4 (1d8+2)', dmg: '1d8+2 piercing', speed: 35, row: 'back', xp: 75, gold: [4, 14], traits: ['ranged'], loot: ['Coiled Snare Wire', 'Water Flask'], introVerb: 'kneels motionless in the brush with weapon leveled', attackVerb: 'fires a sharp, desperate shot through the leaves', defeatVerb: 'slumps back into the ferns without a sound' },
+  { id: 'peacekeeper_trooper', name: 'Peacekeeper Trooper', category: 'human', role: 'soldier', tier: 2, worlds: ['hg'], keywords: ['peacekeeper', 'trooper', 'capitol', 'enforcer', 'white armor'], hp: 32, ac: 15, atk: '+5 (1d8+3)', dmg: '1d8+3 piercing', speed: 30, row: 'front', xp: 225, gold: [10, 26], traits: ['armored'], loot: ['Standard Baton', 'Ration Tin'], introVerb: 'advances behind white-plated armor in clipped step', attackVerb: 'drives forward with crisp, unforgiving force', defeatVerb: 'crashes down in a clatter of white plating' },
+  { id: 'arena_trapper', name: 'Arena Trapper', category: 'human', role: 'skirmisher', tier: 2, worlds: ['hg', 'got'], keywords: ['trapper', 'ambusher', 'sapper', 'miner', 'saboteur'], hp: 24, ac: 13, atk: '+5 (1d6+3)', dmg: '1d6+3 piercing', speed: 30, row: 'back', xp: 175, gold: [6, 18], traits: ['ambush'], loot: ['Tripwire Spool', 'Flint Striker'], introVerb: 'smiles grimly from the trees, cord wrapped around its fist', attackVerb: 'springs a biting strike out of the undergrowth', defeatVerb: 'tumbles forward into its own tangled snare' },
+  { id: 'capitol_riot_enforcer', name: 'Capitol Riot-Enforcer', category: 'human', role: 'brute', tier: 3, worlds: ['hg'], keywords: ['riot', 'heavy', 'shock', 'guard', 'capitol elite'], hp: 56, ac: 16, atk: '+6 (2d6+4)', dmg: '2d6+4 bludgeoning', speed: 25, row: 'front', xp: 550, gold: [18, 44], traits: ['armored'], loot: ['Reinforced Riot Shield', 'Emergency Medkit'], introVerb: 'locks a towering riot shield into place and presses ahead', attackVerb: 'slams forward with jarring mechanical weight', defeatVerb: 'topples backward with a heavy metallic crash' },
+  { id: 'arena_champion', name: 'Arena Champion', category: 'human', role: 'boss', tier: 4, worlds: ['hg'], keywords: ['victor', 'champion', 'finalist', 'alpha', 'gladiator'], hp: 96, ac: 16, atk: '+8 (2d8+5)', dmg: '2d8+5 slashing', speed: 35, row: 'front', xp: 2400, gold: [40, 100], traits: ['boss', 'tactical'], loot: ['Golden Mockingjay Pin', 'Carbon-Edge Blade'], introVerb: 'circles you steadily, every movement sharpened by survival', attackVerb: 'strikes with fierce, relentless precision', defeatVerb: 'drops at last beneath the echoing hush of the arena' },
+
+  // === ANIMAL / BEAST / CREATURE ARCHETYPES (19) ===
+  // Middle-earth (LotR) — 5
+  { id: 'warg_stalker', name: 'Warg Stalker', category: 'animal', role: 'predator', tier: 2, worlds: ['lotr'], keywords: ['warg', 'wolf', 'hound', 'lupine', 'pack'], hp: 32, ac: 13, atk: '+5 (2d6+3)', dmg: '2d6+3 piercing', speed: 50, row: 'front', xp: 200, gold: [0, 6], traits: ['fast', 'pack'], loot: ['Coarse Warg Pelt', 'Jagged Canine'], introVerb: 'pads low across the stone, yellow eyes gleaming with malice', attackVerb: 'leaps forward in a snapping lunge for the throat', defeatVerb: 'rolls heavily in a snarling heap and lies still' },
+  { id: 'giant_spider', name: 'Giant Spider', category: 'animal', role: 'predator', tier: 2, worlds: ['lotr', 'hp'], keywords: ['spider', 'shelob', 'mirkwood', 'aragog', 'arachnid', 'weaver'], hp: 34, ac: 14, atk: '+5 (1d8+3)', dmg: '1d8+3 piercing', speed: 30, row: 'front', xp: 250, gold: [2, 10], traits: ['venom', 'climb'], loot: ['Sticky Silk Gland', 'Venom Sac'], introVerb: 'descends on silent legs from the shrouded canopy above', attackVerb: 'jabs glistening black fangs straight through cloth and leather', defeatVerb: 'curls its spindly legs tight in silent stillness' },
+  { id: 'fell_bat_swarm', name: 'Fell-Bat Swarm', category: 'animal', role: 'swarm', tier: 1, worlds: ['lotr', 'hp'], keywords: ['bat', 'bats', 'swarm', 'crebain', 'flock', 'ravens'], hp: 22, ac: 12, atk: '+4 (2d4+1)', dmg: '2d4+1 slashing', speed: 35, row: 'back', xp: 100, gold: [0, 4], traits: ['flying', 'swarm'], loot: ['Glossy Black Feather'], introVerb: 'explodes downward in a screeching whirl of beating wings', attackVerb: 'slashes past in a frantic cloud of claws and teeth', defeatVerb: 'scatters wildly into the dark rafters' },
+  { id: 'cave_bear', name: 'Cave Bear', category: 'animal', role: 'brute', tier: 3, worlds: ['lotr', 'got'], keywords: ['bear', 'grizzly', 'beast', 'brute', 'beorn'], hp: 62, ac: 13, atk: '+7 (2d8+4)', dmg: '2d8+4 slashing', speed: 40, row: 'front', xp: 600, gold: [0, 8], traits: ['brute'], loot: ['Heavy Bear Hide', 'Curved Claws'], introVerb: 'rears inside the narrow pass, thunder rolling from its throat', attackVerb: 'sweeps an enormous paw across the front line', defeatVerb: 'slumps heavily against the rock face with a fading groan' },
+  { id: 'mountain_wyrm', name: 'Mountain Wyrm', category: 'animal', role: 'boss', tier: 4, worlds: ['lotr', 'got'], keywords: ['wyrm', 'drake', 'serpent', 'worm', 'cold-drake', 'beast'], hp: 118, ac: 16, atk: '+8 (2d10+5)', dmg: '2d10+5 piercing', speed: 35, row: 'front', xp: 2800, gold: [40, 120], traits: ['boss', 'armored'], loot: ['Thick Wyrm Scale', 'Shattered Horn'], introVerb: 'coils out of the fissure, pale scales grating across cold rock', attackVerb: 'strikes forward like a collapsing timber beam', defeatVerb: 'thrashes once against the gravel before falling silent' },
+
+  // Westeros (GoT) — 4
+  { id: 'direwolf', name: 'Direwolf', category: 'animal', role: 'predator', tier: 2, worlds: ['got'], keywords: ['direwolf', 'nymeria', 'grey wind', 'ghost', 'summer', 'shaggydog', 'wolf'], hp: 38, ac: 14, atk: '+5 (2d6+3)', dmg: '2d6+3 piercing', speed: 50, row: 'front', xp: 250, gold: [0, 4], traits: ['fast', 'pack'], loot: ['Silvered Dire Fur'], introVerb: 'steps smoothly into the clearing, jaws parted in silent warning', attackVerb: 'charges straight in with crushing jaws', defeatVerb: 'drops sideways into the snow, flanks heaving once' },
+  { id: 'shadowcat', name: 'Shadowcat', category: 'animal', role: 'predator', tier: 2, worlds: ['got'], keywords: ['shadowcat', 'panther', 'cat', 'cougar', 'lynx', 'vale'], hp: 30, ac: 14, atk: '+5 (1d10+3)', dmg: '1d10+3 slashing', speed: 45, row: 'front', xp: 200, gold: [0, 4], traits: ['ambush', 'fast'], loot: ['Striped Shadow Pelt'], introVerb: 'uncoils from a high ledge without a single pebble falling', attackVerb: 'pounces in a blur of dark striped fur and claws', defeatVerb: 'tumbles slack onto the rocky ledge' },
+  { id: 'wild_boar', name: 'Wild Boar', category: 'animal', role: 'brute', tier: 1, worlds: ['got', 'lotr'], keywords: ['boar', 'pig', 'tusk', 'hog', 'charger', 'kingswood'], hp: 20, ac: 12, atk: '+4 (1d6+2)', dmg: '1d6+2 piercing', speed: 40, row: 'front', xp: 75, gold: [0, 2], traits: ['charge'], loot: ['Curved Ivory Tusk'], introVerb: 'lowers coarse tusks and paws the dirt furiously', attackVerb: 'barrels headlong across the clearing', defeatVerb: 'skids hard onto its side with a breathless grunt' },
+  { id: 'armored_warhorse', name: 'Armored Warhorse', category: 'animal', role: 'mount', tier: 2, worlds: ['got', 'lotr'], keywords: ['horse', 'warhorse', 'stallion', 'steed', 'destrier', 'charger'], hp: 36, ac: 14, atk: '+6 (2d6+4)', dmg: '2d6+4 bludgeoning', speed: 50, row: 'front', xp: 200, gold: [0, 10], traits: ['charge'], loot: ['Iron Horseshoe', 'Leather Barding'], introVerb: 'rears high with iron-shod hooves striking sparks off stone', attackVerb: 'drives forward with thunderous trampling weight', defeatVerb: 'stumbles hard to its knees and falls breathless' },
+
+  // Wizarding World (HP) — 4
+  { id: 'blast_ended_skrewt', name: 'Blast-Ended Skrewt', category: 'animal', role: 'brute', tier: 3, worlds: ['hp'], keywords: ['skrewt', 'crab', 'scorpion', 'fire', 'chitin'], hp: 48, ac: 15, atk: '+6 (2d6+3)', dmg: '2d6+3 fire', speed: 30, row: 'front', xp: 500, gold: [0, 8], traits: ['armored', 'fire'], loot: ['Scorched Carapace Shard'], introVerb: 'clicks forward on pale armor, sparks popping from its tail', attackVerb: 'whips a blasting jet of flame straight across the floor', defeatVerb: 'flips over with a final sputtering hiss of smoke' },
+  { id: 'acromantula_broodling', name: 'Acromantula Broodling', category: 'animal', role: 'predator', tier: 2, worlds: ['hp'], keywords: ['acromantula', 'spider', 'broodling', 'forbidden forest'], hp: 30, ac: 13, atk: '+5 (1d8+3)', dmg: '1d8+3 piercing', speed: 35, row: 'front', xp: 225, gold: [0, 6], traits: ['venom'], loot: ['Venom Vial'], introVerb: 'scuttles rapidly over fallen leaves, clicking menacingly', attackVerb: 'snaps forward with glistening black pincers', defeatVerb: 'folds silent beneath the mossy undergrowth' },
+  { id: 'fierce_hippogriff', name: 'Fierce Hippogriff', category: 'animal', role: 'predator', tier: 3, worlds: ['hp'], keywords: ['hippogriff', 'buckbeak', 'griffin', 'eagle', 'winged'], hp: 58, ac: 14, atk: '+7 (2d8+4)', dmg: '2d8+4 slashing', speed: 50, row: 'front', xp: 650, gold: [0, 10], traits: ['flying', 'fast'], loot: ['Iron-Grey Plume'], introVerb: 'flares massive grey wings and stamps sharp talons across the turf', attackVerb: 'sweeps downward with beak and razor-sharp claws', defeatVerb: 'drops heavily onto folded wings, stunned and spent' },
+  { id: 'rogue_chimera_hound', name: 'Rogue Chimera-Hound', category: 'animal', role: 'boss', tier: 4, worlds: ['hp'], keywords: ['fluffy', 'cerberus', 'three-headed', 'hound', 'chimera', 'hellhound'], hp: 108, ac: 15, atk: '+8 (2d8+5)', dmg: '2d8+5 piercing', speed: 40, row: 'front', xp: 2500, gold: [20, 60], traits: ['boss', 'multihead'], loot: ['Heavy Brass Chain Link'], introVerb: 'snarls across multiple gaping jaws, shaking the floorboards', attackVerb: 'snaps savagely from two sides at once', defeatVerb: 'slumps heavily into uneasy, snoring collapse' },
+
+  // Kingdom Keepers (KK) — 3
+  { id: 'rogue_animatronic_hound', name: 'Rogue Animatronic Hound', category: 'animal', role: 'predator', tier: 2, worlds: ['kk'], keywords: ['animatronic', 'robot', 'mech', 'hound', 'dog', 'machine', 'metal'], hp: 34, ac: 15, atk: '+5 (1d8+3)', dmg: '1d8+3 slashing', speed: 40, row: 'front', xp: 250, gold: [4, 14], traits: ['armored', 'construct'], loot: ['Servo Coil', 'Cracked Optic Lens'], introVerb: 'whirs awake with glowing red eyes and snapping steel jaws', attackVerb: 'lunges stiffly with motorized chrome fangs', defeatVerb: 'sparks loudly and locks up across the floor' },
+  { id: 'lagoon_gator', name: 'Lagoon Gator', category: 'animal', role: 'brute', tier: 2, worlds: ['kk', 'hg'], keywords: ['gator', 'alligator', 'crocodile', 'reptile', 'swamp', 'river'], hp: 40, ac: 14, atk: '+5 (2d6+3)', dmg: '2d6+3 piercing', speed: 30, row: 'front', xp: 250, gold: [0, 4], traits: ['armored', 'ambush'], loot: ['Ridged Hide Scale'], introVerb: 'breaks the dark waterline with a silent ripple of armored back', attackVerb: 'whips upward with bone-crushing snapping jaws', defeatVerb: 'slips limp back beneath the dark surface' },
+  { id: 'tunnel_rat_pack', name: 'Tunnel Rat-Pack', category: 'animal', role: 'swarm', tier: 1, worlds: ['kk', 'got'], keywords: ['rat', 'rats', 'swarm', 'rodent', 'sewer', 'tunnel'], hp: 18, ac: 11, atk: '+3 (2d4)', dmg: '2d4 piercing', speed: 30, row: 'front', xp: 60, gold: [0, 4], traits: ['swarm'], loot: ['Rusty Washer'], introVerb: 'spills out of a dark grate in a chittering grey tide', attackVerb: 'swarms around your boots in a flurry of sharp bites', defeatVerb: 'bolts back into the cracks beneath the wall' },
+
+  // The Hunger Games (HG) — 3
+  { id: 'tracker_jacker_swarm', name: 'Tracker Jacker Swarm', category: 'animal', role: 'swarm', tier: 2, worlds: ['hg'], keywords: ['tracker jacker', 'wasp', 'bee', 'hornet', 'swarm', 'hive', 'venom'], hp: 24, ac: 13, atk: '+5 (2d4+2)', dmg: '2d4+2 poison', speed: 40, row: 'back', xp: 200, gold: [0, 4], traits: ['flying', 'venom', 'swarm'], loot: ['Paper Nest Fragment'], introVerb: 'erupts from a hanging paper nest in a furious golden drone', attackVerb: 'stings fiercely with burning, hallucination-laced venom', defeatVerb: 'disperses in frantic drifting eddies through the trees' },
+  { id: 'arena_muttation_wolf', name: 'Arena Muttation Wolf', category: 'animal', role: 'predator', tier: 3, worlds: ['hg'], keywords: ['mutt', 'muttation', 'wolf', 'hound', 'capitol beast'], hp: 48, ac: 14, atk: '+6 (2d6+4)', dmg: '2d6+4 piercing', speed: 45, row: 'front', xp: 550, gold: [0, 6], traits: ['fast', 'pack'], loot: ['Unnatural Silver Claw'], introVerb: 'bounds into view with eerie human-like eyes gleaming coldly', attackVerb: 'leaps for the throat with engineered, relentless jaws', defeatVerb: 'crashes down in a limp sprawl of matted fur' },
+  { id: 'capitol_venom_viper', name: 'Capitol Venom Viper', category: 'animal', role: 'predator', tier: 1, worlds: ['hg', 'hp'], keywords: ['snake', 'viper', 'serpent', 'basilisk', 'nagini', 'cobra', 'adder'], hp: 16, ac: 13, atk: '+4 (1d6+2)', dmg: '1d6+2 poison', speed: 30, row: 'front', xp: 75, gold: [0, 4], traits: ['venom', 'ambush'], loot: ['Shed Emerald Skin'], introVerb: 'coils tightly beneath fallen leaves, hood flaring wide', attackVerb: 'strikes forward like a snapping whip of fangs', defeatVerb: 'uncoils lifelessly across the moss' }
+];
+
+/**
+ * Smart enemy template resolver:
+ *   Priority 1: Exact or normalized match inside BESTIARY
+ *   Priority 2: Best keyword/novel match inside ENEMY_ARCHETYPES (keeps custom display name!)
+ *   Priority 3: Graceful level-scaled fallback archetype (never flat/weak)
+ */
+const parseMobPhrase = (rawName = '') => {
+  const text = String(rawName || '').trim();
+  const lower = text.toLowerCase();
+  const numMatch = lower.match(/^(\d{1,2})\s+(.+)$/);
+  if (numMatch) {
+    const n = Math.max(2, Math.min(20, Number(numMatch[1])));
+    const rest = numMatch[2].replace(/s$/, '');
+    const isSwarm = /rat|bat|spider|wasp|bee|hornet|snake|jacker|insect|crow|raven/.test(rest);
+    return { count: n, unitType: isSwarm ? 'swarm' : n >= 8 ? 'army' : 'mob', baseName: rest };
+  }
+  const mobWord = lower.match(/^(?:a\s+)?(swarm|pack|mob|squad|band|warband|horde|vanguard|platoon|company|host|army)\s+(?:of\s+)?(.+)$/);
+  if (mobWord) {
+    const kw = mobWord[1];
+    const unitType = (kw === 'swarm' || kw === 'pack') ? 'swarm' : (kw === 'army' || kw === 'host' || kw === 'vanguard' || kw === 'company') ? 'army' : 'mob';
+    const count = unitType === 'army' ? 10 : unitType === 'swarm' ? 8 : 6;
+    return { count, unitType, baseName: mobWord[2].replace(/s$/, '') };
+  }
+  const tailWord = lower.match(/^(.+?)\s+(swarm|pack|mob|squad|warband|horde|vanguard|army)$/);
+  if (tailWord) {
+    const kw = tailWord[2];
+    const unitType = (kw === 'swarm' || kw === 'pack') ? 'swarm' : (kw === 'army' || kw === 'vanguard') ? 'army' : 'mob';
+    const count = unitType === 'army' ? 10 : unitType === 'swarm' ? 8 : 6;
+    return { count, unitType, baseName: tailWord[1].replace(/s$/, '') };
+  }
+  return { count: 1, unitType: 'single', baseName: lower };
+};
+
+const getLiveMobCount = (unit) => {
+  if (!unit) return 0;
+  if ((unit.hp ?? 0) <= 0) return 0;
+  if ((unit.maxCount || 1) > 1 && (unit.hpPerUnit || 0) > 0) {
+    return Math.max(1, Math.min(unit.maxCount, Math.ceil(unit.hp / unit.hpPerUnit)));
+  }
+  return 1;
+};
+
+/**
+ * Splits large companion parties into:
+ *   - Inner Circle (up to innerLimit named companions with individual turns & cards)
+ *   - Allied Squad (overflow companions bundled into 1 collective draggable unit)
+ */
+const partitionAlliedCompany = (rawCompanions = [], innerLimit = 3, companyName = 'Allied Company') => {
+  const list = Array.isArray(rawCompanions) ? rawCompanions : [];
+  const explicitSquad = list.find((c) => c && c.unitType === 'allied_squad');
+  if (explicitSquad) {
+    const innerCircle = list.filter((c) => c && c.unitType !== 'allied_squad');
+    return { innerCircle, alliedSquad: explicitSquad, combatList: [...innerCircle, explicitSquad] };
+  }
+  if (list.length <= innerLimit) {
+    return { innerCircle: list, alliedSquad: null, combatList: list };
+  }
+  const innerCircle = list.slice(0, innerLimit);
+  const overflow = list.slice(innerLimit);
+  const avgLevel = Math.max(1, Math.round(overflow.reduce((s, c) => s + (c.level || 1), 0) / overflow.length));
+  const hpPerUnit = Math.max(8, Math.round(overflow.reduce((s, c) => s + (c.maxHp || c.hp || 18), 0) / overflow.length * 0.55));
+  const maxCount = overflow.length;
+  const totalHp = hpPerUnit * maxCount;
+  const alliedSquad = {
+    id: 'allied-squad',
+    name: companyName,
+    role: 'Allied Company',
+    archetype: 'Tank',
+    unitType: 'allied_squad',
+    members: overflow,
+    count: maxCount,
+    maxCount,
+    hpPerUnit,
+    hp: totalHp,
+    maxHp: totalHp,
+    ac: 14,
+    level: avgLevel,
+    stats: { str: 14, dex: 12, con: 14, int: 10, wis: 10, cha: 10 },
+    gear: [{ name: 'Company Steel', category: 'Weapon', equipped: true, dmg: '1d8 slashing' }],
+    stance: 'Protect Hero'
+  };
+  return { innerCircle, alliedSquad, combatList: [...innerCircle, alliedSquad] };
+};
+
+const resolveEnemyTemplate = (rawName, options = {}) => {
+  const { heroLevel = 1, world = null, bestiary = BESTIARY } = options || {};
+  const cleanName = String(rawName || 'Unknown Foe').trim() || 'Unknown Foe';
+  const mobInfo = parseMobPhrase(cleanName);
+  const needle = (mobInfo.count > 1 ? mobInfo.baseName : cleanName).toLowerCase();
+
+  // Priority 1: Dedicated BESTIARY match (exact stats preserved for singles)
+  const exactBestiary = (bestiary || []).find((b) => b.name.toLowerCase() === needle)
+    || (bestiary || []).find((b) => needle.includes(b.name.toLowerCase()) || b.name.toLowerCase().includes(needle));
+  if (exactBestiary && mobInfo.count === 1) {
+    return { ...exactBestiary, name: cleanName, count: 1, maxCount: 1, unitType: 'single', hpPerUnit: exactBestiary.hp, source: 'bestiary' };
+  }
+
+  // Priority 2: Best keyword + active novel match across ENEMY_ARCHETYPES
+  let bestArch = null;
+  let bestScore = 0;
+  const words = needle.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+  for (const arch of ENEMY_ARCHETYPES) {
+    let score = 0;
+    if (arch.name.toLowerCase() === needle) score += 10;
+    for (const kw of (arch.keywords || [])) {
+      if (needle.includes(kw)) score += 3;
+      else if (words.some((w) => kw.includes(w) || w.includes(kw))) score += 1;
+    }
+    if (score > 0 && world && Array.isArray(arch.worlds) && arch.worlds.includes(world)) {
+      score += 1.5;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestArch = arch;
+    }
+  }
+
+  // Priority 3: Graceful level-scaled fallback
+  const chosen = bestArch || ENEMY_ARCHETYPES[0];
+  const targetTier = heroLevel >= 9 ? 4 : heroLevel >= 5 ? 3 : heroLevel >= 3 ? 2 : 1;
+  const tierDiff = targetTier - (chosen.tier || 1);
+  const scaleHp = tierDiff > 0 ? Math.round(chosen.hp * (1 + tierDiff * 0.35)) : chosen.hp;
+  const atkMatch = String(chosen.atk || '+4 (1d6+2)').match(/^\+?(-?\d+)\s*(\(.*\))?$/);
+  const baseHit = atkMatch ? Number(atkMatch[1]) : 4;
+  const dmgPart = atkMatch && atkMatch[2] ? ` ${atkMatch[2]}` : '';
+  const scaledHit = baseHit + (tierDiff > 0 ? tierDiff : 0);
+
+  if (mobInfo.count > 1) {
+    const unitSource = exactBestiary || chosen;
+    const perUnitHp = Math.max(2, Math.min(8, Math.round((unitSource.hp || 12) / (mobInfo.unitType === 'swarm' ? 4 : 3))));
+    const totalHp = perUnitHp * mobInfo.count;
+    return {
+      ...unitSource,
+      name: cleanName,
+      count: mobInfo.count,
+      maxCount: mobInfo.count,
+      unitType: mobInfo.unitType,
+      hpPerUnit: perUnitHp,
+      hp: totalHp,
+      maxHp: totalHp,
+      atk: `+${Math.max(3, scaledHit)}${dmgPart}`,
+      xp: Math.max(40, Math.round((unitSource.xp || 50) * Math.min(4, mobInfo.count * 0.45))),
+      source: exactBestiary ? 'bestiary_mob' : bestArch ? 'archetype_mob' : 'fallback_mob'
+    };
+  }
+
+  return {
+    ...chosen,
+    name: cleanName,
+    count: 1,
+    maxCount: 1,
+    unitType: 'single',
+    hpPerUnit: Math.max(8, scaleHp),
+    hp: Math.max(8, scaleHp),
+    maxHp: Math.max(8, scaleHp),
+    atk: `+${scaledHit}${dmgPart}`,
+    xp: Math.max(25, Math.round((chosen.xp || 50) * (tierDiff > 0 ? 1 + tierDiff * 0.4 : 1))),
+    source: bestArch ? 'archetype' : 'fallback'
+  };
+};
+
+const computeEncounterRewards = (allFoes = []) => {
+  let xp = 0;
+  let gold = 0;
+  const lootPool = [];
+  allFoes.forEach((foe, idx) => {
+    const entry = findBestiaryEntry(foe?.name) || resolveEnemyTemplate(foe?.name, { heroLevel: 1 });
+    if (entry) {
+      xp += entry.xp || 50;
+      const [minG, maxG] = Array.isArray(entry.gold) ? entry.gold : [4, 12];
+      gold += minG + Math.floor(Math.random() * Math.max(1, maxG - minG + 1));
+      if (Array.isArray(entry.loot) && entry.loot.length > 0 && idx % 2 === 0) {
+        lootPool.push(entry.loot[Math.floor(Math.random() * entry.loot.length)]);
+      }
+    } else {
+      xp += 50;
+      gold += 8;
+    }
+  });
+  return { xp, gold, loot: lootPool.slice(0, 2) };
+};
 const FEATS_DB = [
   // Player's Handbook (PHB)
   { id: 'actor', name: 'Actor', bonus: '+1 CHA; Adv on Deception/Performance impersonating' },
@@ -824,11 +2763,9 @@ const PRESTIGE_SHOP = [
 // HELPERS
 // ============================================================
 
-const calcMod = (score) => Math.floor(((score || 10) - 10) / 2);
 const formatMod = (mod) => (mod >= 0 ? `+${mod}` : `${mod}`);
-const getProfBonus = (level) => Math.ceil((level || 1) / 4) + 1;
-const rollDie = (sides) => Math.floor(Math.random() * sides) + 1;
 const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const getWeaponRangeType = (weapon) => getWeaponProperties(weapon).rangeType;
 
 // Lightweight safe Markdown renderer for story bubbles (**bold** & *italics*)
 const renderStoryText = (text = '') => {
@@ -1353,6 +3290,101 @@ const createNewCampaign = (worldId = 'lotr', customTitle = '') => {
 // MAIN APP COMPONENT
 // ============================================================
 
+
+// ============================================================
+// STORYBOOK TEXT-BATTLE PROSE & HEALTH STATE HELPERS
+// (Hidden rolls strictly enforced: zero dice, rolls, or AC numbers)
+// ============================================================
+
+const getHealthState = (hp = 0, maxHp = 1) => {
+  if (hp <= 0) return { label: 'Fallen', tone: 'text-rose-400' };
+  const pct = (hp / Math.max(1, maxHp)) * 100;
+  if (pct <= 20) return { label: 'Near Fall', tone: 'text-rose-300' };
+  if (pct <= 45) return { label: 'Bloodied', tone: 'text-amber-400' };
+  if (pct <= 70) return { label: 'Wounded', tone: 'text-amber-200' };
+  if (pct < 100) return { label: 'Scratched', tone: 'text-stone-300' };
+  return { label: 'Unscathed', tone: 'text-emerald-300/90' };
+};
+
+const pickProse = (arr, seed) => arr[Math.abs(seed) % arr.length];
+
+/**
+ * Transforms an array of hidden-roll combat outcome objects into varied,
+ * punchy fantasy novel prose lines with subtle semantic tone tags.
+ * Never mentions dice, d20 results, modifiers, or AC numbers.
+ */
+const narrateOutcomeProse = (outcomes = [], roundNumber = 1) => {
+  const critVerbs = [
+    'finds a brutal seam and drives through',
+    'unleashes a thunderous, telling blow against',
+    'catches the guard wide open and tears into',
+    'delivers a devastating strike across'
+  ];
+  const hitVerbs = [
+    'presses the line and cuts into',
+    'closes fast and lands a solid blow on',
+    'answers with steel, striking',
+    'steps inside the guard and wounds'
+  ];
+  const missVerbs = [
+    'slashes wide as the foe twists clear of the edge',
+    'commits to the strike, only for steel to ring off air',
+    'lunges hard, but the opening vanishes in a heartbeat',
+    'presses forward, yet the attack glances harmlessly past'
+  ];
+  const healVerbs = [
+    'draws a steady breath and feels strength return',
+    'calls forth warm relief that knits torn flesh',
+    'rallies through the pain as vigor floods back'
+  ];
+  const defeatVerbs = [
+    'crashes to the stone and moves no more',
+    'staggers back once, then collapses in defeat',
+    'falls silent beneath the weight of the blow'
+  ];
+
+  return outcomes.map((o, idx) => {
+    const seed = roundNumber * 17 + idx * 7 + (o.actorName || '').length;
+    if (o.type === 'crit') {
+      return {
+        tone: 'crit',
+        text: `${o.actorName} ${pickProse(critVerbs, seed)} ${o.text.replace(/^[^ ]+\s+/, '').replace(/\.$/, '')}.`
+      };
+    }
+    if (o.type === 'hit') {
+      return {
+        tone: 'hit',
+        text: o.text || `${o.actorName} ${pickProse(hitVerbs, seed)}.`
+      };
+    }
+    if (o.type === 'graze') {
+      return { tone: 'hit', text: o.text };
+    }
+    if (o.type === 'miss') {
+      return {
+        tone: 'miss',
+        text: `${o.actorName} ${pickProse(missVerbs, seed)}.`
+      };
+    }
+    if (o.type === 'heal') {
+      return {
+        tone: 'heal',
+        text: o.text || `${o.actorName} ${pickProse(healVerbs, seed)}.`
+      };
+    }
+    if (o.type === 'defeat') {
+      return {
+        tone: 'defeat',
+        text: o.text || `${o.actorName} ${pickProse(defeatVerbs, seed)}.`
+      };
+    }
+    if (o.type === 'status' || o.type === 'move' || o.type === 'death_save') {
+      return { tone: 'status', text: o.text };
+    }
+    return { tone: 'plain', text: o.text };
+  });
+};
+
 export default function App() {
   const [screen, setScreen] = useState('title'); // 'title' | 'builder' | 'game'
   const [activeTab, setActiveTab] = useState('story'); // 'story' | 'sheet' | 'gear' | 'dice' | 'saves'
@@ -1416,8 +3448,6 @@ export default function App() {
   const [audioCtxRef, setAudioCtxRef] = useState(null);
   const [initName, setInitName] = useState('');
   const [initRoll, setInitRoll] = useState('');
-  const [combatants, setCombatants] = useState([]);
-  const [activeTurnIdx, setActiveTurnIdx] = useState(0);
   const [spellSlots, setSpellSlots] = useState({ 1: { used: 0, max: 4 }, 2: { used: 0, max: 3 }, 3: { used: 0, max: 2 } });
   const [deathSaves, setDeathSaves] = useState({ success: 0, fail: 0 });
   const [conditions, setConditions] = useState([]);
@@ -1539,11 +3569,29 @@ export default function App() {
   const [partyCommands, setPartyCommands] = useState({});
   const [battleModalMinimized, setBattleModalMinimized] = useState(false);
   const [partyRows, setPartyRows] = useState({ hero: 'front' });
-  const [lastPartyCommands, setLastPartyCommands] = useState(null);
-  const [reactionPolicies, setReactionPolicies] = useState({
-    hero: 'Opportunity Attack'
+  const [companionStances, setCompanionStances] = useState({});
+  const [combatResources, setCombatResources] = useState({ secondWindUsed: 0, actionSurgeUsed: 0, rageUsed: 0, companionHealingUses: {} });
+  const [roundNumber, setRoundNumber] = useState(1);
+  const [combatOutcomes, setCombatOutcomes] = useState([]);
+  const [tagWarnings, setTagWarnings] = useState([]);
+  const [dragPartyId, setDragPartyId] = useState(null);
+  const [hoverRowZone, setHoverRowZone] = useState(null);
+  const [showSquadRoster, setShowSquadRoster] = useState(false);
+  const [showBattleEntryTear, setShowBattleEntryTear] = useState(false);
+  const prevInBattleRef = useRef(false);
+  const formationRectRefs = useRef({});
+  const playbackSkipRef = useRef(false);
+  const [turnPlayback, setTurnPlayback] = useState({
+    active: false,
+    activeActorId: null,
+    slamState: null,
+    impactState: null,
+    pulseState: null
   });
-  const [combatSubMenu, setCombatSubMenu] = useState({});
+  const [battleCat, setBattleCat] = useState('strike');
+  const [showBattleGridOverlay, setShowBattleGridOverlay] = useState(false);
+  const [storybookEntries, setStorybookEntries] = useState([]);
+  const storybookEndRef = useRef(null);
   const builderPointsSpent = Object.values(builder.stats || {}).reduce(
     (sum, v) => sum + (POINT_BUY_COST[v] ?? 0),
     0
@@ -1725,17 +3773,7 @@ export default function App() {
     setTimeout(() => setToast(null), 2600);
   };
 
-  const calculateAC = () => {
-    const dexMod = calcMod(char.stats?.dex || 10);
-    const equippedArmor = (char.inventory || []).find(i => i.equipped && i.category === 'Armor');
-    const equippedShield = (char.inventory || []).find(i => i.equipped && i.category === 'Shield');
-    let ac = equippedArmor
-      ? equippedArmor.baseAc + Math.min(dexMod, equippedArmor.dexCap ?? 10)
-      : 10 + dexMod;
-    if (equippedShield) ac += equippedShield.acBonus || 2;
-    if (equippedArmor && char.fightingStyle === 'Defense') ac += 1;
-    return ac + (coverBonus || 0);
-  };
+  const calculateAC = () => calculateActorAC({ ...char, isHero: true }, coverBonus || 0);
 
   const adjustHp = (delta) => {
     setCampaign(prev => ({
@@ -1754,6 +3792,7 @@ export default function App() {
       ...prev,
       history: [`Took a short rest (+${heal} HP).`, ...(prev.history || [])]
     }));
+    setCombatResources(prev => ({ ...prev, secondWindUsed: Math.max(0, (prev.secondWindUsed || 0) - 1), actionSurgeUsed: 0 }));
     showToast(`Short Rest: recovered +${heal} HP!`);
   };
 
@@ -1768,8 +3807,10 @@ export default function App() {
       Object.entries(prev).forEach(([lvl, s]) => { next[lvl] = { ...s, used: 0 }; });
       return next;
     });
+    setCombatResources({ secondWindUsed: 0, actionSurgeUsed: 0, rageUsed: 0, companionHealingUses: {} });
+    setConditions([]);
     setDeathSaves({ success: 0, fail: 0 });
-    showToast('Long Rest: HP & spell slots restored!');
+    showToast('Long Rest: HP, resources & spell slots restored!');
   };
 
   const addXp = (amount) => {
@@ -2543,16 +4584,7 @@ export default function App() {
     sendStoryMessage(text);
   };
 
-  const rollDiceExpr = (expr = '1d8') => {
-    const m = String(expr).match(/(\d+)d(\d+)(?:\s*\+\s*(\d+))?/i);
-    if (!m) return rollDie(8);
-    const count = Number(m[1]) || 1;
-    const sides = Number(m[2]) || 8;
-    const flat = Number(m[3]) || 0;
-    let total = flat;
-    for (let i = 0; i < count; i++) total += rollDie(sides);
-    return total;
-  };
+  const rollDiceExpr = (expr = '1d8') => rollDiceExprCore(expr).total;
 
   const getTokenDistFt = (tok) => {
     const heroTok = mapTokens.find(t => t.id === 'hero') || { x: 2, y: 8 };
@@ -2560,146 +4592,216 @@ export default function App() {
     return Math.max(Math.abs(tok.x - heroTok.x), Math.abs(tok.y - heroTok.y)) * 5;
   };
 
-  // Auto-calculate D&D 5e/5.5e skill modifier from character sheet
-  const getSkillMod = (skillName, actor) => {
-    const s = actor?.stats || char.stats || {};
-    const lvl = actor?.level || char.level || 1;
-    const pb = getProfBonus(lvl);
-    const skillAbility = {
-      Athletics: 'str',
-      Acrobatics: 'dex', 'Sleight of Hand': 'dex', Stealth: 'dex',
-      Arcana: 'int', History: 'int', Investigation: 'int', Nature: 'int', Religion: 'int',
-      'Animal Handling': 'wis', Insight: 'wis', Medicine: 'wis', Perception: 'wis', Survival: 'wis',
-      Deception: 'cha', Intimidation: 'cha', Performance: 'cha', Persuasion: 'cha'
+  const getSkillMod = (skillName, actor) => getSkillModCore(skillName, actor || char, skillRanks);
+
+  useEffect(() => {
+    if (inBattle && !battleModalMinimized) {
+      storybookEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [storybookEntries.length, inBattle, battleModalMinimized]);
+
+  // Dramatic encounter transition: darken pulse + jagged book-page tear on battle entry
+  useEffect(() => {
+    const wasInBattle = prevInBattleRef.current;
+    prevInBattleRef.current = inBattle;
+    if (inBattle && !wasInBattle) {
+      setShowBattleEntryTear(true);
+      const timer = setTimeout(() => setShowBattleEntryTear(false), 950);
+      return () => clearTimeout(timer);
+    }
+    if (!inBattle) {
+      setShowBattleEntryTear(false);
+    }
+  }, [inBattle]);
+
+  const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const playTurnSequence = async (outcomesList = [], roundNum = 1, victoryEntry = null) => {
+    const proseLines = narrateOutcomeProse(outcomesList, roundNum);
+    const entryId = `rnd-${Date.now()}-${roundNum}`;
+    const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    playbackSkipRef.current = false;
+
+    setStorybookEntries(prev => [...prev, { id: entryId, round: roundNum, lines: [] }]);
+    setTurnPlayback({ active: true, activeActorId: null, slamState: null, impactState: null, pulseState: null });
+
+    const appendLineToRound = (lineObj) => {
+      setStorybookEntries(prev => prev.map(e => (e.id === entryId ? { ...e, lines: [...e.lines, lineObj] } : e)));
     };
-    const abKey = skillAbility[skillName] || 'wis';
-    const base = calcMod(s[abKey] || 10);
-    const isExp = (actor?.rogueExpertise || char.rogueExpertise || []).includes(skillName);
-    const isProf = isExp || (actor?.skills || []).includes(skillName) || (skillRanks[skillName] || 0) > 0;
-    return base + (isExp ? pb * 2 : isProf ? pb : 0);
+
+    for (let i = 0; i < outcomesList.length; i++) {
+      if (playbackSkipRef.current) {
+        const rest = proseLines.slice(i);
+        if (rest.length > 0) {
+          setStorybookEntries(prev => prev.map(e => (e.id === entryId ? { ...e, lines: [...e.lines, ...rest] } : e)));
+        }
+        break;
+      }
+      const o = outcomesList[i];
+      const lineObj = proseLines[i] || { tone: 'hit', text: o.text };
+      const actorId = o.actorId;
+      const targetId = o.targetId;
+      const isStrike = (o.type === 'hit' || o.type === 'crit' || o.type === 'miss' || o.type === 'graze') && actorId && targetId && actorId !== targetId;
+      const actorEl = formationRectRefs.current[actorId];
+      const targetEl = formationRectRefs.current[targetId];
+
+      setTurnPlayback({ active: true, activeActorId: actorId, slamState: null, impactState: null, pulseState: null });
+
+      if (isStrike && actorEl && targetEl && !reducedMotion) {
+        const aRect = actorEl.getBoundingClientRect();
+        const tRect = targetEl.getBoundingClientRect();
+        const rawDx = (tRect.left + tRect.width / 2) - (aRect.left + aRect.width / 2);
+        const rawDy = (tRect.top + tRect.height / 2) - (aRect.top + aRect.height / 2);
+        const dx = Math.round(Math.max(-280, Math.min(280, rawDx * 0.82)));
+        const dy = Math.round(Math.max(-220, Math.min(220, rawDy * 0.82)));
+
+        setTurnPlayback({ active: true, activeActorId: actorId, slamState: { actorId, dx, dy }, impactState: null, pulseState: null });
+        await sleepMs(160);
+        if (!playbackSkipRef.current) {
+          const impactTone = o.type === 'crit' ? 'crit' : o.type === 'miss' ? 'miss' : 'hit';
+          setTurnPlayback({ active: true, activeActorId: actorId, slamState: { actorId, dx, dy }, impactState: { targetId, tone: impactTone }, pulseState: null });
+          appendLineToRound(lineObj);
+          await sleepMs(110);
+          setTurnPlayback({ active: true, activeActorId: actorId, slamState: null, impactState: { targetId, tone: impactTone }, pulseState: null });
+          await sleepMs(220);
+        } else {
+          appendLineToRound(lineObj);
+        }
+      } else if (o.type === 'heal' || o.type === 'status' || o.type === 'resource') {
+        const pTone = o.type === 'heal' ? 'heal' : 'buff';
+        setTurnPlayback({ active: true, activeActorId: actorId, slamState: null, impactState: null, pulseState: { actorId, tone: pTone } });
+        appendLineToRound(lineObj);
+        await sleepMs(reducedMotion ? 80 : 320);
+      } else {
+        appendLineToRound(lineObj);
+        await sleepMs(reducedMotion ? 60 : 210);
+      }
+    }
+
+    if (victoryEntry) {
+      setStorybookEntries(prev => [...prev, victoryEntry]);
+    }
+    setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null });
   };
 
-  const getWeaponRangeType = (weapon) => {
-    if (!weapon) return 'melee';
-    const n = (weapon.name || '').toLowerCase();
-    if (n.includes('bow') || n.includes('crossbow')) return 'ranged';
-    if (n.includes('halberd') || n.includes('glaive') || n.includes('pike') || n.includes('lance') || n.includes('whip')) return 'reach';
-    return 'melee';
-  };
-
-  const executeWizardryRound = () => {
-    const enemyTokens = mapTokens.filter(t => t.type === 'enemy');
+  const executeCombatRound = async (override = null) => {
+    const foes = mapTokens.filter(t => t.type === 'enemy' && (t.hp ?? 1) > 0);
     const equippedWeapon = (char.inventory || []).find(i => i.equipped && i.category === 'Weapon');
-    const weaponName = equippedWeapon?.name || 'Unarmed Strike';
-    const weaponDmgExpr = equippedWeapon?.dmg || '1d8';
-    const weaponMastery = equippedWeapon?.mastery ? equippedWeapon.mastery.split(' ')[0] : '';
-    const weaponRange = getWeaponRangeType(equippedWeapon);
-    const heroFeats = char.feats || selectedFeats || [];
+    const defaultAction = equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack';
+    const baseCmd = partyCommands.hero || {
+      action: defaultAction,
+      target: foes[0]?.name || '',
+      targetId: foes[0]?.id || null,
+      shift: 'Hold',
+      stance: 'Normal'
+    };
+    const rawCmd = override ? { ...baseCmd, ...override } : baseCmd;
+    const matchedFoe = foes.find(f => f.id === rawCmd.targetId || f.name === rawCmd.target) || foes[0] || null;
+    const heroCommand = {
+      ...rawCmd,
+      targetId: matchedFoe?.id || null,
+      target: matchedFoe?.name || ''
+    };
 
-    const hasEnemyFront = enemyTokens.some(f => (f.row || 'front') === 'front');
-    const hasHeroFront = (partyRows.hero || 'front') === 'front' || (companions || []).some(c => (partyRows[c.id] || 'front') === 'front');
+    const mergedSkills = [...new Set([
+      ...(char.skills || []),
+      ...Object.keys(skillRanks || {}).filter(k => (skillRanks[k] || 0) > 0)
+    ])];
+    const mergedExpertise = [...new Set([
+      ...(char.rogueExpertise || []),
+      ...Object.keys(skillRanks || {}).filter(k => (skillRanks[k] || 0) >= 2)
+    ])];
+    const heroWithFeats = {
+      ...char,
+      skills: mergedSkills,
+      rogueExpertise: mergedExpertise,
+      skillRanks: { ...(char.skillRanks || {}), ...(skillRanks || {}) },
+      feats: [...new Set([...(char.feats || []), ...(selectedFeats || [])])]
+    };
 
-    const richComps = (companions || []).map(getRichCompanion);
-    const partyMembers = [
-      { id: 'hero', name: char.name, isHero: true, stats: char.stats, feats: heroFeats, fightingStyle: char.fightingStyle || '' },
-      ...richComps.map(c => ({ id: c.id, name: c.name, isHero: false, stats: c.stats, feats: c.feats || [], skills: c.skills || [], fightingStyle: '' }))
-    ];
-
-    // Save for Repeat Last Turn shortcut
-    setLastPartyCommands(JSON.parse(JSON.stringify(partyCommands)));
-
-    // Sort by Initiative (DEX + Alert +5)
-    const withInit = partyMembers.map(m => {
-      const dexMod = calcMod(m.stats?.dex || 10);
-      const alertBonus = (m.feats || []).some(f => String(f).toLowerCase().includes('alert')) ? 5 : 0;
-      const initRoll = rollDie(20) + dexMod + alertBonus;
-      return { ...m, initRoll };
-    }).sort((a, b) => b.initRoll - a.initRoll);
-
-    // Apply row shifts
-    const nextRows = { ...partyRows };
-    const lines = withInit.map(member => {
-      const row = partyRows[member.id] || (member.isHero ? 'front' : 'front');
-      const fallbackAction = member.isHero ? `Weapon: ${weaponName}` : 'Attack';
-      const cmd = partyCommands[member.id] || { action: fallbackAction, target: enemyTokens[0]?.name || 'Foe 1', shift: 'Hold', stance: 'Normal' };
-      const stance = cmd.stance || 'Normal';
-      const reaction = reactionPolicies[member.id] || 'Opportunity Attack';
-
-      if (cmd.shift === 'Shift') {
-        nextRows[member.id] = row === 'front' ? 'back' : 'front';
-      }
-      const shiftTag = cmd.shift === 'Shift' ? ` [Shift ${row.toUpperCase()}→${nextRows[member.id].toUpperCase()}]` : ` [${row.toUpperCase()} Row]`;
-
-      const strMod = calcMod(member.stats?.str || 10);
-      const dexMod = calcMod(member.stats?.dex || 10);
-      const atkMod = Math.max(strMod, dexMod);
-      const pb = member.isHero ? profBonus : 2;
-      let hitBonus = atkMod + pb;
-      let dmgBonus = atkMod;
-      const modNotes = [];
-
-      if (member.isHero && weaponRange === 'ranged' && member.fightingStyle === 'Archery') {
-        hitBonus += 2;
-        modNotes.push('Archery +2 Hit');
-      }
-      if (member.isHero && weaponRange === 'melee' && member.fightingStyle === 'Dueling') {
-        dmgBonus += 2;
-        modNotes.push('Dueling +2 Dmg');
-      }
-      if (stance === 'GWM / SS (-5/+10)') {
-        hitBonus -= 5;
-        dmgBonus += 10;
-        modNotes.push('GWM/SS -5/+10');
-      }
-      const hasAdv = stance === 'Reckless Attack';
-      const hasDis = member.isHero && weaponRange === 'ranged' && row === 'front' && hasEnemyFront;
-      const rollD20 = () => {
-        if (hasAdv && !hasDis) return Math.max(rollDie(20), rollDie(20));
-        if (hasDis && !hasAdv) return Math.min(rollDie(20), rollDie(20));
-        return rollDie(20);
-      };
-
-      const advNote = hasAdv && !hasDis ? ' [ADV]' : hasDis && !hasAdv ? ' [DIS]' : '';
-      const coverNote = row === 'back' && hasHeroFront ? ' [Half Cover +2 AC]' : '';
-      const targetTok = enemyTokens.find(f => f.name === cmd.target);
-      const targetRow = targetTok?.row || 'front';
-      const enemyCover = targetRow === 'back' && hasEnemyFront && weaponRange !== 'ranged' ? ' (Target Half Cover)' : '';
-
-      // Handle Tactical Skill Actions (18 D&D Skills)
-      if (cmd.action.startsWith('Skill: ')) {
-        const parts = cmd.action.replace('Skill: ', '').split('|');
-        const actionLabel = parts[0].trim();
-        const skillName = (parts[1] || 'Athletics').trim();
-        const skMod = getSkillMod(skillName, member);
-        const d = rollDie(20);
-        return `Init ${member.initRoll} | ${member.name}${shiftTag}${coverNote}: ${actionLabel} (${skillName} ${d}${formatMod(skMod)} = ${d + skMod}) vs ${cmd.target} | React: ${reaction}`;
-      }
-      if (cmd.action === 'Dodge') return `Init ${member.initRoll} | ${member.name}${shiftTag}: Dodge (incoming attacks DIS) | React: ${reaction}`;
-      if (cmd.action === 'Defend') return `Init ${member.initRoll} | ${member.name}${shiftTag}: Defend / Dodge | React: ${reaction}`;
-      if (cmd.action === 'Heal') return `Init ${member.initRoll} | ${member.name}${shiftTag}: First Aid / Aid (+${rollDie(4) + 2} HP) | React: ${reaction}`;
-      if (cmd.action === 'Second Wind') {
-        const heal = rollDie(10) + (char.level || 1);
-        adjustHp(heal);
-        return `Init ${member.initRoll} | ${member.name}${shiftTag}: Second Wind (+${heal} HP, Bonus Action) | React: ${reaction}`;
-      }
-      if (cmd.action.startsWith('Spell: ')) {
-        const spellName = cmd.action.replace('Spell: ', '');
-        const d = rollD20();
-        const spellHit = d + pb + Math.max(calcMod(member.stats?.int || 10), calcMod(member.stats?.wis || 10), calcMod(member.stats?.cha || 10));
-        return `Init ${member.initRoll} | ${member.name}${shiftTag}${coverNote}: Casts ${spellName} on ${cmd.target} — Roll ${spellHit}${advNote} | React: ${reaction}`;
-      }
-
-      const d = rollD20();
-      const totalHit = d + hitBonus;
-      const isCrit = d === 20;
-      const rawDmg = rollDiceExpr(weaponDmgExpr) + (isCrit ? rollDiceExpr(weaponDmgExpr) : 0);
-      const totalDmg = Math.max(1, rawDmg + dmgBonus);
-      const notesStr = modNotes.length ? ` [${modNotes.join(', ')}]` : '';
-      return `Init ${member.initRoll} | ${member.name}${shiftTag}${coverNote}: ${member.isHero ? weaponName : cmd.action} on ${cmd.target}${enemyCover} — To Hit ${totalHit} (d20:${d}${formatMod(hitBonus)})${isCrit ? ' CRIT!' : ''}${advNote}, Dmg ${totalDmg}${notesStr}${member.isHero && weaponMastery ? ` (Mastery: ${weaponMastery})` : ''} | React: ${reaction}`;
+    const activeComps = (companions || []).map(getRichCompanion);
+    const result = resolveCombatRound({
+      hero: heroWithFeats,
+      companions: activeComps,
+      companionStances,
+      heroCommand,
+      mapTokens,
+      partyRows,
+      spellSlots,
+      resources: combatResources,
+      conditions,
+      deathSaves,
+      moveRemainingFt,
+      bestiary: BESTIARY,
+      roundNumber
     });
 
-    setPartyRows(nextRows);
-    sendStoryMessage(`[Wizardry 5.5e Combat Round — 4-Row Phase Resolution]\n${lines.join('\n')}\nEnd-of-Round: Resolve ongoing auras, Concentration CON saves (if hit), and Death Saves if any ally is at 0 HP. Resolve the ENTIRE round in ONE dramatic reply without asking for more rolls.`);
+    // Apply deterministic client-side state updates immediately
+    setCampaign(prev => ({
+      ...prev,
+      character: { ...prev.character, hp: result.hero.hp },
+      companions: result.companions
+    }));
+    setMapTokens(result.mapTokens);
+    setPartyRows(result.partyRows);
+    setSpellSlots(result.spellSlots);
+    setCombatResources(result.resources);
+    setConditions(result.conditions);
+    setDeathSaves(result.deathSaves);
+    setTurnMoveUsed(result.turnMoveUsed);
+    setCombatOutcomes(result.outcomes);
+
+    // Build optional Chapter Victory closing passage and play turns sequentially in initiative order
+    let victoryEntry = null;
+    if (result.battleEnded && result.victory) {
+      const defeatedFoes = (result.mapTokens || []).filter(t => t.type === 'enemy');
+      const rewards = computeEncounterRewards(defeatedFoes);
+      const lootLine = rewards.loot.length > 0 ? ` Among the fallen you claim: ${rewards.loot.join(', ')}.` : '';
+      victoryEntry = {
+        id: `vic-${Date.now()}`,
+        round: 0,
+        isVictory: true,
+        lines: [{
+          tone: 'crit',
+          text: `Chapter Victory — silence settles over the field as the last foe falls. You earn ${rewards.xp} XP and ${rewards.gold} gold.${lootLine}`
+        }]
+      };
+      setCampaign(prev => ({
+        ...prev,
+        character: {
+          ...prev.character,
+          xp: (prev.character.xp || 0) + rewards.xp,
+          gold: (prev.character.gold || 0) + rewards.gold
+        },
+        history: [
+          `Victory! Earned ${rewards.xp} XP and ${rewards.gold} gold.${lootLine}`,
+          ...(prev.history || [])
+        ]
+      }));
+    }
+    await playTurnSequence(result.outcomes, roundNumber, victoryEntry);
+
+    setMapTokens(result.mapTokens);
+    setPartyRows(result.partyRows);
+    setSpellSlots(result.spellSlots);
+    setCombatResources(result.resources);
+    setConditions(result.conditions);
+    setDeathSaves(result.deathSaves);
+    setTurnMoveUsed(result.turnMoveUsed);
+    setCombatOutcomes(result.outcomes);
+
+    if (!result.grantExtraAction) {
+      setRoundNumber(r => (result.battleEnded ? 1 : r + 1));
+    }
+    if (result.battleEnded) {
+      setInBattle(false);
+      setBattleModalMinimized(false);
+      setMapMode('world');
+      setTurnMoveUsed(0);
+    }
+
+    // Send ONLY semantic outcomes (zero dice, d20s, modifiers, or AC numbers) to AI DM
+    await sendStoryMessage(result.dmPrompt);
   };
 
   // ============================================================
@@ -2757,11 +4859,12 @@ ${char.appearance ? `- Appearance: ${char.appearance}\n` : ''}${char.backstory ?
 - Tactical Map (${mapMode === 'battle' ? 'Zoomed Battle Grid, 5ft/sq' : 'World Overview'}): ${char.name} at (${heroTok.x + 1},${heroTok.y + 1}); ${mapSummary}
 ${currentPack.gearMask ? `WORLD-FITTING GEAR MASKING RULE:\n- ${currentPack.gearMask}\n` : ''}Keep responses vivid, concise (2-3 paragraphs), and end with a clear prompt or dice check request.${petLine}${loreBlock}
 PACING (TOKEN-SAVER): Resolve minor actions smoothly in one punchy beat instead of dragging out small back-and-forths, and offer 2-3 clear choices when appropriate.
-TACTICAL BATTLE & INITIATIVE RULES (5.5e):
-- When a fight starts, ambushes, or is initiated, include [BATTLE_START] in your reply.
-- When you receive a [Wizardry Combat Round] message, NEVER ask "Who do you attack?", "Roll to hit", or "Roll damage". Resolve ALL party actions and enemy counterattacks immediately in ONE vivid reply.
-- When combat starts, ALWAYS roll Initiative for every enemy and ally/NPC, ask the player to roll Initiative (1d20 + DEX mod, +5 if they have the Alert feat), and announce the full turn order.
-- Move enemies and allies/NPCs each turn on the 12x12 tabletop grid using [MOVE: id=x,y] (x,y from 1 to 12; ids: ally1, foe1, foe2).
+COMBAT NARRATION RULE (HIDDEN ROLLS — CLIENT-RESOLVED):
+- When a fight starts or an ambush occurs, include [BATTLE_START] in your reply (you may name any custom human, beast, or creature from the active novel—the client engine automatically templates it).
+- All combat resolution (attacks, damage, AI companions, enemy turns, conditions, and death saves) happens deterministically on the client.
+- When you receive a [Combat Round ... — Narrate Outcomes Only] message, write 2–3 punchy, vivid story sentences describing ONLY the verified outcomes provided.
+- STRICT RULE: NEVER mention dice, die rolls, d20 results, modifiers, saving throws, difficulty numbers, or AC values anywhere in your narration.
+- Do NOT emit [HP:] tags during active client-resolved combat (HP is already updated on the client).
 - When combat concludes, include [BATTLE_END].
 COMPANION BALANCE & TRADE RULES:
 - Companions have extra plot-armor HP so they aren't easily killed early, but they MUST act in support/flanking roles at the player's level—NEVER overshadow or one-shot encounters.
@@ -2882,31 +4985,42 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         updatedAt: new Date().toISOString()
       }));
 
-      // Auto-parse AI battle triggers & NPC/enemy tabletop moves
-      if (reply.includes('[BATTLE_START]')) {
+      // Strict tag parser with validation & warnings (defensive sync)
+      const { actions: parsedActions, warnings: parsedWarnings } = parseStoryTags(reply, {
+        mapSize: MAP_SIZE,
+        inBattle
+      });
+      if (parsedWarnings.length > 0) {
+        console.warn('[Phoenix_DnD Tag Warnings]', parsedWarnings);
+        setTagWarnings(parsedWarnings);
+      }
+
+      if (parsedActions.battleStart) {
         setInBattle(true);
         setBattleModalMinimized(false);
         setMapMode('battle');
         setTurnMoveUsed(0);
-      } else if (reply.includes('[BATTLE_END]')) {
+        setRoundNumber(1);
+        setCombatOutcomes([]);
+        setStorybookEntries([{ id: `start-${Date.now()}`, round: 0, isOpening: true, lines: [{ tone: 'dm', text: 'The moment breaks into open conflict. Choose your next move below.' }] }]);
+      } else if (parsedActions.battleEnd) {
         setInBattle(false);
         setBattleModalMinimized(false);
         setMapMode('world');
         setTurnMoveUsed(0);
+        setRoundNumber(1);
       }
-      if (reply.includes('[SHOP_OPEN]')) {
+      if (parsedActions.shopOpen) {
         setShopOpen(true);
         showToast('A merchant is now available in the Gear tab!');
-      } else if (reply.includes('[SHOP_CLOSE]')) {
+      } else if (parsedActions.shopClose) {
         setShopOpen(false);
       }
-      const hpTag = reply.match(/\[HP:\s*([+-]?\d+)\]/i);
-      const xpTag = reply.match(/\[XP:\s*([+-]?\d+)\]/i);
-      const goldTag = reply.match(/\[GOLD:\s*([+-]?\d+)\]/i);
-      if (hpTag || xpTag || goldTag) {
-        const hpDelta = hpTag ? Number(hpTag[1]) : 0;
-        const xpDelta = xpTag ? Number(xpTag[1]) : 0;
-        const goldDelta = goldTag ? Number(goldTag[1]) : 0;
+
+      const hpDelta = parsedActions.hpDelta;
+      const xpDelta = parsedActions.xpDelta;
+      const goldDelta = parsedActions.goldDelta;
+      if (hpDelta || xpDelta || goldDelta) {
         setCampaign(prev => ({
           ...prev,
           character: {
@@ -2922,62 +5036,56 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         if (goldDelta) parts.push(`Gold ${goldDelta > 0 ? '+' : ''}${goldDelta} gp`);
         if (parts.length) showToast(`Auto-updated: ${parts.join(', ')}`);
       }
-      const itemAddMatches = [...reply.matchAll(/\[ITEM_ADD:\s*([^|\]]+?)(?:\s*\|\s*([^|\]]+?))?(?:\s*\|\s*([^\]]+?))?\s*\]/gi)];
-      if (xpTag || goldTag || itemAddMatches.length > 0) {
-        const xpGain = xpTag ? Number(xpTag[1]) : 0;
-        const goldGain = goldTag ? Number(goldTag[1]) : 0;
-        const items = itemAddMatches.map(([, rawName, rawCat, rawDesc], idx) => ({
+
+      if (xpDelta > 0 || goldDelta > 0 || parsedActions.itemsAdded.length > 0) {
+        const items = parsedActions.itemsAdded.map((it, idx) => ({
           id: `rew-${Date.now()}-${idx}`,
-          name: rawName.trim(),
-          category: (rawCat || 'Gear').trim(),
-          effect: (rawDesc || 'Discovered during the adventure.').trim(),
+          name: it.name,
+          category: it.category || 'Gear',
+          effect: it.desc || 'Discovered during the adventure.',
           weightKg: 0.5,
           cost: 0
         }));
-        if (xpGain > 0 || goldGain > 0 || items.length > 0) {
-          setRewardPopup({ xp: xpGain, gold: goldGain, items });
-          setSelectedRewardItem(items[0] || null);
-        }
+        setRewardPopup({ xp: xpDelta > 0 ? xpDelta : 0, gold: goldDelta > 0 ? goldDelta : 0, items });
+        setSelectedRewardItem(items[0] || null);
       }
-      const petAddMatch = reply.match(/\[PET_ADD:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/i);
-      const petHpMatch = reply.match(/\[PET_HP:\s*([+-]?\d+)\]/i);
-      if (petAddMatch) {
-        const pName = petAddMatch[1].trim();
-        const pType = petAddMatch[2].trim();
+
+      if (parsedActions.petAdded) {
+        const pName = parsedActions.petAdded.name;
+        const pType = parsedActions.petAdded.type;
         const matchedKey = Object.keys(PET_STATS_DB).find(k => k.toLowerCase() === pType.toLowerCase()) || 'Wolf';
         const base = PET_STATS_DB[matchedKey];
         setPet({ name: pName, type: matchedKey, hp: base.hp, maxHp: base.hp, note: '' });
         showToast(`Acquired ${pName} (${matchedKey})! Check Companions → Pet / Familiar.`);
-      } else if (petHpMatch) {
-        const d = Number(petHpMatch[1]);
+      } else if (parsedActions.petHpDelta !== 0) {
+        const d = parsedActions.petHpDelta;
         setPet(prev => prev.name ? { ...prev, hp: Math.max(0, Math.min(prev.maxHp, prev.hp + d)) } : prev);
-      } else if (reply.includes('[PET_REMOVE]')) {
+      } else if (parsedActions.petRemoved) {
         setPet({ name: '', type: '', hp: 0, maxHp: 0, note: '' });
         setCompSubTab('party');
         showToast('Pet / Familiar dismissed.');
       }
+
       const addGearMatches = [...reply.matchAll(/\[COMP_GEAR_ADD:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/g)];
       const remGearMatches = [...reply.matchAll(/\[COMP_GEAR_REMOVE:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/g)];
       const goldMatches = [...reply.matchAll(/\[COMP_GOLD:\s*([^|\]]+?)\s*\|\s*([+-]?\d+)\s*\]/g)];
-      const compJoinMatches = [...reply.matchAll(/\[COMP_JOIN:\s*([^|\]]+?)(?:\s*\|\s*([^\]]+?))?\s*\]/gi)];
-      const compLeaveMatches = [...reply.matchAll(/\[COMP_LEAVE:\s*([^\]]+?)\s*\]/gi)];
-      if (compJoinMatches.length || compLeaveMatches.length) {
+      if (parsedActions.companionsJoined.length || parsedActions.companionsLeft.length) {
         setCampaign(prev => {
           let nextComps = [...(prev.companions || [])];
-          compJoinMatches.forEach(([, rawName, rawRole]) => {
-            const name = rawName.trim();
-            if (!name) return;
-            const exists = nextComps.some(c => (typeof c === 'string' ? c : c.name).toLowerCase() === name.toLowerCase());
+          parsedActions.companionsJoined.forEach(entry => {
+            const [rawName, rawRole] = entry.split('|').map(s => s.trim());
+            if (!rawName) return;
+            const exists = nextComps.some(c => (typeof c === 'string' ? c : c.name).toLowerCase() === rawName.toLowerCase());
             if (!exists) {
               nextComps.push(getRichCompanion({
                 id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                name,
-                role: rawRole ? rawRole.trim() : 'Canonical Companion'
+                name: rawName,
+                role: rawRole || 'Canonical Companion'
               }));
-              showToast(`${name} joined your party!`);
+              showToast(`${rawName} joined your party!`);
             }
           });
-          compLeaveMatches.forEach(([, rawName]) => {
+          parsedActions.companionsLeft.forEach(rawName => {
             const name = rawName.trim().toLowerCase();
             if (!name) return;
             const before = nextComps.length;
@@ -3013,13 +5121,10 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           })
         }));
       }
-      const moveMatches = [...reply.matchAll(/\[MOVE:\s*([a-zA-Z0-9_]+)\s*=\s*(\d+)\s*,\s*(\d+)\s*\]/g)];
-      if (moveMatches.length > 0) {
+      if (parsedActions.moves.length > 0) {
         setMapTokens(prev => {
           const next = [...prev];
-          moveMatches.forEach(([, id, xs, ys]) => {
-            const x = Math.max(0, Math.min(MAP_SIZE - 1, Number(xs) - 1));
-            const y = Math.max(0, Math.min(MAP_SIZE - 1, Number(ys) - 1));
+          parsedActions.moves.forEach(({ id, x, y }) => {
             const idx = next.findIndex(t => t.id === id);
             if (idx >= 0) next[idx] = { ...next[idx], x, y };
           });
@@ -4320,6 +6425,290 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
       {/* Main Content */}
       <main className="flex-1 overflow-y-auto pb-24 max-w-2xl w-full mx-auto p-3 space-y-3">
+        {/* ================= CHARACTER SHEET TAB ================= */}
+        {activeTab === 'sheet' && (() => {
+          const stats = char.stats || { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 };
+          const curLevel = char.level || 1;
+          const nextLevelXp = XP_TABLE[curLevel] ?? XP_TABLE[XP_TABLE.length - 1];
+          const prevLevelXp = XP_TABLE[Math.max(0, curLevel - 1)] ?? 0;
+          const xpSpan = Math.max(1, nextLevelXp - prevLevelXp);
+          const xpPct = Math.max(0, Math.min(100, Math.round((((char.xp || 0) - prevLevelXp) / xpSpan) * 100)));
+          const hpPct = Math.max(0, Math.min(100, Math.round(((char.hp || 0) / Math.max(1, char.maxHp || 1)) * 100)));
+          const equippedGear = (char.inventory || []).filter(i => i.equipped);
+          const heroConditions = conditions.filter(c => c.targetId === 'hero');
+          const secondWindLeft = Math.max(0, getMaxSecondWindUses(char) - (combatResources.secondWindUsed || 0));
+          const heroFeats = [...new Set([...(char.feats || []), ...(selectedFeats || [])])];
+          const heroSkills = [...new Set([...(char.skills || []), ...Object.keys(skillRanks || {}).filter(k => (skillRanks[k] || 0) > 0)])];
+          const heroSpells = [...(char.cantrips || []), ...(char.spells || [])];
+          const initBonus = calcMod(stats.dex) + (heroFeats.some(f => String(f).toLowerCase().includes('alert')) ? 5 : 0);
+
+          return (
+            <div className="space-y-3">
+              {/* Sub-Tab Toggle */}
+              <div className="flex gap-1.5 bg-slate-900/90 p-1 rounded-2xl border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setSheetSubTab('overview')}
+                  className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition ${sheetSubTab === 'overview' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'}`}
+                >
+                  Overview
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSheetSubTab('achievements')}
+                  className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition ${sheetSubTab === 'achievements' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'}`}
+                >
+                  History &amp; Notes
+                </button>
+              </div>
+
+              {sheetSubTab === 'overview' ? (
+                <>
+                  {/* Hero Identity & HP Card */}
+                  <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h2 className="text-xl font-black text-amber-300">{char.name || 'Unnamed Hero'}</h2>
+                        <div className="text-xs text-slate-400">
+                          {char.ancestry} • {char.charClass}{char.subclass ? ` (${char.subclass})` : ''} • Level {curLevel}
+                        </div>
+                      </div>
+                      <div className="text-right text-xs">
+                        <div className="font-bold text-amber-300 flex items-center justify-end gap-1">
+                          <Coins className="w-3.5 h-3.5" /> {char.gold ?? 0} gp
+                        </div>
+                        <div className="text-[10px] text-slate-400">Proficiency {formatMod(profBonus)}</div>
+                      </div>
+                    </div>
+
+                    {/* HP Bar + Controls */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-emerald-300 flex items-center gap-1">
+                          <Heart className="w-3.5 h-3.5" /> HP {char.hp}/{char.maxHp}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => adjustHp(-1)}
+                            className="w-6 h-6 rounded-lg bg-slate-950 border border-slate-700 text-rose-300 font-black flex items-center justify-center"
+                          >
+                            -
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => adjustHp(1)}
+                            className="w-6 h-6 rounded-lg bg-slate-950 border border-slate-700 text-emerald-300 font-black flex items-center justify-center"
+                          >
+                            +
+                          </button>
+                          <button
+                            type="button"
+                            onClick={shortRest}
+                            className="px-2 py-1 rounded-lg bg-slate-950 border border-sky-500/40 text-[10px] font-bold text-sky-300"
+                          >
+                            Short Rest
+                          </button>
+                          <button
+                            type="button"
+                            onClick={longRest}
+                            className="px-2 py-1 rounded-lg bg-slate-950 border border-emerald-500/40 text-[10px] font-bold text-emerald-300"
+                          >
+                            Long Rest
+                          </button>
+                        </div>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-slate-950 overflow-hidden">
+                        <div
+                          className={`h-full transition-all ${hpPct > 50 ? 'bg-emerald-500' : hpPct > 25 ? 'bg-amber-500' : 'bg-rose-500'}`}
+                          style={{ width: `${hpPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* XP Bar */}
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[10px] text-slate-400">
+                        <span>XP: {char.xp || 0} / {nextLevelXp}</span>
+                        <span>{xpPct}% to Level {curLevel + 1}</span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-slate-950 overflow-hidden">
+                        <div className="h-full bg-amber-400 transition-all" style={{ width: `${xpPct}%` }} />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Core Combat Stats */}
+                  <div className="grid grid-cols-4 gap-2 text-center">
+                    {[
+                      { label: 'Armor Class', value: calculateAC(), color: 'text-sky-300' },
+                      { label: 'Speed', value: `${heroBaseSpeed} ft`, color: 'text-emerald-300' },
+                      { label: 'Initiative', value: formatMod(initBonus), color: 'text-amber-300' },
+                      { label: 'Hit Die', value: `d${classInfo?.hitDie || 8}`, color: 'text-rose-300' }
+                    ].map(stat => (
+                      <div key={stat.label} className="p-2.5 rounded-2xl bg-slate-900 border border-slate-800">
+                        <div className={`text-lg font-black ${stat.color}`}>{stat.value}</div>
+                        <div className="text-[10px] text-slate-400 font-semibold">{stat.label}</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Ability Scores */}
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                    {ABILITY_META.map(ab => {
+                      const score = stats[ab.key] ?? 10;
+                      const mod = calcMod(score);
+                      return (
+                        <div key={ab.key} className="p-2.5 rounded-2xl bg-slate-900 border border-slate-800 text-center">
+                          <div className="text-[10px] font-bold text-slate-400 uppercase">{ab.label}</div>
+                          <div className="text-lg font-black text-slate-100">{score}</div>
+                          <div className="text-xs font-bold text-amber-300">{formatMod(mod)}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Conditions & Death Saves */}
+                  {(heroConditions.length > 0 || char.hp <= 0) && (
+                    <div className="p-3 rounded-2xl bg-slate-900 border border-violet-500/30 space-y-2 text-xs">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-violet-300">Active Status</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {heroConditions.map(c => (
+                          <span key={c.id} className="px-2 py-0.5 rounded-lg bg-violet-500/20 border border-violet-500/40 text-violet-200 font-bold capitalize">
+                            {CONDITION_LABELS[c.name] || c.name}
+                          </span>
+                        ))}
+                      </div>
+                      {char.hp <= 0 && (
+                        <div className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-rose-950/60 border border-rose-500/40 text-[11px]">
+                          <span className="font-bold text-rose-300">Death Saves</span>
+                          <div className="flex gap-3">
+                            <span className="text-emerald-300">Stable: {'●'.repeat(deathSaves.success || 0)}{'○'.repeat(Math.max(0, 3 - (deathSaves.success || 0)))}</span>
+                            <span className="text-rose-400">Failing: {'●'.repeat(deathSaves.fail || 0)}{'○'.repeat(Math.max(0, 3 - (deathSaves.fail || 0)))}</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Combat Resources */}
+                  <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Combat Resources</div>
+                    <div className="flex flex-wrap gap-1.5 text-xs">
+                      {char.charClass === 'Fighter' && (
+                        <span className="px-2.5 py-1 rounded-xl bg-slate-950 border border-amber-500/30 text-amber-300 font-bold">
+                          Second Wind: {secondWindLeft}/{getMaxSecondWindUses(char)}
+                        </span>
+                      )}
+                      {Object.entries(spellSlots).map(([lvl, s]) => (
+                        <span key={lvl} className="px-2.5 py-1 rounded-xl bg-slate-950 border border-sky-500/30 text-sky-300 font-bold">
+                          Tier {lvl} Slots: {Math.max(0, (s.max || 0) - (s.used || 0))}/{s.max || 0}
+                        </span>
+                      ))}
+                      {char.fightingStyle && (
+                        <span className="px-2.5 py-1 rounded-xl bg-slate-950 border border-emerald-500/30 text-emerald-300 font-bold">
+                          Style: {char.fightingStyle}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Equipped Loadout */}
+                  <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Equipped Loadout</div>
+                    {equippedGear.length > 0 ? (
+                      <div className="space-y-1.5">
+                        {equippedGear.map((item, idx) => (
+                          <div key={item.id || idx} className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800">
+                            <div>
+                              <span className="font-bold text-slate-100">{item.name}</span>
+                              <span className="ml-1.5 text-[10px] text-slate-400">{item.category}</span>
+                            </div>
+                            <span className="text-[10px] font-semibold text-amber-300">
+                              {item.dmg || (item.baseAc ? `AC ${item.baseAc}` : item.acBonus ? `+${item.acBonus} AC` : '')}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-xs text-slate-500 italic">No gear equipped. Equip items in the Gear tab.</div>
+                    )}
+                  </div>
+
+                  {/* Skills, Feats & Spells */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-1.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Skills &amp; Feats</div>
+                      {heroSkills.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {heroSkills.map(sk => (
+                            <span key={sk} className="px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-700 text-[10px] text-slate-200 font-semibold">
+                              {sk} {formatMod(getSkillMod(sk, char))}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-slate-500 italic">No trained skills listed yet.</div>
+                      )}
+                      {heroFeats.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {heroFeats.map(ft => (
+                            <span key={ft} className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-[10px] text-amber-300 font-semibold">
+                              {ft}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-1.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Spells &amp; Cantrips</div>
+                      {heroSpells.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {heroSpells.map(sp => (
+                            <span key={sp} className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-500/30 text-[10px] text-sky-300 font-semibold">
+                              {sp}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-slate-500 italic">No spells prepared.</div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-3">
+                  {/* Character Notes */}
+                  <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Character Notes</div>
+                    <textarea
+                      value={char.notes || ''}
+                      onChange={e => setCampaign(prev => ({ ...prev, character: { ...prev.character, notes: e.target.value } }))}
+                      placeholder="Track vows, clues, allies, and personal goals..."
+                      className="w-full h-32 p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-amber-500/50"
+                    />
+                  </div>
+
+                  {/* Adventure Log */}
+                  <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Recent Milestones</div>
+                    {(campaign.history || []).length > 0 ? (
+                      <ul className="space-y-1 text-xs text-slate-300">
+                        {(campaign.history || []).slice(0, 12).map((entry, idx) => (
+                          <li key={idx} className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800/80">{entry}</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <div className="text-xs text-slate-500 italic">No milestones recorded yet.</div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {/* ================= STORY TAB ================= */}
         {activeTab === 'story' && (
           <div className="space-y-3">
@@ -6358,247 +8747,894 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         </div>
       )}
 
-      {/* Full-Screen JRPG / Wizardry Battle Encounter Modal */}
+      {/* Full-Screen Storybook Text-Battle Page (Book Aesthetic, Zero Sprites, Hidden Rolls) */}
       {inBattle && !battleModalMinimized && (() => {
-        const foes = mapTokens.filter(t => t.type === 'enemy');
-        const equippedWeapon = (char.inventory || []).find(i => i.equipped && i.category === 'Weapon');
-        const weaponRange = getWeaponRangeType(equippedWeapon);
-        const heroSpells = [...(char.cantrips || []), ...(char.spells || [])];
+        const foes = mapTokens.filter(t => t.type === 'enemy' && (t.hp ?? 1) > 0);
+        const allFoes = mapTokens.filter(t => t.type === 'enemy');
+        const equippedWeapons = (char.inventory || []).filter(i => i.equipped && i.category === 'Weapon');
+        const equippedWeapon = equippedWeapons[0] || null;
+        const offhandWeapon = equippedWeapons[1] || null;
+        const consumables = (char.inventory || []).filter(i => i.category === 'Consumable' && (i.qty ?? 1) > 0);
+        const heroCantrips = (char.cantrips || []).map(sp => ({
+          name: typeof sp === 'string' ? sp : sp?.name || 'Cantrip',
+          level: 0,
+          dmg: typeof sp === 'object' && sp?.dmg ? sp.dmg : '1d10'
+        }));
+        const heroLeveledSpells = (char.spells || []).map(sp => ({
+          name: typeof sp === 'string' ? sp : sp?.name || 'Spell',
+          level: Math.max(1, Number(typeof sp === 'object' ? sp?.level : 1) || 1),
+          dmg: typeof sp === 'object' && sp?.dmg ? sp.dmg : undefined
+        }));
+        const heroSpells = [...heroCantrips, ...heroLeveledSpells];
+        const hasSpells = heroSpells.length > 0;
+        const heroWithSkills = {
+          ...char,
+          skills: [...new Set([
+            ...(char.skills || []),
+            ...Object.keys(skillRanks || {}).filter(k => (skillRanks[k] || 0) > 0)
+          ])],
+          rogueExpertise: [...new Set([
+            ...(char.rogueExpertise || []),
+            ...Object.keys(skillRanks || {}).filter(k => (skillRanks[k] || 0) >= 2)
+          ])],
+          skillRanks: { ...(char.skillRanks || {}), ...(skillRanks || {}) },
+          feats: [...new Set([...(char.feats || []), ...(selectedFeats || [])])]
+        };
+        const heroFeatsLower = getActorFeats(heroWithSkills);
+        const hasGWM = heroFeatsLower.some(f => f.includes('great weapon master') || f.includes('great_weapon_master') || f === 'gwm');
+        const hasSS = heroFeatsLower.some(f => f.includes('sharpshooter') || f === 'ss');
+        const heroWeaponProps = getWeaponProperties(equippedWeapon);
+        const canPowerStrike = Boolean(equippedWeapon) && ((hasGWM && heroWeaponProps.rangeType !== 'ranged') || (hasSS && heroWeaponProps.rangeType === 'ranged'));
+        const isBarbarian = char.charClass === 'Barbarian' || char.role === 'Barbarian';
+        const isFighter = char.charClass === 'Fighter' || char.role === 'Fighter';
+        const heroLevel = char.level || 1;
+        const isRagingNow = hasCondition(conditions, 'hero', 'raging');
+
         const latestAiMsg = [...(campaign.messages || [])].reverse().find(m => m.role === 'assistant');
-        const partyList = [
-          { id: 'hero', name: char.name, hp: char.hp, maxHp: char.maxHp, isHero: true, stats: char.stats },
-          ...(companions || []).map(getRichCompanion).map(c => ({ id: c.id, name: c.name, hp: c.hp, maxHp: c.maxHp, isHero: false, stats: c.stats, skills: c.skills }))
-        ];
-        const hasEnemyFront = foes.some(f => (f.row || 'front') === 'front');
-        return (
-          <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-sm flex flex-col justify-between p-4">
-            <style>{`
-              @keyframes battleFlashIn {
-                0% { opacity: 0; transform: scale(1.06); }
-                30% { opacity: 1; transform: scale(0.99); }
-                100% { opacity: 1; transform: scale(1); }
+        const richComps = (companions || []).map(getRichCompanion);
+
+        const heroRow = partyRows.hero || 'front';
+        const heroDefaultAct = equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack';
+        const heroCmd = partyCommands.hero || { action: heroDefaultAct, target: foes[0]?.name || '', targetId: foes[0]?.id || null, shift: 'Hold', stance: 'Normal' };
+        const selectedTarget = foes.find(f => f.id === heroCmd.targetId || f.name === heroCmd.target) || foes[0] || null;
+        const secondWindLeft = Math.max(0, getMaxSecondWindUses(char) - (combatResources.secondWindUsed || 0));
+        const actionSurgeLeft = Math.max(0, getMaxActionSurgeUses(char) - (combatResources.actionSurgeUsed || 0));
+        const rageLeft = Math.max(0, getMaxRageUses(char) - (combatResources.rageUsed || 0));
+        const totalSlotsLeft = Object.values(spellSlots).reduce((sum, s) => sum + Math.max(0, (s.max || 0) - (s.used || 0)), 0);
+        const totalSlotsMax = Object.values(spellSlots).reduce((sum, s) => sum + (s.max || 0), 0);
+        const heroHpPct = Math.max(0, Math.min(100, Math.round((char.hp / Math.max(1, char.maxHp)) * 100)));
+        const heroState = getHealthState(char.hp, char.maxHp);
+
+        const selectTarget = (foe) => {
+          setPartyCommands(prev => ({
+            ...prev,
+            hero: { ...heroCmd, targetId: foe.id, target: foe.name }
+          }));
+        };
+
+        const useConsumable = (item) => {
+          const healAmt = /potion|heal/i.test(item.name) ? Math.max(4, rollDiceExpr('2d4+2')) : 6;
+          adjustHp(healAmt);
+          setCampaign(prev => ({
+            ...prev,
+            character: {
+              ...prev.character,
+              inventory: (prev.character.inventory || []).map(i =>
+                i.id === item.id ? { ...i, qty: Math.max(0, (i.qty ?? 1) - 1) } : i
+              ).filter(i => i.category !== 'Consumable' || (i.qty ?? 1) > 0)
+            }
+          }));
+          const line = `${char.name} uncorks ${item.name} and drinks deep—warmth sweeps through tired limbs, restoring ${healAmt} HP.`;
+          setStorybookEntries(prev => [...prev, { id: `item-${Date.now()}`, round: roundNumber, isItem: true, lines: [{ tone: 'heal', text: line }] }]);
+        };
+
+        const cycleCompStance = (comp) => {
+          const cur = companionStances[comp.id] || 'Protect Hero';
+          const next = COMPANION_STANCES[(COMPANION_STANCES.indexOf(cur) + 1) % COMPANION_STANCES.length];
+          setCompanionStances(prev => ({ ...prev, [comp.id]: next }));
+        };
+
+        const activeBattleCat = battleCat === 'spell' && !hasSpells ? 'strike' : battleCat;
+
+        const choices = (() => {
+          if (activeBattleCat === 'strike') {
+            const strikeList = [
+              {
+                label: equippedWeapon ? `Strike with ${equippedWeapon.name}` : 'Unarmed Strike',
+                hint: selectedTarget ? `vs ${selectedTarget.name}` : '',
+                onClick: () => executeCombatRound({ action: equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack', stance: 'Normal', targetId: selectedTarget?.id, target: selectedTarget?.name })
               }
-            `}</style>
-            <div
-              className="flex-1 overflow-y-auto max-w-2xl w-full mx-auto space-y-3"
-              style={{ animation: 'battleFlashIn 0.35s ease-out' }}
-            >
-              {/* Battle Banner */}
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-rose-500/40">
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-widest text-rose-400">⚔️ 4-Row Phase Encounter (5.5e)</div>
-                  <h2 className="text-lg font-black text-amber-300">{currentLocation.name || currentChapter}</h2>
+            ];
+            if (offhandWeapon) {
+              strikeList.push({
+                label: `Follow through with ${offhandWeapon.name}`,
+                hint: 'Offhand',
+                onClick: () => executeCombatRound({ action: `Weapon: ${offhandWeapon.name}`, stance: 'Normal', targetId: selectedTarget?.id, target: selectedTarget?.name })
+              });
+            }
+            if (canPowerStrike) {
+              strikeList.push({
+                label: hasGWM && heroWeaponProps.rangeType !== 'ranged' ? `All-out blow with ${equippedWeapon.name}` : `Aimed shot with ${equippedWeapon.name}`,
+                hint: hasGWM && heroWeaponProps.rangeType !== 'ranged' ? 'Great Weapon Master' : 'Sharpshooter',
+                onClick: () => executeCombatRound({ action: `Weapon: ${equippedWeapon.name}`, stance: 'GWM / SS (-5/+10)', targetId: selectedTarget?.id, target: selectedTarget?.name })
+              });
+            }
+            if (isBarbarian && heroLevel >= 2) {
+              strikeList.push({
+                label: 'Press recklessly forward',
+                hint: 'Reckless Attack',
+                onClick: () => executeCombatRound({ action: heroDefaultAct, stance: 'Reckless Attack', targetId: selectedTarget?.id, target: selectedTarget?.name })
+              });
+            }
+            if (equippedWeapon) {
+              strikeList.push({
+                label: heroRow === 'front' ? 'Step back to the rear line' : 'Advance into the front line',
+                hint: 'Shift',
+                onClick: () => executeCombatRound({ action: heroDefaultAct, shift: 'Shift', stance: 'Normal', targetId: selectedTarget?.id, target: selectedTarget?.name })
+              });
+            }
+            return strikeList;
+          }
+          if (activeBattleCat === 'tactics') {
+            const list = [];
+            if (isFighter && secondWindLeft > 0) {
+              list.push({
+                label: 'Catch your breath (Second Wind)',
+                hint: `${secondWindLeft} left`,
+                onClick: () => executeCombatRound({ action: 'Second Wind', targetId: selectedTarget?.id, target: selectedTarget?.name })
+              });
+            }
+            if (isFighter && heroLevel >= 2 && actionSurgeLeft > 0) {
+              list.push({
+                label: 'Push beyond your limits (Action Surge)',
+                hint: `${actionSurgeLeft} left`,
+                onClick: () => executeCombatRound({ action: 'Action Surge', targetId: selectedTarget?.id, target: selectedTarget?.name })
+              });
+            }
+            if (isBarbarian && (isRagingNow || rageLeft > 0)) {
+              list.push({
+                label: isRagingNow ? 'Calm your battle-fury (End Rage)' : 'Unleash primal fury (Rage)',
+                hint: isRagingNow ? 'Active' : `${rageLeft} left`,
+                onClick: () => executeCombatRound({ action: 'Rage', targetId: selectedTarget?.id, target: selectedTarget?.name })
+              });
+            }
+            TACTICAL_ACTIONS.forEach(t => {
+              const profLevel = getActorSkillProfLevel(t.skill, heroWithSkills, skillRanks);
+              if (profLevel === 'none') return;
+              list.push({
+                label: t.label,
+                hint: `${t.skill} • ${profLevel === 'expert' ? 'Expert' : 'Trained'}`,
+                onClick: () => executeCombatRound({ action: `Tactic: ${t.id}`, targetId: selectedTarget?.id, target: selectedTarget?.name })
+              });
+            });
+            if (list.length === 0) {
+              return [{
+                label: 'No trained battlefield tactics yet — train a skill on your Character Sheet.',
+                hint: '',
+                disabled: true,
+                onClick: () => {}
+              }];
+            }
+            return list;
+          }
+          if (activeBattleCat === 'spell') {
+            if (heroSpells.length === 0) {
+              return [{ label: 'You have no spells prepared for this clash.', hint: '', disabled: true, onClick: () => {} }];
+            }
+            return heroSpells.map(sp => {
+              const isCantrip = sp.level === 0;
+              const slotInfo = spellSlots[sp.level];
+              const left = slotInfo ? Math.max(0, (slotInfo.max || 0) - (slotInfo.used || 0)) : 0;
+              return {
+                label: `Cast ${sp.name}`,
+                hint: isCantrip ? 'Cantrip' : left > 0 ? `${left} left` : 'No slots',
+                disabled: !isCantrip && left <= 0,
+                onClick: () => executeCombatRound({
+                  action: `Spell: ${sp.name}`,
+                  spellLevel: sp.level,
+                  spellDmg: sp.dmg,
+                  targetId: selectedTarget?.id,
+                  target: selectedTarget?.name
+                })
+              };
+            });
+          }
+          if (battleCat === 'defend') {
+            return [
+              { label: 'Raise your guard and watch for openings', hint: 'Dodge', onClick: () => executeCombatRound({ action: 'Dodge', targetId: selectedTarget?.id, target: selectedTarget?.name }) },
+              { label: heroRow === 'front' ? 'Yield a pace and take cover behind allies' : 'Hold steady on the line', hint: 'Guard + Shift', onClick: () => executeCombatRound({ action: 'Dodge', shift: 'Shift', targetId: selectedTarget?.id, target: selectedTarget?.name }) }
+            ];
+          }
+          if (battleCat === 'item') {
+            if (consumables.length === 0) {
+              return [{ label: 'Your pack holds no usable provisions.', hint: '', disabled: true, onClick: () => {} }];
+            }
+            return consumables.map(it => ({
+              label: `Use ${it.name}`,
+              hint: `×${it.qty ?? 1}`,
+              onClick: () => useConsumable(it)
+            }));
+          }
+          return [
+            {
+              label: 'Break away from the skirmish',
+              hint: 'Retreat',
+              onClick: () => { setInBattle(false); setBattleModalMinimized(false); setMapMode('world'); setRoundNumber(1); }
+            }
+          ];
+        })();
+
+        const serifFont = { fontFamily: "Georgia, 'Palatino Linotype', 'Book Antiqua', serif" };
+
+        return (
+          <div className="fixed inset-0 z-50 flex flex-col" style={{ background: 'linear-gradient(180deg, #12100d 0%, #1a1510 50%, #110e0b 100%)', color: '#ede4d3' }}>
+            {/* Dramatic Battle-Entry Transition: Encounter Darken Pulse + Jagged Book-Page Tear */}
+            {showBattleEntryTear && (
+              <div
+                data-testid="battle-entry-tear"
+                className="battle-entry-tear fixed inset-0 z-[70] cursor-pointer overflow-hidden"
+                onClick={() => setShowBattleEntryTear(false)}
+                title="Tap to skip"
+              >
+                <style>{`
+                  @keyframes battleDarkPulse {
+                    0% { opacity: 0; }
+                    12% { opacity: 0.92; }
+                    24% { opacity: 0.35; }
+                    36% { opacity: 0.98; }
+                    72% { opacity: 0.72; }
+                    100% { opacity: 0; }
+                  }
+                  @keyframes seamFlash {
+                    0%, 16% { opacity: 0; transform: scaleY(0.15) rotate(-14deg); }
+                    28% { opacity: 1; transform: scaleY(1) rotate(-14deg); }
+                    56% { opacity: 0.65; transform: scaleY(1.04) rotate(-14deg); }
+                    100% { opacity: 0; transform: scaleY(1.1) rotate(-14deg); }
+                  }
+                  @keyframes tearLeft {
+                    0%, 30% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+                    100% { transform: translate(-112%, -10%) rotate(-7deg); opacity: 0; }
+                  }
+                  @keyframes tearRight {
+                    0%, 30% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+                    100% { transform: translate(112%, 10%) rotate(7deg); opacity: 0; }
+                  }
+                  .tear-backdrop { animation: battleDarkPulse 920ms ease-out forwards; }
+                  .tear-seam { animation: seamFlash 680ms ease-out forwards; }
+                  .tear-half-left { animation: tearLeft 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+                  .tear-half-right { animation: tearRight 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+                  @media (prefers-reduced-motion: reduce) {
+                    .tear-backdrop, .tear-seam, .tear-half-left, .tear-half-right {
+                      animation-duration: 180ms !important;
+                    }
+                  }
+                `}</style>
+                {/* Beat 1: Deep ink encounter darken pulse */}
+                <div className="tear-backdrop absolute inset-0" style={{ background: 'radial-gradient(circle at center, rgba(24,18,12,0.88) 0%, rgba(5,4,3,0.99) 75%)' }} />
+                {/* Beat 2: Left jagged torn parchment half */}
+                <div
+                  className="tear-half-left absolute inset-0"
+                  style={{
+                    background: 'linear-gradient(135deg, #2a2117 0%, #1c150f 65%, #3a2d1f 100%)',
+                    clipPath: 'polygon(0% 0%, 58% 0%, 54% 9%, 60% 18%, 51% 28%, 57% 39%, 48% 50%, 55% 61%, 46% 72%, 52% 83%, 44% 93%, 49% 100%, 0% 100%)',
+                    boxShadow: '12px 0 36px rgba(0,0,0,0.85)'
+                  }}
+                />
+                {/* Beat 2: Right jagged torn parchment half */}
+                <div
+                  className="tear-half-right absolute inset-0"
+                  style={{
+                    background: 'linear-gradient(315deg, #261d14 0%, #17120d 65%, #3a2c1e 100%)',
+                    clipPath: 'polygon(58% 0%, 100% 0%, 100% 100%, 49% 100%, 44% 93%, 52% 83%, 46% 72%, 55% 61%, 48% 50%, 57% 39%, 51% 28%, 60% 18%, 54% 9%)',
+                    boxShadow: '-12px 0 36px rgba(0,0,0,0.85)'
+                  }}
+                />
+                {/* Amber ember seam flash */}
+                <div
+                  className="tear-seam absolute left-1/2 -top-[15%] w-[3px] h-[130%] -translate-x-1/2"
+                  style={{
+                    background: 'linear-gradient(180deg, transparent 0%, #f59e0b 25%, #fef3c7 50%, #f59e0b 75%, transparent 100%)',
+                    boxShadow: '0 0 22px 4px rgba(245,158,11,0.75)'
+                  }}
+                />
+              </div>
+            )}
+            {/* Top Book Chapter Bar */}
+            <header className="shrink-0 max-w-2xl w-full mx-auto px-4 pt-3.5 pb-2.5 border-b border-amber-500/20 flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-amber-400/90">
+                  Chapter Encounter
                 </div>
-                <div className="flex gap-1.5">
-                  {lastPartyCommands && (
-                    <button
-                      type="button"
-                      onClick={() => { setPartyCommands(lastPartyCommands); showToast('Re-queued last round!'); }}
-                      className="px-2.5 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-[11px] font-bold text-amber-300"
-                    >
-                      Repeat [R]
-                    </button>
-                  )}
+                <h2 className="text-lg font-bold text-amber-100 truncate" style={serifFont}>
+                  {currentLocation.name || currentChapter}
+                </h2>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {turnPlayback.active && (
                   <button
                     type="button"
-                    onClick={() => setBattleModalMinimized(true)}
-                    className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-[11px] font-bold text-slate-300"
+                    onClick={() => { playbackSkipRef.current = true; }}
+                    className="px-2 py-1 rounded-md bg-amber-500/20 border border-amber-400/70 text-[10px] font-bold text-amber-200 hover:bg-amber-500/35"
                   >
-                    Story
+                    Skip
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => { setInBattle(false); setBattleModalMinimized(false); setMapMode('world'); }}
-                    className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-rose-500/40 text-[11px] font-bold text-rose-300"
-                  >
-                    End
-                  </button>
-                </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowBattleGridOverlay(v => !v)}
+                  className={`px-2 py-1 rounded-md border text-[10px] font-semibold transition ${showBattleGridOverlay ? 'bg-amber-500/25 border-amber-400/70 text-amber-200' : 'bg-stone-900/80 border-stone-700 text-stone-300 hover:border-stone-500'}`}
+                >
+                  Grid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBattleModalMinimized(true)}
+                  className="px-2 py-1 rounded-md bg-stone-900/80 border border-stone-700 hover:border-stone-500 text-[10px] font-semibold text-stone-300"
+                >
+                  Story
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setInBattle(false); setBattleModalMinimized(false); setMapMode('world'); setRoundNumber(1); }}
+                  className="px-2 py-1 rounded-md bg-rose-950/60 border border-rose-500/40 hover:border-rose-400 text-[10px] font-semibold text-rose-200"
+                >
+                  End
+                </button>
               </div>
+            </header>
 
-              {/* 4-Row Formation Overview */}
-              <div className="space-y-1.5 text-[11px]">
-                <div className="p-2 rounded-xl bg-rose-950/35 border border-rose-500/30 flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase text-rose-400 shrink-0">Enemy Back</span>
-                  <div className="flex flex-wrap gap-1 justify-end">
-                    {foes.filter(f => f.row === 'back').length > 0
-                      ? foes.filter(f => f.row === 'back').map(f => (
-                          <span key={f.id} className="px-2 py-0.5 rounded bg-rose-900/60 border border-rose-500/40 font-bold text-rose-200">{f.name}</span>
-                        ))
-                      : <span className="text-slate-500 italic">Empty</span>}
-                  </div>
-                </div>
-                <div className="p-2 rounded-xl bg-rose-950/60 border border-rose-500/50 flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase text-rose-300 shrink-0">Enemy Front</span>
-                  <div className="flex flex-wrap gap-1 justify-end">
-                    {foes.filter(f => (f.row || 'front') === 'front').length > 0
-                      ? foes.filter(f => (f.row || 'front') === 'front').map(f => (
-                          <span key={f.id} className="px-2 py-0.5 rounded bg-rose-600/80 border border-rose-400 font-bold text-white">{f.name}</span>
-                        ))
-                      : <span className="text-slate-400 italic">Hostile Forces</span>}
-                  </div>
-                </div>
-              </div>
+            {/* Book-Margin Formation Map (Top: Enemies back↑/front↓ | Bottom: Party front↑/back↓) */}
+            <section className="shrink-0 max-w-2xl w-full mx-auto px-3 py-2.5 border-b border-stone-800/90 space-y-1.5 overflow-visible relative z-20">
+              <style>{`
+                @keyframes rectShake {
+                  0%, 100% { transform: translateX(0); }
+                  20% { transform: translateX(-6px); }
+                  45% { transform: translateX(6px); }
+                  70% { transform: translateX(-3px); }
+                }
+                @keyframes rectDodge {
+                  0%, 100% { transform: translateX(0); }
+                  40% { transform: translateX(10px); }
+                }
+                @keyframes rectPulseHeal {
+                  0%, 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); }
+                  50% { box-shadow: 0 0 14px 3px rgba(16,185,129,0.55); }
+                }
+                @keyframes rectPulseBuff {
+                  0%, 100% { box-shadow: 0 0 0 0 rgba(245,158,11,0); }
+                  50% { box-shadow: 0 0 14px 3px rgba(245,158,11,0.5); }
+                }
+                .rect-impact-hit { animation: rectShake 260ms ease-out; border-color: rgba(244,63,94,0.9) !important; box-shadow: 0 0 14px rgba(244,63,94,0.45); }
+                .rect-impact-crit { animation: rectShake 300ms ease-out; border-color: rgba(251,191,36,0.95) !important; box-shadow: 0 0 18px rgba(251,191,36,0.6); }
+                .rect-impact-miss { animation: rectDodge 260ms ease-out; }
+                .rect-pulse-heal { animation: rectPulseHeal 340ms ease-out; border-color: rgba(52,211,153,0.85) !important; }
+                .rect-pulse-buff { animation: rectPulseBuff 340ms ease-out; border-color: rgba(251,191,36,0.85) !important; }
+                @media (prefers-reduced-motion: reduce) {
+                  .rect-impact-hit, .rect-impact-crit, .rect-impact-miss, .rect-pulse-heal, .rect-pulse-buff {
+                    animation: none !important;
+                  }
+                }
+              `}</style>
+              {(() => {
+                const enemyBack = allFoes.filter(f => (f.row || 'front') === 'back');
+                const enemyFront = allFoes.filter(f => (f.row || 'front') !== 'back');
+                const partyUnits = [
+                  { id: 'hero', isHero: true, name: char.name || 'Hero', hp: char.hp, maxHp: char.maxHp, row: heroRow },
+                  ...richComps.map(c => ({ id: c.id, isHero: false, comp: c, name: c.name, hp: c.hp ?? 28, maxHp: c.maxHp ?? 28, row: partyRows[c.id] || (c.archetype === 'Tank' ? 'front' : 'back') }))
+                ];
+                const partyFront = partyUnits.filter(u => u.row === 'front');
+                const partyBack = partyUnits.filter(u => u.row !== 'front');
 
-              {/* Latest Combat Beat */}
-              {latestAiMsg && (
-                <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 text-xs text-slate-200 leading-relaxed max-h-32 overflow-y-auto whitespace-pre-wrap">
-                  {renderStoryText(stripHiddenTags(latestAiMsg.text))}
-                </div>
-              )}
-
-              {/* Party Status & 3-Slot Command Bar */}
-              <div className="space-y-2">
-                {partyList.map(member => {
-                  const row = partyRows[member.id] || 'front';
-                  const defaultAct = member.isHero && equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack';
-                  const cmd = partyCommands[member.id] || { action: defaultAct, target: foes[0]?.name || 'Foe 1', shift: 'Hold', stance: 'Normal' };
-                  const hpPct = Math.max(0, Math.min(100, Math.round((member.hp / Math.max(1, member.maxHp)) * 100)));
-                  const menu = combatSubMenu[member.id] || 'action';
-                  const reaction = reactionPolicies[member.id] || 'Opportunity Attack';
-                  const outOfReach = member.isHero && weaponRange === 'melee' && row === 'back' && hasEnemyFront;
-
+                const renderEnemyRect = (foe, shiftPx) => {
+                  const st = getHealthState(foe.hp ?? 20, foe.maxHp ?? 20);
+                  const isAlive = (foe.hp ?? 1) > 0;
+                  const isTarget = selectedTarget?.id === foe.id && isAlive;
+                  const liveCount = getLiveMobCount(foe);
+                  const isMob = (foe.maxCount || 1) > 1;
+                  const hasCond = conditions.some(c => c.targetId === foe.id);
+                  const isSlamming = turnPlayback.slamState?.actorId === foe.id;
+                  const isActiveTurn = turnPlayback.activeActorId === foe.id;
+                  const impactTone = turnPlayback.impactState?.targetId === foe.id ? turnPlayback.impactState.tone : null;
+                  const pulseTone = turnPlayback.pulseState?.actorId === foe.id ? turnPlayback.pulseState.tone : null;
+                  const rectStyle = isSlamming
+                    ? { transform: `translate(${turnPlayback.slamState.dx}px, ${turnPlayback.slamState.dy}px) scale(1.06)`, transition: 'transform 155ms cubic-bezier(0.32, 0, 0.2, 1)', zIndex: 40, position: 'relative' }
+                    : { transform: `translateY(${shiftPx}px)${isActiveTurn ? ' scale(1.04)' : ''}`, transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)', zIndex: isActiveTurn ? 30 : 1, position: 'relative' };
+                  const fxClass = impactTone === 'crit' ? 'rect-impact-crit' : impactTone === 'hit' ? 'rect-impact-hit' : impactTone === 'miss' ? 'rect-impact-miss' : pulseTone === 'heal' ? 'rect-pulse-heal' : pulseTone === 'buff' ? 'rect-pulse-buff' : isActiveTurn ? 'ring-1 ring-amber-400/80' : '';
                   return (
-                    <div key={member.id} className="p-2.5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-black text-slate-100">{member.name}</span>
-                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${row === 'front' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-sky-500/20 text-sky-300 border border-sky-500/40'}`}>
-                            {row} Row
+                    <button
+                      key={foe.id}
+                      ref={(el) => { if (el) formationRectRefs.current[foe.id] = el; else delete formationRectRefs.current[foe.id]; }}
+                      data-actor-id={foe.id}
+                      type="button"
+                      disabled={!isAlive || turnPlayback.active}
+                      onClick={() => selectTarget(foe)}
+                      style={rectStyle}
+                      className={`min-w-[82px] max-w-[148px] px-2 py-1 rounded border text-left transition flex flex-col gap-0.5 ${fxClass} ${
+                        !isAlive
+                          ? 'opacity-35 line-through border-stone-800 bg-stone-950/40 text-stone-500 cursor-default'
+                          : isTarget
+                            ? 'bg-amber-500/15 border-amber-400 text-amber-100 shadow-sm shadow-amber-500/15'
+                            : 'bg-stone-900/70 border-stone-700/80 text-stone-200 hover:border-amber-500/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[10px] font-semibold leading-tight">
+                        <span className="truncate flex items-center gap-1">
+                          {isTarget && <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />}
+                          {foe.name}
+                        </span>
+                        {isMob && isAlive && (
+                          <span className="px-1 rounded bg-rose-900/70 border border-rose-500/40 text-[9px] text-rose-200 shrink-0">
+                            ×{liveCount}
                           </span>
-                          {row === 'back' && <span className="text-[9px] text-emerald-300 font-bold">+2 Cover</span>}
-                        </div>
-                        <span className="text-[11px] font-bold text-emerald-300">HP {member.hp}/{member.maxHp}</span>
+                        )}
                       </div>
-                      <div className="w-full h-1.5 rounded-full bg-slate-950 overflow-hidden">
-                        <div className={`h-full transition-all ${hpPct > 50 ? 'bg-emerald-500' : hpPct > 25 ? 'bg-amber-500' : 'bg-rose-500'}`} style={{ width: `${hpPct}%` }} />
+                      <div className="flex items-center justify-between gap-1 text-[9px] leading-none">
+                        <span className={`italic ${st.tone}`}>{st.label}</span>
+                        {hasCond && <span className="w-1.5 h-1.5 rounded-full bg-violet-400" title="Afflicted" />}
                       </div>
+                    </button>
+                  );
+                };
 
-                      {/* 3-Slot Command Tabs */}
-                      <div className="grid grid-cols-3 gap-1 text-[10px]">
-                        {[
-                          { id: 'action', label: 'Action' },
-                          { id: 'tactics', label: 'Tactics (18)' },
-                          { id: 'setup', label: 'Row / React' }
-                        ].map(t => (
+                const movePartyUnitToRow = (unitId, unitName, targetRow) => {
+                  const curRow = partyRows[unitId] || (unitId === 'hero' ? 'front' : (richComps.find(c => c.id === unitId)?.archetype === 'Tank' ? 'front' : 'back'));
+                  if (curRow === targetRow) return;
+                  setPartyRows(prev => ({ ...prev, [unitId]: targetRow }));
+                  const note = targetRow === 'front'
+                    ? `${unitName} shifts forward to the line.`
+                    : `${unitName} slips back behind the front.`;
+                  showToast(note);
+                  setStorybookEntries(prev => [
+                    ...prev,
+                    { id: `pos-${Date.now()}-${unitId}`, round: roundNumber, isPosition: true, lines: [{ tone: 'dm', text: note }] }
+                  ]);
+                };
+
+                const findPartyUnitById = (uid) => partyUnits.find(x => x.id === uid) || null;
+
+                const onPartyDragStart = (e, u) => {
+                  setDragPartyId(u.id);
+                  if (e.dataTransfer) {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', u.id);
+                  }
+                };
+
+                const onPartyDragEnd = () => {
+                  setDragPartyId(null);
+                  setHoverRowZone(null);
+                };
+
+                const onRowDrop = (e, targetRow) => {
+                  e.preventDefault();
+                  const uid = (e.dataTransfer && e.dataTransfer.getData('text/plain')) || dragPartyId;
+                  const unit = findPartyUnitById(uid);
+                  if (unit) movePartyUnitToRow(unit.id, unit.name, targetRow);
+                  setDragPartyId(null);
+                  setHoverRowZone(null);
+                };
+
+                const onPartyPointerDown = (e, u) => {
+                  if (e.pointerType !== 'touch') return;
+                  setDragPartyId(u.id);
+                  const onMove = (mv) => {
+                    const el = typeof document !== 'undefined' && document.elementFromPoint(mv.clientX, mv.clientY);
+                    const zoneEl = el?.closest?.('[data-row-zone]');
+                    setHoverRowZone(zoneEl ? zoneEl.getAttribute('data-row-zone') : null);
+                  };
+                  const onUp = (up) => {
+                    const el = typeof document !== 'undefined' && document.elementFromPoint(up.clientX, up.clientY);
+                    const zoneEl = el?.closest?.('[data-row-zone]');
+                    const targetRow = zoneEl?.getAttribute('data-row-zone');
+                    if (targetRow === 'front' || targetRow === 'back') {
+                      movePartyUnitToRow(u.id, u.name, targetRow);
+                    }
+                    setDragPartyId(null);
+                    setHoverRowZone(null);
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                  };
+                  window.addEventListener('pointermove', onMove);
+                  window.addEventListener('pointerup', onUp);
+                };
+
+                const renderPartyRect = (u, shiftPx) => {
+                  const st = getHealthState(u.hp, u.maxHp);
+                  const isDragging = dragPartyId === u.id;
+                  const dragClass = isDragging ? 'opacity-60 scale-105 ring-1 ring-amber-400/80' : '';
+                  const isSlamming = turnPlayback.slamState?.actorId === u.id;
+                  const isActiveTurn = turnPlayback.activeActorId === u.id;
+                  const impactTone = turnPlayback.impactState?.targetId === u.id ? turnPlayback.impactState.tone : null;
+                  const pulseTone = turnPlayback.pulseState?.actorId === u.id ? turnPlayback.pulseState.tone : null;
+                  const partyRectStyle = isSlamming
+                    ? { transform: `translate(${turnPlayback.slamState.dx}px, ${turnPlayback.slamState.dy}px) scale(1.06)`, transition: 'transform 155ms cubic-bezier(0.32, 0, 0.2, 1)', zIndex: 40, position: 'relative' }
+                    : { transform: `translateY(${shiftPx}px)${isActiveTurn ? ' scale(1.04)' : ''}`, transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)', zIndex: isActiveTurn ? 30 : 1, position: 'relative' };
+                  const partyFxClass = impactTone === 'crit' ? 'rect-impact-crit' : impactTone === 'hit' ? 'rect-impact-hit' : impactTone === 'miss' ? 'rect-impact-miss' : pulseTone === 'heal' ? 'rect-pulse-heal' : pulseTone === 'buff' ? 'rect-pulse-buff' : isActiveTurn ? 'ring-1 ring-amber-400/80' : '';
+                  if (u.isHero) {
+                    return (
+                      <div
+                        key="hero"
+                        ref={(el) => { if (el) formationRectRefs.current.hero = el; else delete formationRectRefs.current.hero; }}
+                        data-actor-id="hero"
+                        draggable={!turnPlayback.active}
+                        data-party-id="hero"
+                        onDragStart={(e) => onPartyDragStart(e, u)}
+                        onDragEnd={onPartyDragEnd}
+                        onPointerDown={(e) => onPartyPointerDown(e, u)}
+                        style={partyRectStyle}
+                        className={`min-w-[106px] max-w-[175px] px-2 py-1 rounded border border-amber-500/55 bg-amber-950/25 flex flex-col gap-0.5 cursor-grab active:cursor-grabbing select-none transition ${dragClass} ${partyFxClass}`}
+                        title="Drag up/down between Front and Rear rows"
+                      >
+                        <div className="flex items-center justify-between gap-1.5 text-[10px] leading-tight">
+                          <span className="font-bold text-amber-200 truncate">⋮⋮ {u.name}</span>
                           <button
-                            key={t.id}
                             type="button"
-                            onClick={() => setCombatSubMenu(prev => ({ ...prev, [member.id]: t.id }))}
-                            className={`py-1 rounded-lg font-bold border ${menu === t.id ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-950 border-slate-800 text-slate-400'}`}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => { e.stopPropagation(); movePartyUnitToRow('hero', u.name, heroRow === 'front' ? 'back' : 'front'); }}
+                            className="px-1 rounded bg-stone-900/90 border border-amber-500/40 text-[8px] font-bold uppercase tracking-wider text-amber-200 hover:bg-amber-500/20 shrink-0"
+                            title="Tap or drag to shift Front / Back row"
                           >
-                            {t.label}
+                            {heroRow}
                           </button>
-                        ))}
-                      </div>
-
-                      {menu === 'action' && (
-                        <div className="flex items-center gap-1.5">
-                          <select
-                            value={cmd.action}
-                            onChange={e => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, action: e.target.value } }))}
-                            className="flex-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-[11px]"
-                          >
-                            {member.isHero && equippedWeapon && (
-                              <option value={`Weapon: ${equippedWeapon.name}`}>
-                                {equippedWeapon.name} ({equippedWeapon.dmg || '1d8'}{outOfReach ? ' • Out of 5ft' : ''})
-                              </option>
-                            )}
-                            <option value="Attack">Attack (Basic)</option>
-                            {member.isHero && char.charClass === 'Fighter' && (
-                              <option value="Second Wind">Second Wind (Bonus Heal)</option>
-                            )}
-                            {member.isHero && heroSpells.map(sp => (
-                              <option key={sp} value={`Spell: ${sp}`}>Spell: {sp}</option>
-                            ))}
-                            <option value="Dodge">Dodge (DIS incoming)</option>
-                            <option value="Heal">First Aid (Medicine)</option>
-                          </select>
-                          <select
-                            value={cmd.target}
-                            onChange={e => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, target: e.target.value } }))}
-                            className="w-28 px-1.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-[11px]"
-                          >
-                            {foes.length > 0 ? foes.map(f => (
-                              <option key={f.id} value={f.name}>{f.name}</option>
-                            )) : (
-                              <>
-                                <option value="Foe 1">Foe 1</option>
-                                <option value="Foe 2">Foe 2</option>
-                              </>
-                            )}
-                          </select>
                         </div>
-                      )}
-
-                      {menu === 'tactics' && (
-                        <select
-                          value={cmd.action}
-                          onChange={e => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, action: e.target.value } }))}
-                          className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-amber-500/40 text-[11px]"
+                        <div className="flex items-center justify-between gap-1.5 text-[9px] leading-none">
+                          <span className={`italic ${st.tone}`}>{st.label}</span>
+                          <span className="text-stone-400">{char.hp}/{char.maxHp}</span>
+                        </div>
+                      </div>
+                    );
+                  }
+                  const isSquad = u.comp?.unitType === 'allied_squad';
+                  const squadCount = isSquad ? getLiveMobCount(u.comp) : 1;
+                  const stance = (companionStances[u.id] || u.comp?.stance || 'Protect Hero').replace(' Hero', '').replace(' Resources', '');
+                  return (
+                    <div
+                      key={u.id}
+                      ref={(el) => { if (el) formationRectRefs.current[u.id] = el; else delete formationRectRefs.current[u.id]; }}
+                      data-actor-id={u.id}
+                      draggable={!turnPlayback.active}
+                      data-party-id={u.id}
+                      onDragStart={(e) => onPartyDragStart(e, u)}
+                      onDragEnd={onPartyDragEnd}
+                      onPointerDown={(e) => onPartyPointerDown(e, u)}
+                      style={partyRectStyle}
+                      className={`min-w-[104px] max-w-[180px] px-2 py-1 rounded border flex flex-col gap-0.5 cursor-grab active:cursor-grabbing select-none transition ${
+                        isSquad
+                          ? 'border-sky-500/50 bg-sky-950/30'
+                          : 'border-stone-700/80 bg-stone-900/75'
+                      } ${dragClass} ${partyFxClass}`}
+                      title="Drag up/down between Front and Rear rows"
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[10px] leading-tight">
+                        <span className={`font-semibold truncate flex items-center gap-1 ${isSquad ? 'text-sky-200' : 'text-stone-200'}`}>
+                          ⋮⋮ {u.name}
+                          {isSquad && (
+                            <span className="px-1 rounded bg-sky-900/80 border border-sky-400/40 text-[8px] text-sky-100 shrink-0">
+                              {squadCount > 0 ? `×${squadCount}` : 'Broken'}
+                            </span>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => { e.stopPropagation(); cycleCompStance(u.comp); }}
+                          className="px-1 rounded bg-amber-500/15 border border-amber-500/35 text-[8px] font-bold uppercase text-amber-200 hover:bg-amber-500/30 shrink-0"
+                          title="Tap to cycle AI companion stance"
                         >
-                          <option value="Skill: Shove / Pull | Athletics">Shove / Pull (Athletics {formatMod(getSkillMod('Athletics', member))})</option>
-                          <option value="Skill: Grapple / Pin | Athletics">Grapple / Pin (Athletics {formatMod(getSkillMod('Athletics', member))})</option>
-                          <option value="Skill: Tumble Shift | Acrobatics">Tumble Evade (Acrobatics {formatMod(getSkillMod('Acrobatics', member))})</option>
-                          <option value="Skill: Hide | Stealth">Hide — Back Row (Stealth {formatMod(getSkillMod('Stealth', member))})</option>
-                          <option value="Skill: Disarm | Sleight of Hand">Disarm / Steal (Sleight of Hand {formatMod(getSkillMod('Sleight of Hand', member))})</option>
-                          <option value="Skill: Taunt | Intimidation">Taunt (Intimidation {formatMod(getSkillMod('Intimidation', member))})</option>
-                          <option value="Skill: Feint | Deception">Feint (Deception {formatMod(getSkillMod('Deception', member))})</option>
-                          <option value="Skill: Command Companion | Animal Handling">Command Companion (Animal Handling {formatMod(getSkillMod('Animal Handling', member))})</option>
-                          <option value="Skill: Inspect Target | Perception">Inspect Target (Perception {formatMod(getSkillMod('Perception', member))})</option>
-                          <option value="Skill: Recall Lore | Arcana">Recall Lore (Arcana {formatMod(getSkillMod('Arcana', member))})</option>
-                          <option value="Skill: First Aid | Medicine">First Aid (Medicine {formatMod(getSkillMod('Medicine', member))})</option>
-                        </select>
-                      )}
-
-                      {menu === 'setup' && (
-                        <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                          {stance}
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between gap-1 text-[9px] leading-none">
+                        <span className={`italic ${st.tone}`}>{isSquad && squadCount <= 0 ? 'Broken' : st.label}</span>
+                        <div className="flex items-center gap-1.5">
+                          {isSquad && Array.isArray(u.comp?.members) && u.comp.members.length > 0 && (
+                            <button
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => { e.stopPropagation(); setShowSquadRoster(v => !v); }}
+                              className="text-[8px] uppercase text-sky-300 underline hover:text-sky-100"
+                              title="View or promote members into the Inner Circle"
+                            >
+                              Roster
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, shift: cmd.shift === 'Shift' ? 'Hold' : 'Shift' } }))}
-                            className={`px-2 py-1 rounded-lg border font-bold ${cmd.shift === 'Shift' ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-slate-950 border-slate-700 text-slate-300'}`}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => { e.stopPropagation(); movePartyUnitToRow(u.id, u.name, u.row === 'front' ? 'back' : 'front'); }}
+                            className="text-[8px] uppercase text-stone-400 hover:text-amber-200"
+                            title="Tap to shift Front / Rear row"
                           >
-                            {cmd.shift === 'Shift' ? 'Shift Row' : 'Hold Row'}
+                            {u.row}
                           </button>
-                          <select
-                            value={cmd.stance || 'Normal'}
-                            onChange={e => setPartyCommands(prev => ({ ...prev, [member.id]: { ...cmd, stance: e.target.value } }))}
-                            className="px-1.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[10px]"
-                          >
-                            <option value="Normal">Stance: Normal</option>
-                            <option value="GWM / SS (-5/+10)">GWM/SS (-5/+10)</option>
-                            <option value="Reckless Attack">Reckless (ADV)</option>
-                          </select>
-                          <select
-                            value={reaction}
-                            onChange={e => setReactionPolicies(prev => ({ ...prev, [member.id]: e.target.value }))}
-                            className="px-1.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[10px]"
-                          >
-                            <option value="Opportunity Attack">OA</option>
-                            <option value="Shield (+5 AC)">Shield</option>
-                            <option value="Sentinel">Sentinel</option>
-                            <option value="Uncanny Dodge">Uncanny Dodge</option>
-                            <option value="Counterspell">Counterspell</option>
-                          </select>
                         </div>
-                      )}
+                      </div>
                     </div>
                   );
-                })}
-              </div>
-            </div>
+                };
 
-            {/* Sticky Execute Action */}
-            <div className="max-w-2xl w-full mx-auto pt-3">
-              <button
-                type="button"
-                disabled={isSending}
-                onClick={executeWizardryRound}
-                className="w-full py-3 rounded-2xl bg-rose-500 hover:bg-rose-400 text-white font-black text-sm shadow-lg shadow-rose-500/25 disabled:opacity-50"
-              >
-                {isSending ? 'Resolving Round...' : '⚔️ Execute Full 5.5e Combat Round'}
-              </button>
-            </div>
+                return (
+                  <div className="space-y-1.5">
+                    {/* ENEMIES (Back shifted UP, Front shifted DOWN) */}
+                    {allFoes.length > 0 ? (
+                      <div className="space-y-1 pt-0.5 pb-1">
+                        {enemyBack.length > 0 && (
+                          <div className="flex flex-wrap items-center justify-center gap-1.5">
+                            <span className="text-[8px] uppercase tracking-widest text-stone-500 mr-0.5">Rear</span>
+                            {enemyBack.map(f => renderEnemyRect(f, -4))}
+                          </div>
+                        )}
+                        {enemyFront.length > 0 && (
+                          <div className="flex flex-wrap items-center justify-center gap-1.5">
+                            <span className="text-[8px] uppercase tracking-widest text-stone-500 mr-0.5">Front</span>
+                            {enemyFront.map(f => renderEnemyRect(f, 3))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="text-center text-[11px] italic text-amber-300 py-1">All foes vanquished.</div>
+                    )}
+
+                    {/* Center Ink Divider */}
+                    <div className="flex items-center gap-2">
+                      <span className="flex-1 h-px bg-amber-500/25" />
+                      <span className="text-[9px] text-amber-500/60 select-none">—</span>
+                      <span className="flex-1 h-px bg-amber-500/25" />
+                    </div>
+
+                    {/* PARTY Drop-Zone Bands (Drag Hero or Allies ↑ Front / ↓ Rear) */}
+                    <div className="space-y-1 pt-0.5 pb-1">
+                      <div
+                        data-row-zone="front"
+                        onDragOver={(e) => { e.preventDefault(); setHoverRowZone('front'); }}
+                        onDragLeave={() => setHoverRowZone(z => (z === 'front' ? null : z))}
+                        onDrop={(e) => onRowDrop(e, 'front')}
+                        className={`min-h-[38px] px-1.5 py-1 rounded border border-dashed flex flex-wrap items-center justify-center gap-1.5 transition ${
+                          hoverRowZone === 'front'
+                            ? 'border-amber-400/80 bg-amber-500/10'
+                            : dragPartyId
+                              ? 'border-stone-600/80 bg-stone-900/35'
+                              : 'border-transparent'
+                        }`}
+                      >
+                        <span className="text-[8px] uppercase tracking-widest text-stone-500 mr-0.5">
+                          {dragPartyId ? '↑ Front' : 'Front'}
+                        </span>
+                        {partyFront.length > 0
+                          ? partyFront.map(u => renderPartyRect(u, -3))
+                          : <span className="text-[9px] italic text-stone-500">Drop here to advance</span>}
+                      </div>
+                      <div
+                        data-row-zone="back"
+                        onDragOver={(e) => { e.preventDefault(); setHoverRowZone('back'); }}
+                        onDragLeave={() => setHoverRowZone(z => (z === 'back' ? null : z))}
+                        onDrop={(e) => onRowDrop(e, 'back')}
+                        className={`min-h-[38px] px-1.5 py-1 rounded border border-dashed flex flex-wrap items-center justify-center gap-1.5 transition ${
+                          hoverRowZone === 'back'
+                            ? 'border-amber-400/80 bg-amber-500/10'
+                            : dragPartyId
+                              ? 'border-stone-600/80 bg-stone-900/35'
+                              : 'border-transparent'
+                        }`}
+                      >
+                        <span className="text-[8px] uppercase tracking-widest text-stone-500 mr-0.5">
+                          {dragPartyId ? '↓ Rear' : 'Rear'}
+                        </span>
+                        {partyBack.length > 0
+                          ? partyBack.map(u => renderPartyRect(u, 4))
+                          : <span className="text-[9px] italic text-stone-500">Drop here to fall back</span>}
+                      </div>
+                    </div>
+
+                    {/* Allied Squad Roster Swap Drawer (promote any member to Inner Circle) */}
+                    {showSquadRoster && (() => {
+                      const squadObj = richComps.find(c => c.unitType === 'allied_squad');
+                      if (!squadObj || !Array.isArray(squadObj.members) || squadObj.members.length === 0) return null;
+                      const promoteMember = (member) => {
+                        const swapFn = (prevList) => {
+                          const sqIdx = prevList.findIndex(c => c.unitType === 'allied_squad');
+                          if (sqIdx < 0) return prevList;
+                          const inner = prevList.filter((_, i) => i !== sqIdx);
+                          const sq = prevList[sqIdx];
+                          const demoted = inner.length > 0 ? inner[inner.length - 1] : null;
+                          const nextInner = demoted ? [...inner.slice(0, -1), member] : [member];
+                          const nextMembers = sq.members
+                            .filter(m => (m.id || m.name) !== (member.id || member.name))
+                            .concat(demoted ? [demoted] : []);
+                          return [...nextInner, { ...sq, members: nextMembers }];
+                        };
+                        setCampaign(prev => ({ ...prev, companions: swapFn(prev.companions || []) }));
+                        showToast(`${member.name} steps into the Inner Circle!`);
+                      };
+                      return (
+                        <div className="mt-1 px-2.5 py-2 rounded-lg border border-sky-500/35 bg-stone-950/90 space-y-1.5">
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className="font-bold text-sky-200">{squadObj.name} Roster — tap to promote</span>
+                            <button type="button" onClick={() => setShowSquadRoster(false)} className="text-stone-400 hover:text-stone-200">Close</button>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {squadObj.members.map(m => (
+                              <button
+                                key={m.id || m.name}
+                                type="button"
+                                onClick={() => promoteMember(m)}
+                                className="px-2 py-0.5 rounded border border-sky-500/30 bg-sky-950/40 hover:bg-sky-800/50 text-[10px] text-sky-100 transition"
+                              >
+                                ↑ {m.name}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Compact Hero Resource Strip */}
+                    <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-[10px] text-stone-400">
+                      <div className="w-16 h-1 rounded-full bg-stone-800 overflow-hidden">
+                        <div className={`h-full transition-all ${heroHpPct > 50 ? 'bg-emerald-500/85' : heroHpPct > 25 ? 'bg-amber-500/85' : 'bg-rose-500/85'}`} style={{ width: `${heroHpPct}%` }} />
+                      </div>
+                      {isFighter && <span className="text-amber-300/90">Second Wind {secondWindLeft}</span>}
+                      {isFighter && heroLevel >= 2 && <span className="text-amber-200/90">Surge {actionSurgeLeft}</span>}
+                      {isBarbarian && (
+                        <span className={isRagingNow ? 'text-rose-300 font-semibold' : 'text-amber-300/90'}>
+                          {isRagingNow ? 'Raging' : `Rage ${rageLeft}`}
+                        </span>
+                      )}
+                      {totalSlotsMax > 0 && <span className="text-sky-300/90">Spells {totalSlotsLeft}/{totalSlotsMax}</span>}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Death Saves line (only if unconscious) */}
+              {char.hp <= 0 && (
+                <div className="text-[11px] text-rose-300 italic flex items-center gap-3 pt-0.5">
+                  <span>Clinging to life —</span>
+                  <span className="text-emerald-300">Steady: {'●'.repeat(deathSaves.success || 0)}{'○'.repeat(Math.max(0, 3 - (deathSaves.success || 0)))}</span>
+                  <span className="text-rose-400">Slipping: {'●'.repeat(deathSaves.fail || 0)}{'○'.repeat(Math.max(0, 3 - (deathSaves.fail || 0)))}</span>
+                </div>
+              )}
+            </section>
+
+            {/* Optional 12x12 Tactical Grid Drawer */}
+            {showBattleGridOverlay && (
+              <div className="shrink-0 max-w-xs w-full mx-auto px-4 pt-2">
+                <div className="p-2.5 rounded-xl bg-stone-950/95 border border-stone-700">
+                  <div className="flex items-center justify-between text-[10px] text-stone-300 mb-1.5">
+                    <span className="font-bold">12×12 Positions</span>
+                    <span>Move: {moveRemainingFt} ft</span>
+                  </div>
+                  <div className="grid grid-cols-12 gap-0.5 aspect-square">
+                    {Array.from({ length: MAP_SIZE * MAP_SIZE }).map((_, idx) => {
+                      const x = idx % MAP_SIZE;
+                      const y = Math.floor(idx / MAP_SIZE);
+                      const tok = mapTokens.find(t => t.x === x && t.y === y && (t.type !== 'enemy' || (t.hp ?? 1) > 0));
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => { if (!tok) tryMoveHeroTo(x, y); }}
+                          className={`rounded-[2px] text-[7px] font-black flex items-center justify-center border ${
+                            tok?.type === 'hero' ? 'bg-amber-400 text-stone-950 border-amber-200'
+                              : tok?.type === 'ally' ? 'bg-sky-600 text-white border-sky-300'
+                              : tok?.type === 'enemy' ? 'bg-rose-700 text-white border-rose-400'
+                              : 'bg-stone-900/60 border-stone-800 hover:bg-stone-800'
+                          }`}
+                        >
+                          {tok ? tok.label?.slice(0, 2) : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* SCROLLING CHAPTER COMBAT PROSE */}
+            <main className="flex-1 overflow-y-auto max-w-2xl w-full mx-auto px-5 py-4 space-y-4" style={{ ...serifFont, lineHeight: 1.75 }}>
+              {storybookEntries.length === 0 && latestAiMsg && (
+                <p className="text-[14px] italic text-stone-300/95 leading-relaxed">
+                  {renderStoryText(stripStoryTags(latestAiMsg.text))}
+                </p>
+              )}
+
+              {storybookEntries.map((entry) => (
+                <article key={entry.id} className="space-y-2">
+                  {entry.isVictory && (
+                    <div className="flex items-center gap-3 text-[10px] tracking-[0.22em] uppercase text-amber-300 pt-2">
+                      <span className="flex-1 h-px bg-amber-400/40" />
+                      <span>✦ Chapter Victory ✦</span>
+                      <span className="flex-1 h-px bg-amber-400/40" />
+                    </div>
+                  )}
+                  {!entry.isOpening && !entry.isVictory && !entry.isPosition && entry.round > 0 && (
+                    <div className="flex items-center gap-3 text-[10px] tracking-[0.2em] uppercase text-amber-500/70 pt-1">
+                      <span className="flex-1 h-px bg-amber-500/20" />
+                      <span>✦ Round {entry.round} ✦</span>
+                      <span className="flex-1 h-px bg-amber-500/20" />
+                    </div>
+                  )}
+                  <div className="space-y-1.5 text-[15px]">
+                    {entry.lines.map((ln, idx) => (
+                      <p
+                        key={idx}
+                        className={
+                          ln.tone === 'crit' ? 'text-amber-300 font-semibold'
+                            : ln.tone === 'defeat' ? 'text-rose-300 font-semibold'
+                            : ln.tone === 'heal' ? 'text-emerald-300'
+                            : ln.tone === 'miss' ? 'text-stone-400'
+                            : ln.tone === 'dm' ? 'text-stone-300/95 italic'
+                            : 'text-[#ede4d3]'
+                        }
+                      >
+                        {ln.text}
+                      </p>
+                    ))}
+                  </div>
+                </article>
+              ))}
+
+              {/* Latest AI DM narrative beat (real battles only) */}
+              {latestAiMsg && storybookEntries.length > 0 && (
+                <p className="text-[14px] italic text-stone-300/90 border-l-2 border-amber-500/35 pl-3">
+                  {renderStoryText(stripStoryTags(latestAiMsg.text))}
+                </p>
+              )}
+
+              <div ref={storybookEndRef} />
+            </main>
+
+            {/* CHOOSE-YOUR-OWN-ADVENTURE BOTTOM CHOICES */}
+            <footer className="shrink-0 max-w-2xl w-full mx-auto px-4 pt-2.5 pb-3 border-t border-amber-500/20 space-y-2" style={{ background: 'rgba(18, 15, 11, 0.96)' }}>
+              {/* Category Tabs */}
+              <div className="flex flex-wrap gap-1">
+                {[
+                  { id: 'strike', label: 'Strike' },
+                  { id: 'tactics', label: 'Tactics' },
+                  ...(hasSpells ? [{ id: 'spell', label: 'Cast Spell' }] : []),
+                  { id: 'defend', label: 'Hold Ground' },
+                  { id: 'item', label: 'Use Item' },
+                  { id: 'flee', label: 'Break Away' }
+                ].map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setBattleCat(tab.id)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition ${
+                      activeBattleCat === tab.id
+                        ? 'bg-amber-500/20 border-amber-400/70 text-amber-200'
+                        : 'bg-stone-900/70 border-stone-800 text-stone-400 hover:text-stone-200 hover:border-stone-600'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Gamebook Choice Rows */}
+              <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+                {choices.map((ch, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={isSending || turnPlayback.active || ch.disabled}
+                    onClick={ch.onClick}
+                    className="w-full text-left flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-stone-800 bg-stone-900/65 hover:bg-amber-500/10 hover:border-amber-400/50 text-[13px] text-[#ede4d3] transition disabled:opacity-45"
+                    style={serifFont}
+                  >
+                    <span className="truncate">
+                      <span className="text-amber-400 mr-1.5">›</span>
+                      {ch.label}
+                    </span>
+                    {ch.hint && (
+                      <span className="text-[10px] font-sans uppercase tracking-wider text-stone-400 shrink-0">
+                        {ch.hint}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </footer>
           </div>
         );
       })()}
