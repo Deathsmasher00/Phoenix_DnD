@@ -3675,6 +3675,44 @@ const saveLastCharTemplate = (builderState) => {
   } catch {}
 };
 
+const buildTemplateFromCharacter = (ch = null, baseTpl = null) => {
+  const base = baseTpl && typeof baseTpl === 'object' ? baseTpl : DEFAULT_BUILDER_STATE;
+  const saved = ch?.builderTemplate && typeof ch.builderTemplate === 'object' ? ch.builderTemplate : null;
+  const merged = {
+    ...DEFAULT_BUILDER_STATE,
+    ...base,
+    ...(saved || {})
+  };
+  if (ch && typeof ch === 'object') {
+    if (ch.name) merged.name = ch.name;
+    if (ch.ancestry) merged.ancestry = ch.ancestry;
+    if (ch.charClass) merged.charClass = ch.charClass;
+    if (typeof ch.fightingStyle === 'string' && ch.fightingStyle) merged.fightingStyle = ch.fightingStyle;
+    if (ch.background) merged.background = ch.background;
+    if (ch.alignment) merged.alignment = ch.alignment;
+    if (ch.appearance && !saved?.appearance) merged.appearance = ch.appearance;
+    if (ch.backstory && !saved?.backstory) merged.backstory = ch.backstory;
+    if (ch.hiddenOrigin) merged.hiddenOrigin = ch.hiddenOrigin;
+    if (ch.stats && !saved?.stats) merged.stats = { ...DEFAULT_BUILDER_STATE.stats, ...ch.stats };
+    if (Array.isArray(ch.feats) && ch.feats.length > 0 && !saved?.selectedFeats?.length) {
+      merged.selectedFeats = [...ch.feats];
+    }
+    if (Array.isArray(ch.cantrips) && ch.cantrips.length > 0 && !saved?.cantrips?.length) {
+      merged.cantrips = [...ch.cantrips];
+    }
+    if (Array.isArray(ch.spells) && ch.spells.length > 0 && !saved?.spells?.length) {
+      merged.spells = [...ch.spells];
+    }
+  }
+  merged.stats = { ...DEFAULT_BUILDER_STATE.stats, ...(merged.stats || {}) };
+  merged.starterItemIds = Array.isArray(merged.starterItemIds) ? [...merged.starterItemIds] : [...DEFAULT_BUILDER_STATE.starterItemIds];
+  merged.selectedFeats = Array.isArray(merged.selectedFeats) ? [...merged.selectedFeats] : [];
+  merged.cantrips = Array.isArray(merged.cantrips) ? [...merged.cantrips] : [];
+  merged.spells = Array.isArray(merged.spells) ? [...merged.spells] : [];
+  merged.rogueExpertise = Array.isArray(merged.rogueExpertise) ? [...merged.rogueExpertise] : [];
+  return merged;
+};
+
 const DEFAULT_PRESTIGE = {
   points: 0,
   runsCompleted: 0,
@@ -5694,6 +5732,7 @@ export default function App() {
         gold: 50 + bonusGold,
         stats,
         inventory: starterInventory,
+        builderTemplate: syncedBuilder,
         notes: ''
       },
       messages: [],
@@ -5708,12 +5747,20 @@ export default function App() {
       charClass: newCamp.character.charClass,
       level: newCamp.character.level,
       character: newCamp.character,
+      builderTemplate: syncedBuilder,
       activeCampaign: newCamp,
       inProgress: true,
       updatedAt: new Date().toISOString()
     };
 
     if (reusingHeroId) {
+      const oldEntry = roster.find(r => r.id === reusingHeroId);
+      if (oldEntry?.activeCampaign?.messages?.length > 0) {
+        setSaves(prev => [
+          { id: `save-${Date.now()}`, label: `${oldEntry.name} • ${oldEntry.activeCampaign.title}`, savedAt: new Date().toISOString(), campaign: oldEntry.activeCampaign },
+          ...prev
+        ]);
+      }
       setRoster(prev => prev.map(r => (r.id === reusingHeroId ? rosterEntry : r)));
       setReusingHeroId(null);
     } else {
@@ -5727,24 +5774,20 @@ export default function App() {
   };
 
   const openReuseHeroBuilder = (entry) => {
-    const ch = entry.character || {};
+    const ch = entry.character || entry.activeCampaign?.character || {};
+    const tplBase = entry.builderTemplate || loadLastCharTemplate(ch);
+    const fullTpl = buildTemplateFromCharacter(
+      { ...ch, name: ch.name || entry.name || '', ancestry: ch.ancestry || entry.ancestry || 'Human', charClass: ch.charClass || entry.charClass || 'Fighter' },
+      tplBase
+    );
     setReusingHeroId(entry.id);
-    setBuilder(prev => ({
-      ...prev,
-      name: ch.name || entry.name || '',
-      ancestry: ch.ancestry || entry.ancestry || 'Human',
-      charClass: ch.charClass || entry.charClass || 'Fighter',
-      background: ch.background || prev.background,
-      alignment: ch.alignment || prev.alignment,
-      appearance: ch.appearance || '',
-      backstory: ch.backstory || '',
-      fightingStyle: ch.fightingStyle || '',
-      selectedFeats: (ch.feats || []).slice(0, (ch.ancestry || entry.ancestry) === 'Human' ? 2 : 1)
-    }));
+    setBuilder(fullTpl);
+    setLockedHeroName(String(fullTpl.name || '').trim());
+    saveLastCharTemplate(fullTpl);
     setShowRosterModal(false);
     setSelectedRosterHero(null);
     setScreen('builder');
-    showToast(`Choose a new Series, Book & Gear for ${entry.name}.`);
+    showToast(`Loaded ${fullTpl.name || entry.name}’s full build! Pick a new Series & Book.`);
   };
 
   const handleStartNewAdventure = () => {
@@ -5760,6 +5803,10 @@ export default function App() {
     if (entry.activeCampaign) {
       setCampaign(entry.activeCampaign);
       setSelectedFeats(entry.activeCampaign.character?.feats || []);
+      const tpl = buildTemplateFromCharacter(entry.activeCampaign.character, entry.builderTemplate || loadLastCharTemplate(entry.activeCampaign.character));
+      saveLastCharTemplate(tpl);
+      setBuilder(tpl);
+      setLockedHeroName(String(tpl.name || '').trim());
     }
     setShowRosterModal(false);
     setSelectedRosterHero(null);
@@ -11416,7 +11463,14 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               </button>
               <button
                 type="button"
-                onClick={() => { setBookRewardBanner(null); setScreen('builder'); }}
+                onClick={() => {
+                  const nextTpl = buildTemplateFromCharacter(campaign?.character, loadLastCharTemplate(campaign?.character));
+                  saveLastCharTemplate(nextTpl);
+                  setBuilder(nextTpl);
+                  setLockedHeroName(String(nextTpl.name || '').trim());
+                  setBookRewardBanner(null);
+                  setScreen('builder');
+                }}
                 className="flex-1 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold text-xs"
               >
                 Next Book
