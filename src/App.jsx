@@ -5157,6 +5157,7 @@ export default function App() {
   const [confirmPrestige, setConfirmPrestige] = useState(false);
   const [confirmRewindMsgId, setConfirmRewindMsgId] = useState(null);
   const [bookRewardBanner, setBookRewardBanner] = useState(null);
+  const [victoryModal, setVictoryModal] = useState(null);
   const [showLevelUpModal, setShowLevelUpModal] = useState(false);
   const [levelUpHpMode, setLevelUpHpMode] = useState('avg');
   const [levelUpClass, setLevelUpClass] = useState('');
@@ -6524,33 +6525,74 @@ export default function App() {
 
     // Build optional Chapter Victory closing passage and play turns sequentially in initiative order
     let victoryEntry = null;
+    let pendingVictoryModal = null;
     if (result.battleEnded && result.victory) {
       const defeatedFoes = (result.mapTokens || []).filter(t => t.type === 'enemy');
       const rewards = computeEncounterRewards(defeatedFoes);
-      const lootLine = rewards.loot.length > 0 ? ` Among the fallen you claim: ${rewards.loot.join(', ')}.` : '';
+      const pBonus = summarizePrestigeBonuses(prestige, char);
+      const xpPct = pBonus.xpBonusPct || 0;
+      const totalXp = Math.round((rewards.xp || 0) * (1 + xpPct / 100));
+      const lootNames = Array.isArray(rewards.loot) ? rewards.loot.filter(Boolean) : [];
+      const lootLine = lootNames.length > 0 ? ` Among the fallen you claim: ${lootNames.join(', ')}.` : '';
+      const defeatedList = defeatedFoes.map(f => ({
+        name: f.name || f.label || 'Fallen Foe',
+        count: (f.unitType === 'mob' || f.unitType === 'swarm' || f.unitType === 'army') ? (f.maxCount || f.count || 1) : 1
+      }));
+      const lootItemsToAdd = lootNames.map((nm, idx) => ({
+        id: `loot-${Date.now()}-${idx}`,
+        name: nm,
+        category: 'Loot',
+        qty: 1,
+        equipped: false,
+        desc: 'Claimed from defeated foes after battle.'
+      }));
+      let compLevelUps = [];
+      setCampaign(prev => {
+        const compXpRes = totalXp > 0
+          ? applyCompanionXpToList(prev.companions || [], totalXp)
+          : { nextCompanions: prev.companions || [], levelUps: [] };
+        compLevelUps = compXpRes.levelUps || [];
+        const prevInv = Array.isArray(prev.character?.inventory) ? prev.character.inventory : [];
+        return {
+          ...prev,
+          character: {
+            ...prev.character,
+            xp: (prev.character.xp || 0) + totalXp,
+            gold: (prev.character.gold || 0) + (rewards.gold || 0),
+            inventory: lootItemsToAdd.length > 0 ? [...prevInv, ...lootItemsToAdd] : prevInv
+          },
+          companions: compXpRes.nextCompanions,
+          history: [
+            ...compLevelUps.map(u => `${u.name} reaches Level ${u.to}!`),
+            `Victory! Earned ${totalXp} XP and ${rewards.gold || 0} gold.${lootLine}`,
+            ...(prev.history || [])
+          ]
+        };
+      });
       victoryEntry = {
         id: `vic-${Date.now()}`,
         round: 0,
         isVictory: true,
         lines: [{
           tone: 'crit',
-          text: `Chapter Victory — silence settles over the field as the last foe falls. You earn ${rewards.xp} XP and ${rewards.gold} gold.${lootLine}`
+          text: `Chapter Victory — silence settles over the field as the last foe falls. You earn ${totalXp} XP and ${rewards.gold || 0} gold.${lootLine}`
         }]
       };
-      setCampaign(prev => ({
-        ...prev,
-        character: {
-          ...prev.character,
-          xp: (prev.character.xp || 0) + rewards.xp,
-          gold: (prev.character.gold || 0) + rewards.gold
-        },
-        history: [
-          `Victory! Earned ${rewards.xp} XP and ${rewards.gold} gold.${lootLine}`,
-          ...(prev.history || [])
-        ]
-      }));
+      pendingVictoryModal = {
+        xp: totalXp,
+        baseXp: rewards.xp || 0,
+        xpPct,
+        gold: rewards.gold || 0,
+        loot: lootNames,
+        defeated: defeatedList,
+        companionCount: (campaign.companions || []).length,
+        companionLevelUps: compLevelUps
+      };
     }
     await playTurnSequence(result.outcomes, roundNumber, victoryEntry);
+    if (pendingVictoryModal) {
+      setVictoryModal(pendingVictoryModal);
+    }
 
     setMapTokens(result.mapTokens);
     setPartyRows(result.partyRows);
@@ -11439,6 +11481,96 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             <p><strong>Grappling:</strong> Athletics vs Athletics/Acrobatics.</p>
             <p><strong>Falling:</strong> 1d6 bludgeoning per 10 ft (max 20d6).</p>
             <p><strong>Rests:</strong> Short (spend Hit Dice), Long (full HP &amp; slots).</p>
+          </div>
+        </div>
+      )}
+
+      {/* Storybook Battle Victory Screen Modal (independent of inBattle!) */}
+      {victoryModal && (
+        <div
+          data-testid="victory-modal"
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setVictoryModal(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-[#18110b] border border-amber-400/55 shadow-[0_0_50px_rgba(245,158,11,0.28)] p-5 space-y-4 text-center"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <div className="text-[10px] font-black uppercase tracking-[0.26em] text-amber-400/90">
+                Battle Concluded
+              </div>
+              <h3
+                className="text-3xl font-black bg-gradient-to-b from-[#fff5cc] via-[#fbbf24] to-[#ea580c] bg-clip-text text-transparent"
+                style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+              >
+                ✦ Victory! ✦
+              </h3>
+            </div>
+
+            {/* Defeated Foes */}
+            {Array.isArray(victoryModal.defeated) && victoryModal.defeated.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-amber-200/70">Defeated Foes</div>
+                <div className="flex flex-wrap justify-center gap-1.5">
+                  {victoryModal.defeated.map((f, idx) => (
+                    <span key={idx} className="px-2.5 py-1 rounded-full bg-rose-500/15 border border-rose-500/35 text-[11px] font-semibold text-rose-200">
+                      {f.name}{f.count > 1 ? ` ×${f.count}` : ''}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* XP & Gold Cards */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="p-3 rounded-2xl bg-slate-950/90 border border-amber-500/35">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">XP Earned</div>
+                <div className="text-xl font-black text-amber-300 mt-0.5">+{victoryModal.xp}</div>
+                {victoryModal.xpPct > 0 && (
+                  <div className="text-[9px] text-emerald-300 font-semibold mt-0.5">Incl. +{victoryModal.xpPct}% Prestige</div>
+                )}
+              </div>
+              <div className="p-3 rounded-2xl bg-slate-950/90 border border-amber-500/35">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Gold Found</div>
+                <div className="text-xl font-black text-yellow-300 mt-0.5">+{victoryModal.gold} gp</div>
+              </div>
+            </div>
+
+            {victoryModal.companionCount > 0 && (
+              <div className="text-[11px] text-emerald-300 font-medium">
+                Active companions also earned +{victoryModal.xp} XP!
+                {Array.isArray(victoryModal.companionLevelUps) && victoryModal.companionLevelUps.length > 0 && (
+                  <div className="mt-1 font-bold text-amber-200">
+                    {victoryModal.companionLevelUps.map(u => `${u.name} reached Level ${u.to}!`).join(' • ')}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Loot Claimed */}
+            <div className="p-3 rounded-2xl bg-slate-950/90 border border-stone-800 space-y-1.5 text-left">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90 text-center">Items &amp; Loot Claimed</div>
+              {Array.isArray(victoryModal.loot) && victoryModal.loot.length > 0 ? (
+                <div className="flex flex-wrap justify-center gap-1.5">
+                  {victoryModal.loot.map((item, idx) => (
+                    <span key={idx} className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 text-[11px] font-semibold text-amber-100">
+                      {item}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-500 italic text-center">No items found</div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setVictoryModal(null)}
+              className="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-orange-500 hover:brightness-105 text-[#1a1109] font-black text-sm shadow-[0_6px_22px_rgba(245,158,11,0.35)] transition cursor-pointer"
+            >
+              Continue Story
+            </button>
           </div>
         </div>
       )}
