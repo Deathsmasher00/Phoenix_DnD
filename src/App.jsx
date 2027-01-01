@@ -2333,7 +2333,26 @@ const parseStoryTags = (reply = '', options = {}) => {
 
     switch (tag) {
       case 'BATTLE_START':
+      case 'COMBAT_START':
+      case 'COMBAT':
         actions.battleStart = true;
+        if (payload) {
+          const parsed = payload
+            .split(/[,|;]/)
+            .map(s => s.replace(/^\s*\d+\s*[x×]\s*/i, '').trim())
+            .filter(Boolean);
+          if (parsed.length > 0) {
+            actions.battleEnemies = [...(actions.battleEnemies || []), ...parsed];
+          }
+        }
+        break;
+      case 'ENEMY':
+        if (payload) {
+          const parsed = payload.split(/[,|;]/).map(s => s.trim()).filter(Boolean);
+          if (parsed.length > 0) {
+            actions.battleEnemies = [...(actions.battleEnemies || []), ...parsed];
+          }
+        }
         break;
       case 'BATTLE_END':
         actions.battleEnd = true;
@@ -2479,12 +2498,111 @@ const parseStoryTags = (reply = '', options = {}) => {
   return { actions, warnings, cleanText };
 };
 
-const stripStoryTags = (text = '') =>
+const stripTacticalMapLeak = (text = '') =>
   String(text || '')
-    .replace(/\[(?:BATTLE_START|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(?:HP|XP|GOLD|MOVE|ITEM_ADD|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
+    .replace(/Tactical Map\s*\([^)]*\):\s*(?:-[^\n]*?\[(?:\d+\s*ft\s+from\s+[^\]]+)\]\s*)+/gi, '')
+    .replace(/Tactical Map\s*\([^)]*\):[^\n]*?(?=\n\n|[A-Z][a-z]+,\s+the\s|\bHow do you\b|\bWhat do you\b|$)/gi, '')
+    .replace(/\s*\[\d+\s*ft\s+from\s+[^\]]+\]/gi, '')
+    .replace(/\s+at\s*\(\d+\s*,\s*\d+\)/gi, '')
+    .replace(/\s*-\s*Cover\/Obstacle[^\n.;]*/gi, '');
+
+const stripStoryTags = (text = '') =>
+  stripTacticalMapLeak(String(text || ''))
+    .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
+    .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|ENEMY|HP|XP|GOLD|MOVE|ITEM_ADD|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+
+const isGenericFoeName = (name = '') => {
+  const s = String(name || '').trim();
+  if (!s) return true;
+  return /^(?:foe|enemy|creature|monster|opponent|attacker|target)(?:\s*\d+)?$/i.test(s);
+};
+
+const singularizeCreature = (phrase = '') => {
+  const p = String(phrase || '').trim();
+  if (!p) return '';
+  if (/\bwolves$/i.test(p)) return p.replace(/wolves$/i, 'wolf');
+  if (/\bdwarves$/i.test(p)) return p.replace(/dwarves$/i, 'dwarf');
+  if (/\belves$/i.test(p)) return p.replace(/elves$/i, 'elf');
+  if (/\bthieves$/i.test(p)) return p.replace(/thieves$/i, 'thief');
+  if (/\bmen$/i.test(p) && !/\bomen$/i.test(p)) return p.replace(/men$/i, 'man');
+  if (/(?:s|sh|ch|x|z)es$/i.test(p) && !/\b(?:wolves|elves|dwarves)$/i.test(p)) {
+    return p.replace(/es$/i, '');
+  }
+  if (/s$/i.test(p) && !/(?:ss|us|is|os)$/i.test(p)) {
+    return p.slice(0, -1);
+  }
+  return p;
+};
+
+const toTitleCaseCreature = (phrase = '') =>
+  singularizeCreature(phrase)
+    .replace(/[-_]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(' ');
+
+const CREATURE_KEYWORDS_RE = /\b(hill trolls?|stone trolls?|cave trolls?|mountain trolls?|snow trolls?|forest trolls?|trolls?|giant spiders?|acromantulas?|spiders?|dire wolves|dire wolf|wargs?|wolves|wolf|uruk-hai|uruks?|orcs?|hobgoblins?|goblins?|ringwraiths?|nazg[uû]l|white walkers?|death eaters?|dark wizards?|dementors?|bandits?|brigands?|raiders?|sellswords?|skeletons?|ghouls?|wraiths?|zombies?|dragons?|wyrms?|basilisks?|vampires?|stone golems?|golems?|fire elementals?|elementals?|dire bears?|cave bears?|bears?|boars?|assassins?|cultists?|peacekeepers?|muttations?|tributes?|smugglers?|ogres?|giants?|vipers?|snakes?|bats?|hounds?|rats?)\b/gi;
+
+const extractEnemyNamesFromText = (prose = '', fallbackCount = 2) => {
+  const clean = stripTacticalMapLeak(String(prose || ''));
+  const wordCounts = { one: 1, a: 1, an: 1, two: 2, pair: 2, three: 3, four: 4, five: 5 };
+  const matches = [];
+  let m;
+  CREATURE_KEYWORDS_RE.lastIndex = 0;
+  while ((m = CREATURE_KEYWORDS_RE.exec(clean)) !== null) {
+    const rawWord = m[1];
+    const startIdx = m.index;
+    const before = clean.slice(Math.max(0, startIdx - 18), startIdx).toLowerCase();
+    const isPlural = /s$/i.test(rawWord) && !/(?:ss|us|is|os)$/i.test(rawWord) || /wolves$/i.test(rawWord);
+    const numWordMatch = before.match(/\b(one|two|three|four|five|pair|a|an|\d+)\s+(?:of\s+)?$/i);
+    let hintCount = 0;
+    if (numWordMatch) {
+      const tok = numWordMatch[1].toLowerCase();
+      hintCount = /^\d+$/.test(tok) ? Math.min(6, Math.max(1, parseInt(tok, 10))) : (wordCounts[tok] || 1);
+    }
+    const baseName = toTitleCaseCreature(rawWord);
+    matches.push({ baseName, isPlural, hintCount, len: baseName.length });
+  }
+  if (matches.length === 0) return [];
+  // Prefer longest/most specific phrase (e.g. "Hill Troll" over "Troll")
+  const primary = [...matches].sort((a, b) => (b.len - a.len) || (b.hintCount - a.hintCount))[0];
+  const targetCount = primary.hintCount > 0
+    ? primary.hintCount
+    : (primary.isPlural ? Math.max(2, fallbackCount) : 1);
+  return Array.from({ length: Math.min(6, targetCount) }, () => primary.baseName);
+};
+
+const applySmartEnemyNumbering = (names = []) => {
+  const baseNames = names.map(n => String(n || '').replace(/\s+\d+$/, '').trim()).filter(Boolean);
+  const counts = {};
+  baseNames.forEach(b => { counts[b.toLowerCase()] = (counts[b.toLowerCase()] || 0) + 1; });
+  const seen = {};
+  return baseNames.map(b => {
+    const k = b.toLowerCase();
+    if (counts[k] <= 1) return b;
+    seen[k] = (seen[k] || 0) + 1;
+    return `${b} ${seen[k]}`;
+  });
+};
+
+const resolveBattleEnemyNames = ({ taggedNames = [], prose = '', existingEnemies = [] } = {}) => {
+  const cleanTagged = (taggedNames || []).map(s => String(s || '').trim()).filter(s => !isGenericFoeName(s));
+  if (cleanTagged.length > 0) return applySmartEnemyNumbering(cleanTagged);
+
+  const fallbackCount = existingEnemies.length > 0 ? existingEnemies.length : 2;
+  const fromProse = extractEnemyNamesFromText(prose, fallbackCount);
+  if (fromProse.length > 0) return applySmartEnemyNumbering(fromProse);
+
+  const cleanExisting = (existingEnemies || [])
+    .map(e => (typeof e === 'object' ? e?.name : e))
+    .filter(s => !isGenericFoeName(s));
+  if (cleanExisting.length > 0) return applySmartEnemyNumbering(cleanExisting);
+
+  return applySmartEnemyNumbering(Array.from({ length: Math.max(1, fallbackCount) }, () => 'Raider'));
+};
 
 // ============================================================
 // DATABASES: XP, ABILITIES, ANCESTRIES, 12 CLASSES + SUBCLASSES
@@ -4271,10 +4389,10 @@ const FEAT_STAT_BONUSES = {
 };
 
 const stripHiddenTags = (text = '') =>
-  String(text)
+  stripTacticalMapLeak(String(text))
     .replace(/\[(HP|XP|GOLD|PET_HP):\s*[+-]?\d+\]/gi, '')
-    .replace(/\[(BATTLE_START|BATTLE_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(PET_ADD|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|LOCATION|MOVE):[^\]]+\]/gi, '')
+    .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
+    .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|ENEMY|PET_ADD|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|LOCATION|MOVE):[^\]]+\]/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -5212,8 +5330,8 @@ export default function App() {
   const [mapTokens, setMapTokens] = useState([
     { id: 'hero', label: 'H', name: 'Hero', type: 'hero', x: 2, y: 8 },
     { id: 'ally1', label: 'A', name: 'Guide', type: 'ally', x: 3, y: 8 },
-    { id: 'foe1', label: 'E1', name: 'Foe 1', type: 'enemy', x: 6, y: 3 },
-    { id: 'foe2', label: 'E2', name: 'Foe 2', type: 'enemy', x: 3, y: 2 },
+    { id: 'foe1', label: 'R1', name: 'Raider 1', type: 'enemy', x: 6, y: 3 },
+    { id: 'foe2', label: 'R2', name: 'Raider 2', type: 'enemy', x: 3, y: 2 },
     { id: 'rock1', label: '🪨', name: 'Cover/Obstacle', type: 'terrain', x: 4, y: 5 }
   ]);
   const [achCategory, setAchCategory] = useState('All');
@@ -6761,14 +6879,7 @@ export default function App() {
   const buildSystemPrompt = () => {
     const gearNames = char.inventory.map(i => `${i.name}${i.equipped ? ` (equipped${i.slot ? ` in ${i.slot}` : ''})` : ''}`).join(', ');
     const compNames = companions.map(c => (typeof c === 'object' ? `${c.name} (${c.hp}/${c.maxHp} HP)` : c)).join(', ');
-    const heroTok = mapTokens.find(t => t.id === 'hero') || { x: 1, y: 4 };
-    const mapSummary = mapTokens
-      .filter(t => t.id !== 'hero')
-      .map(t => {
-        const distFt = Math.max(Math.abs(t.x - heroTok.x), Math.abs(t.y - heroTok.y)) * 5;
-        return `${t.name} at (${t.x + 1},${t.y + 1}) [${distFt} ft from ${char.name}]`;
-      })
-      .join('; ');
+
     const activeFeatNames = (char.feats || selectedFeats || [])
       .map(id => {
         const f = FEATS_DB.find(x => x.id === id);
@@ -6812,11 +6923,10 @@ ${buildActivePerksContext(char, FEATS_DB, selectedFeats)}${(() => {
 - SECRET HIDDEN ORIGIN: ${char.hiddenOrigin || 'Story Traveler'} (Keep this strictly SECRET from NPCs and characters in the story! They do not know the hero came from outside the book.)
 ${char.appearance ? `- Appearance: ${char.appearance}\n` : ''}${char.backstory ? `- Backstory/Origin: ${char.backstory}\n` : ''}- HP: ${char.hp}/${char.maxHp}${tempHp > 0 ? ` (+${tempHp} Temp HP)` : ''} | AC: ${calculateAC()} | Gold: ${char.gold} gp | XP: ${char.xp}
 - Equipped & Carried Gear: ${gearNames || 'None'}
-- Tactical Map (${mapMode === 'battle' ? 'Zoomed Battle Grid, 5ft/sq' : 'World Overview'}): ${char.name} at (${heroTok.x + 1},${heroTok.y + 1}); ${mapSummary}
 ${currentPack.gearMask ? `WORLD-FITTING GEAR MASKING RULE:\n- ${currentPack.gearMask}\n` : ''}Keep responses vivid, concise (2-3 paragraphs), and end with a clear prompt or dice check request.${petLine}${loreBlock}
 PACING (TOKEN-SAVER): Resolve minor actions smoothly in one punchy beat instead of dragging out small back-and-forths, and offer 2-3 clear choices when appropriate.
 COMBAT NARRATION RULE (HIDDEN ROLLS — CLIENT-RESOLVED):
-- When a fight starts or an ambush occurs, include [BATTLE_START] in your reply (you may name any custom human, beast, or creature from the active novel—the client engine automatically templates it).
+- When a fight starts or an ambush occurs, include [BATTLE_START: Real Creature Names] in your reply (e.g., [BATTLE_START: Hill Troll, Hill Troll] or [BATTLE_START: Orc, Orc, Goblin]) — ALWAYS use the real creature/enemy names, NEVER generic "Foe", "Foe 1", "Enemy", or "Creature". Never output map coordinates, grid positions, or "[X ft from ...]" text anywhere in your narration.
 - All combat resolution (attacks, damage, AI companions, enemy turns, conditions, and death saves) happens deterministically on the client.
 - When you receive a [Combat Round ... — Narrate Outcomes Only] message, write 2–3 punchy, vivid story sentences describing ONLY the verified outcomes provided.
 - STRICT RULE: NEVER mention dice, die rolls, d20 results, modifiers, saving throws, difficulty numbers, or AC values anywhere in your narration.
@@ -6964,6 +7074,30 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       }
 
       if (parsedActions.battleStart) {
+        const currentEnemies = mapTokens.filter(t => t.type === 'enemy');
+        const resolvedNames = resolveBattleEnemyNames({
+          taggedNames: parsedActions.battleEnemies,
+          prose: reply,
+          existingEnemies: currentEnemies
+        });
+        setMapTokens(prev => {
+          const nonEnemies = prev.filter(t => t.type !== 'enemy');
+          const oldEnemies = prev.filter(t => t.type === 'enemy');
+          const nextEnemies = resolvedNames.map((nm, idx) => {
+            const base = oldEnemies[idx] || {};
+            const shortLbl = `${nm.charAt(0).toUpperCase()}${idx + 1}`;
+            return {
+              ...base,
+              id: base.id || `enemy-${idx + 1}`,
+              label: shortLbl,
+              name: nm,
+              type: 'enemy',
+              x: typeof base.x === 'number' ? base.x : (6 - (idx % 3)),
+              y: typeof base.y === 'number' ? base.y : (2 + Math.floor(idx / 3))
+            };
+          });
+          return [...nonEnemies, ...nextEnemies];
+        });
         setInBattle(true);
         setBattleModalMinimized(false);
         setMapMode('battle');
