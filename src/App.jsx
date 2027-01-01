@@ -5066,6 +5066,7 @@ export default function App() {
   const [showPrestigeModal, setShowPrestigeModal] = useState(false);
   const [prestigeCat, setPrestigeCat] = useState('All');
   const [confirmPrestige, setConfirmPrestige] = useState(false);
+  const [confirmRewindMsgId, setConfirmRewindMsgId] = useState(null);
   const [bookRewardBanner, setBookRewardBanner] = useState(null);
   const [showLevelUpModal, setShowLevelUpModal] = useState(false);
   const [levelUpHpMode, setLevelUpHpMode] = useState('avg');
@@ -5920,23 +5921,102 @@ export default function App() {
     showToast('Message updated.');
   };
 
+  const MAX_TURN_SNAPSHOTS = 25;
+  const cloneSnapshotVal = (val) => {
+    try { return JSON.parse(JSON.stringify(val)); } catch { return val; }
+  };
+  const pruneMessageSnapshots = (msgs = [], maxKeep = MAX_TURN_SNAPSHOTS) => {
+    let seen = 0;
+    const out = [...msgs];
+    for (let i = out.length - 1; i >= 0; i--) {
+      if (out[i]?.snapshot) {
+        seen += 1;
+        if (seen > maxKeep) {
+          const { snapshot: _drop, ...rest } = out[i];
+          out[i] = rest;
+        }
+      }
+    }
+    return out;
+  };
+  const buildTurnSnapshot = (campObj) => cloneSnapshotVal({
+    character: campObj?.character || null,
+    companions: campObj?.companions || [],
+    chapterIndex: campObj?.chapterIndex || 0,
+    history: (campObj?.history || []).slice(0, 40),
+    bookCompleted: Boolean(campObj?.bookCompleted),
+    bookRewardClaimed: Boolean(campObj?.bookRewardClaimed),
+    bookRewardAmount: campObj?.bookRewardAmount || 0,
+    selectedFeats,
+    skillRanks,
+    spellSlots,
+    combatResources,
+    conditions,
+    deathSaves,
+    tempHp,
+    inBattle,
+    partyRows,
+    mapTokens
+  });
+
   const rewindToMessage = (msgId) => {
-    setCampaign(prev => {
-      const idx = prev.messages.findIndex(m => m.id === msgId);
-      if (idx < 0) return prev;
-      return { ...prev, messages: prev.messages.slice(0, idx + 1) };
-    });
-    showToast('Rewound story to this turn.');
+    if (isSending) {
+      showToast('Wait for the current AI reply to finish before rewinding.');
+      return;
+    }
+    const msgs = campaign.messages || [];
+    const idx = msgs.findIndex(m => m.id === msgId);
+    if (idx < 0) return;
+    const targetMsg = msgs[idx];
+    const snap = targetMsg?.snapshot || null;
+    setConfirmRewindMsgId(null);
+
+    if (snap) {
+      setCampaign(prev => ({
+        ...prev,
+        character: snap.character ? cloneSnapshotVal(snap.character) : prev.character,
+        companions: Array.isArray(snap.companions) ? cloneSnapshotVal(snap.companions) : prev.companions,
+        chapterIndex: typeof snap.chapterIndex === 'number' ? snap.chapterIndex : prev.chapterIndex,
+        history: Array.isArray(snap.history) ? cloneSnapshotVal(snap.history) : prev.history,
+        bookCompleted: Boolean(snap.bookCompleted),
+        bookRewardClaimed: Boolean(snap.bookRewardClaimed),
+        bookRewardAmount: snap.bookRewardAmount || 0,
+        messages: prev.messages.slice(0, idx + 1),
+        updatedAt: new Date().toISOString()
+      }));
+      if (Array.isArray(snap.selectedFeats)) setSelectedFeats(cloneSnapshotVal(snap.selectedFeats));
+      if (snap.skillRanks) setSkillRanks(cloneSnapshotVal(snap.skillRanks));
+      if (snap.spellSlots) setSpellSlots(cloneSnapshotVal(snap.spellSlots));
+      if (snap.combatResources) setCombatResources(cloneSnapshotVal(snap.combatResources));
+      if (Array.isArray(snap.conditions)) setConditions(cloneSnapshotVal(snap.conditions));
+      if (snap.deathSaves) setDeathSaves(cloneSnapshotVal(snap.deathSaves));
+      if (typeof snap.tempHp === 'number') setTempHp(snap.tempHp);
+      if (typeof snap.inBattle === 'boolean') setInBattle(snap.inBattle);
+      if (snap.partyRows) setPartyRows(cloneSnapshotVal(snap.partyRows));
+      if (Array.isArray(snap.mapTokens)) setMapTokens(cloneSnapshotVal(snap.mapTokens));
+      showToast('Rewound story & stats to this turn.');
+    } else {
+      setCampaign(prev => ({
+        ...prev,
+        messages: prev.messages.slice(0, idx + 1),
+        updatedAt: new Date().toISOString()
+      }));
+      showToast('Rewound messages (no stat snapshot saved for this earlier turn).');
+    }
   };
 
   const retryLastTurn = () => {
+    if (isSending) return;
     const msgs = campaign.messages || [];
     const lastUserIdx = [...msgs].reverse().findIndex(m => m.role === 'user');
-    if (lastUserIdx < 0) return;
+    if (lastUserIdx < 0) {
+      showToast('Nothing to retry yet.');
+      return;
+    }
     const realIdx = msgs.length - 1 - lastUserIdx;
-    const lastUserText = msgs[realIdx].text;
-    setCampaign(prev => ({ ...prev, messages: prev.messages.slice(0, realIdx) }));
-    sendStoryMessage(lastUserText);
+    const lastUserMsg = msgs[realIdx];
+    const cleanBase = msgs.slice(0, realIdx);
+    sendStoryMessage(lastUserMsg.text, { baseMessagesOverride: cleanBase, rawUserMessage: true });
   };
   const openQuickEdit = () => {
     setQuickEditState({
@@ -6473,7 +6553,8 @@ STRICT BOOK CANON & POV SHIFTING:
 UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${char.name}'s class (${char.charClass}), ancestry (${char.ancestry}), backstory, and past choices—introduce fresh encounters, personal dialogue, and dynamic side-moments while still keeping the novel's core canonical plot, locations, and major outcomes faithful.`;
   };
 
-  const sendStoryMessage = async (overrideText) => {
+  const sendStoryMessage = async (overrideText, options = {}) => {
+    const { baseMessagesOverride = null, rawUserMessage = false } = options || {};
     const rawText = (overrideText ?? inputText).trim();
     if (!rawText || isSending) return;
     autoMoveHeroFromText(rawText);
@@ -6485,9 +6566,11 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         : inputMode === 'story'
           ? `[Story] ${rawText}`
           : rawText;
-    const text = rawText.startsWith('[Dice Roll') ? rawText : `${speakerPrefix}${modeFormatted}`;
-    const userMsg = { id: `u-${Date.now()}`, role: 'user', text };
-    const updatedMsgs = [...campaign.messages, userMsg];
+    const text = (rawUserMessage || rawText.startsWith('[Dice Roll')) ? rawText : `${speakerPrefix}${modeFormatted}`;
+    const preTurnSnap = buildTurnSnapshot(campaign);
+    const userMsg = { id: `u-${Date.now()}`, role: 'user', text, snapshot: preTurnSnap };
+    const baseMsgs = Array.isArray(baseMessagesOverride) ? baseMessagesOverride : (campaign.messages || []);
+    const updatedMsgs = pruneMessageSnapshots([...baseMsgs, userMsg]);
     setCampaign(prev => ({ ...prev, messages: updatedMsgs, updatedAt: new Date().toISOString() }));
     if (overrideText === undefined) setInputText('');
     setIsSending(true);
@@ -6576,7 +6659,10 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
       setCampaign(prev => ({
         ...prev,
-        messages: [...prev.messages, { id: `a-${Date.now()}`, role: 'assistant', text: reply }],
+        messages: pruneMessageSnapshots([
+          ...prev.messages,
+          { id: `a-${Date.now()}`, role: 'assistant', text: reply, snapshot: buildTurnSnapshot(prev) }
+        ]),
         updatedAt: new Date().toISOString()
       }));
 
@@ -9219,30 +9305,52 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     >
                       Edit
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => rewindToMessage(m.id)}
-                      className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-slate-300"
-                    >
-                      Rewind
-                    </button>
+                    {confirmRewindMsgId === m.id ? (
+                      <span className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={isSending}
+                          onClick={() => rewindToMessage(m.id)}
+                          className="px-2 py-0.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-[10px] font-bold text-white"
+                        >
+                          Confirm Rewind
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRewindMsgId(null)}
+                          className="px-1.5 py-0.5 rounded-lg bg-slate-950 border border-slate-700 text-[10px] font-bold text-slate-300"
+                        >
+                          Cancel
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isSending}
+                        onClick={() => setConfirmRewindMsgId(m.id)}
+                        className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 disabled:opacity-50 border border-slate-700 text-[10px] font-bold text-slate-300"
+                      >
+                        Rewind
+                      </button>
+                    )}
+                    {(m.role === 'assistant' || m.id === campaign.messages[campaign.messages.length - 1]?.id) && (
+                      <button
+                        type="button"
+                        disabled={isSending}
+                        onClick={retryLastTurn}
+                        className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 disabled:opacity-50 border border-slate-700 text-[10px] font-bold text-emerald-300"
+                      >
+                        {isSending ? 'Retrying...' : 'Retry'}
+                      </button>
+                    )}
                     {m.role === 'assistant' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={retryLastTurn}
-                          className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-emerald-300"
-                        >
-                          Retry
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => readAloud(m.text)}
-                          className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-amber-300 flex items-center gap-1"
-                        >
-                          <Volume2 className="w-3 h-3" /> {isSpeaking ? 'Speaking...' : 'Read'}
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        onClick={() => readAloud(m.text)}
+                        className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-amber-300 flex items-center gap-1"
+                      >
+                        <Volume2 className="w-3 h-3" /> {isSpeaking ? 'Speaking...' : 'Read'}
+                      </button>
                     )}
                   </div>
                 </div>
