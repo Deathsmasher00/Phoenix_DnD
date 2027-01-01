@@ -2700,7 +2700,7 @@ const WORLD_PACKS = {
 
 const BOOK_OVERRIDES = {
   'The Hobbit': {
-    guide: 'Gandalf & Thorin Oakenshield',
+    guide: 'Gandalf, Thorin Oakenshield & Bilbo Baggins',
     starter: 'Lantern light glows warmly inside Bag End as Bilbo Baggins nervously sets out tea for an unexpected crowd of Dwarves. Gandalf taps his pipe against the mantle while Thorin Oakenshield unfurls an ancient map of the Lonely Mountain before you.'
   }
 };
@@ -2770,6 +2770,184 @@ const BOOK_CHAPTERS = {
     'Ch. 4: The Turning Point',
     'Ch. 5: The Climax'
   ]
+};
+
+const BOOK_CHAPTERS_BY_TITLE = {
+  'The Hobbit': [
+    'Ch. 1: The Shire & Bag End',
+    'Ch. 2: Trollshaws',
+    'Ch. 3: Rivendell',
+    'Ch. 4: Goblin-town & Misty Mountains',
+    'Ch. 5: Mirkwood & Elvenking’s Halls',
+    'Ch. 6: Lake-town',
+    'Ch. 7: Erebor & The Lonely Mountain'
+  ]
+};
+
+const getBookGuideNames = (worldId, bookTitle) => {
+  const meta = getBookMeta(worldId, bookTitle);
+  return String(meta.guide || 'Guide')
+    .split(/,|&|\band\b/i)
+    .map(s => s.trim())
+    .filter(Boolean);
+};
+
+const getChaptersForCampaign = (camp) => {
+  if (!camp) return BOOK_CHAPTERS.lotr;
+  const title = camp.title || camp.customBookTitle || '';
+  if (BOOK_CHAPTERS_BY_TITLE[title]) return BOOK_CHAPTERS_BY_TITLE[title];
+  return BOOK_CHAPTERS[camp.worldId] || BOOK_CHAPTERS.lotr;
+};
+
+const formatNameList = (names) => {
+  const clean = (names || []).map(n => String(n || '').trim()).filter(Boolean);
+  if (clean.length === 0) return 'no companions yet';
+  if (clean.length === 1) return clean[0];
+  if (clean.length === 2) return `${clean[0]} & ${clean[1]}`;
+  return `${clean.slice(0, -1).join(', ')}, and ${clean[clean.length - 1]}`;
+};
+
+const WORLD_ATLAS_DATA = {
+  lotr: {
+    title: 'Middle-earth',
+    subtitle: 'Eriador, Rhovanion & the Misty Mountains',
+    seaLabel: 'Belegaer (Great Sea)',
+    landPaths: [
+      'M 22,55 C 35,32 82,22 145,28 C 210,18 282,24 345,35 C 382,42 396,82 388,136 C 378,186 342,216 286,218 C 236,220 198,204 166,212 C 118,224 62,214 34,186 C 14,162 12,92 22,55 Z'
+    ],
+    mountains: [
+      { x: 185, y: 66 }, { x: 196, y: 52 }, { x: 205, y: 74 }, { x: 194, y: 92 },
+      { x: 198, y: 112 }, { x: 192, y: 132 }, { x: 206, y: 148 },
+      { x: 280, y: 162 }, { x: 294, y: 154 }, { x: 308, y: 166 },
+      { x: 332, y: 58 }
+    ],
+    forests: [
+      { x: 256, y: 88, r: 16 }, { x: 274, y: 96, r: 14 }, { x: 266, y: 112, r: 12 },
+      { x: 222, y: 128, r: 11 }, { x: 116, y: 84, r: 10 }
+    ],
+    rivers: [
+      'M 232,48 Q 222,95 236,142 Q 252,182 268,214',
+      'M 94,76 Q 108,118 82,162',
+      'M 328,72 Q 320,104 316,136'
+    ],
+    hobbitNodes: [
+      { x: 74, y: 92, label: 'The Shire', note: 'Rolling green hills of Hobbiton and Bag End, where the unexpected party begins.' },
+      { x: 126, y: 86, label: 'Trollshaws', note: 'Rain-soaked pinewoods east of the Hoarwell haunted by three stone-bound trolls.' },
+      { x: 170, y: 78, label: 'Rivendell', note: 'Elrond’s hidden valley refuge tucked beneath the western eaves of the Misty Mountains.' },
+      { x: 204, y: 84, label: 'Goblin-town', note: 'Deep caverns beneath the High Pass, swarming with goblins—and Gollum’s dark lake below.' },
+      { x: 268, y: 96, label: 'Mirkwood', note: 'Ancient shadowed forest of giant spiders, winding paths, and Thranduil’s Elven halls.' },
+      { x: 316, y: 102, label: 'Lake-town', note: 'Timbered stilt-town of Esgaroth resting upon the chilly waters of the Long Lake.' },
+      { x: 336, y: 66, label: 'Erebor', note: 'The Lonely Mountain, ancient Dwarf-kingdom beneath the shadow of Smaug the Terrible.' }
+    ],
+    nodes: [
+      { x: 74, y: 92, label: 'The Shire', note: 'Peaceful homeland of the Hobbits, where Bilbo’s ring first passes into quiet custody.' },
+      { x: 112, y: 88, label: 'Bree', note: 'Crossroads town where the Prancing Pony shelters travelers from the dark road.' },
+      { x: 146, y: 84, label: 'Weathertop', note: 'Ruined watchtower hill offering a sweeping view of the East Road—and little cover.' },
+      { x: 176, y: 78, label: 'Rivendell', note: 'Last Homely House east of the sea, where the Council determines the Ring’s fate.' },
+      { x: 202, y: 126, label: 'Moria', note: 'Vast subterranean halls of Khazad-dûm, silent beneath the Misty Mountains.' },
+      { x: 228, y: 138, label: 'Lothlórien', note: 'Golden forest of the Galadhrim, lit by mallorn trees and guarded by Lady Galadriel.' },
+      { x: 256, y: 174, label: 'Amon Hen', note: 'Hill of Sight overlooking the Falls of Rauros, where the Fellowship is broken.' }
+    ]
+  },
+  got: {
+    title: 'Westeros',
+    subtitle: 'The Seven Kingdoms along the Kingsroad',
+    seaLabel: 'Narrow Sea',
+    landPaths: [
+      'M 135,16 C 175,14 235,20 264,42 C 258,76 286,98 282,134 C 276,162 294,186 276,208 C 238,224 166,222 124,202 C 110,174 128,144 122,110 C 116,74 114,34 135,16 Z'
+    ],
+    mountains: [
+      { x: 148, y: 126 }, { x: 162, y: 132 }, { x: 214, y: 42 }, { x: 228, y: 48 }
+    ],
+    forests: [
+      { x: 196, y: 58, r: 14 }, { x: 232, y: 158, r: 12 }
+    ],
+    rivers: [
+      'M 184,102 Q 204,126 238,142',
+      'M 172,148 Q 202,162 246,164'
+    ],
+    nodes: [
+      { x: 186, y: 54, label: 'Winterfell', note: 'Ancient granite stronghold of House Stark in the snowy North.' },
+      { x: 196, y: 92, label: 'Kingsroad', note: 'Long dirt artery stretching south through the Neck toward the Riverlands.' },
+      { x: 248, y: 146, label: 'King’s Landing', note: 'Walled capital overlooking Blackwater Bay, ruled from the Iron Throne.' },
+      { x: 206, y: 118, label: 'Crossroads Inn', note: 'Bustling tavern where the Kingsroad meets the River Road.' },
+      { x: 168, y: 128, label: 'Whispering Wood', note: 'Fog-bound valley forest west of Riverrun, primed for ambush.' },
+      { x: 266, y: 126, label: 'Dragonstone', note: 'Volcanic island citadel brooding at the mouth of Blackwater Bay.' }
+    ]
+  },
+  hp: {
+    title: 'Wizarding Britain',
+    subtitle: 'From Diagon Alley to the Scottish Highlands',
+    seaLabel: 'North Sea',
+    landPaths: [
+      'M 146,24 C 192,16 242,24 258,56 C 248,88 268,122 284,162 C 296,192 276,216 218,218 C 166,218 128,196 132,162 C 138,124 126,88 146,24 Z'
+    ],
+    mountains: [
+      { x: 180, y: 54 }, { x: 196, y: 46 }, { x: 212, y: 58 }
+    ],
+    forests: [
+      { x: 224, y: 78, r: 15 }, { x: 170, y: 140, r: 11 }
+    ],
+    rivers: [
+      'M 158,180 Q 210,186 258,182'
+    ],
+    nodes: [
+      { x: 232, y: 182, label: 'Diagon Alley', note: 'Hidden cobbled shopping street behind the Leaky Cauldron in London.' },
+      { x: 198, y: 66, label: 'Hogwarts', note: 'Enchanted Highland castle of moving staircases, towers, and house common rooms.' },
+      { x: 214, y: 78, label: 'Dungeons', note: 'Chilly stone corridors beneath the castle—home to Potions and nocturnal wanderers.' },
+      { x: 182, y: 84, label: 'Mirror Hall', note: 'Empty classroom concealing the tall, gilded Mirror of Erised.' },
+      { x: 228, y: 68, label: 'Forbidden Forest', note: 'Dense dark wood bordering the castle grounds, strictly out of bounds.' },
+      { x: 204, y: 54, label: 'Third-Floor Vault', note: 'Locked corridor hiding a trapdoor and a succession of lethal trials.' }
+    ]
+  },
+  kk: {
+    title: 'Magic Kingdom',
+    subtitle: 'After-Hours Map of the Enchanted Park',
+    seaLabel: 'Seven Seas Lagoon',
+    landPaths: [
+      'M 72,188 C 62,130 74,72 132,42 C 194,16 266,22 318,58 C 350,86 346,158 312,190 C 266,220 124,224 72,188 Z'
+    ],
+    mountains: [
+      { x: 116, y: 92 }, { x: 294, y: 96 }
+    ],
+    forests: [
+      { x: 132, y: 134, r: 14 }, { x: 268, y: 142, r: 13 }
+    ],
+    rivers: [
+      'M 146,162 Q 204,132 262,158'
+    ],
+    nodes: [
+      { x: 202, y: 192, label: 'Main Gate', note: 'Iron turnstiles opening into the silent park after closing time.' },
+      { x: 202, y: 152, label: 'Main Street', note: 'Gas-lit avenue echoing with footsteps and waking shadows.' },
+      { x: 132, y: 122, label: 'Adventureland', note: 'Torchlit jungle pathways, tiki drums, and lurking Overtakers.' },
+      { x: 256, y: 126, label: 'Utilidor Tunnels', note: 'Hidden concrete service labyrinth running beneath the entire park.' },
+      { x: 202, y: 82, label: 'The Castle', note: 'Cinderella Castle rising against the midnight sky for the final confrontation.' }
+    ]
+  },
+  hg: {
+    title: 'Panem Arena',
+    subtitle: 'District 12, the Capitol & the 74th Games',
+    seaLabel: 'Outer Perimeter',
+    landPaths: [
+      'M 42,46 C 98,22 288,20 356,52 C 384,96 382,164 342,196 C 276,222 108,224 54,186 C 24,148 22,88 42,46 Z'
+    ],
+    mountains: [
+      { x: 142, y: 62 }, { x: 158, y: 52 }, { x: 254, y: 164 }
+    ],
+    forests: [
+      { x: 112, y: 148, r: 16 }, { x: 288, y: 92, r: 16 }, { x: 244, y: 124, r: 13 }
+    ],
+    rivers: [
+      'M 218,34 Q 210,116 184,202'
+    ],
+    nodes: [
+      { x: 76, y: 146, label: 'District 12', note: 'Coal-dusted Appalachian district where the Reaping draws two tributes.' },
+      { x: 152, y: 112, label: 'The Capitol', note: 'Gleaming city of glass towers, televised pageantry, and training centers.' },
+      { x: 224, y: 108, label: 'Cornucopia', note: 'Golden horn gleaming with weapons, packs, and supplies at the center of the arena.' },
+      { x: 274, y: 128, label: 'Arena Woods', note: 'Vast engineered wilderness of tracker jackers, streams, and sudden fires.' },
+      { x: 318, y: 86, label: 'Final Clearing', note: 'High ridge overlooking the lake where the last tribute stands.' }
+    ]
+  }
 };
 
 // ============================================================
@@ -3806,6 +3984,28 @@ const COMPANION_PROFILES = {
     background: 'A wandering Maia sent to guide the Free Peoples against the growing shadow of Mordor. Wise, patient, and secretly fierce.',
     gear: ["Wizard's Staff", 'Glamdring (Elven Sword)', 'Pipe & Longbottom Leaf', 'Narya (Ring of Fire)', 'Scrolls & Lore Notes']
   },
+  'Thorin Oakenshield': {
+    role: 'Dwarf King • Leader',
+    level: 5, charClass: 'Fighter', fightingStyle: 'Dueling',
+    hp: 49, maxHp: 49, ac: 17, gold: 45,
+    stats: { str: 16, dex: 11, con: 16, int: 12, wis: 12, cha: 14 },
+    skills: ['Athletics', 'Intimidation', 'History', 'Survival'],
+    feats: ['Tough', 'Heavy Armor Master'],
+    appearance: 'Broad-shouldered Dwarf lord in fur-trimmed indigo cloak and silver-shot beard, wearing a proud, battle-worn frown.',
+    background: 'Exiled heir of Durin leading the company of Dwarves eastward to reclaim Erebor from Smaug.',
+    gear: ['Orcrist (Elven Sword)', 'Chain Mail', 'Heavy Oak Shield', 'Dwarven Map & Key', 'Blue Hooded Cloak']
+  },
+  'Bilbo Baggins': {
+    role: 'Hobbit Burglar • Scout',
+    level: 4, charClass: 'Rogue', fightingStyle: '',
+    hp: 31, maxHp: 31, ac: 14, gold: 30,
+    stats: { str: 9, dex: 16, con: 14, int: 13, wis: 14, cha: 12 },
+    skills: ['Stealth', 'Sleight of Hand', 'Perception', 'Insight'],
+    feats: ['Lucky', 'Alert'],
+    appearance: 'Small, tidy Hobbit in a brass-buttoned waistcoat and weathered travelling cloak, surprisingly quiet on bare feet.',
+    background: 'Reluctant Baggins of Bag End recruited by Gandalf as the company’s burglar—cleverer and braver than even he knows.',
+    gear: ['Sting (Elven Shortsword)', 'Leather Armor', 'Handkerchiefs (Missing)', 'Brass Buttons & Pack', 'Travel Rations']
+  },
   Aragorn: {
     role: 'Dúnedain Ranger • Guide',
     level: 6, charClass: 'Ranger', fightingStyle: 'Dueling',
@@ -3951,7 +4151,7 @@ const getRichCompanion = (c) => {
 
 const createNewCampaign = (worldId = 'lotr', customTitle = '') => {
   const pack = WORLD_PACKS[worldId] || WORLD_PACKS.lotr;
-  const guideNames = pack.guide.split('&').map(s => s.trim());
+  const guideNames = getBookGuideNames(worldId, customTitle || pack.book);
   return {
     id: `camp-${Date.now()}`,
     worldId,
@@ -4300,7 +4500,7 @@ export default function App() {
     pulseState: null
   });
   const [battleCat, setBattleCat] = useState('strike');
-  const [showBattleGridOverlay, setShowBattleGridOverlay] = useState(false);
+  const [selectedAtlasChapter, setSelectedAtlasChapter] = useState(null);
   const [storybookEntries, setStorybookEntries] = useState([]);
   const storybookEndRef = useRef(null);
   const builderPointsSpent = Object.values(builder.stats || {}).reduce(
@@ -4421,7 +4621,7 @@ export default function App() {
   const profBonus = getProfBonus(char.level);
   const currentPack = WORLD_PACKS[campaign.worldId] || WORLD_PACKS.lotr;
   const worldTheme = WORLD_THEMES[campaign.worldId] || WORLD_THEMES.lotr;
-  const chapters = BOOK_CHAPTERS[campaign.worldId] || BOOK_CHAPTERS.lotr;
+  const chapters = getChaptersForCampaign(campaign);
   const currentChapter = chapters[Math.min(campaign.chapterIndex || 0, chapters.length - 1)] || chapters[0];
   const companions = campaign.companions || [];
 
@@ -4775,8 +4975,7 @@ export default function App() {
     const title = builder.worldId === 'custom' && builder.customBookTitle.trim()
       ? builder.customBookTitle.trim()
       : (builder.selectedBook || pack.book);
-    const bookMeta = getBookMeta(builder.worldId, title);
-    const guideNames = bookMeta.guide.split('&').map(s => s.trim());
+    const guideNames = getBookGuideNames(builder.worldId, title);
     const draftClass = CLASSES_DB[builder.charClass] || CLASSES_DB.Fighter;
 
     const getBonus = (k) => (builder.bonusPlus2 === k ? 2 : 0) + (builder.bonusPlus1 === k ? 1 : 0);
@@ -4822,7 +5021,7 @@ export default function App() {
       title,
       chapterIndex: 0,
       quests: [`Follow ${guideNames[0]} through Chapter 1`],
-      companions: guideNames.map((n, i) => ({ id: `comp-${i}`, name: n, hp: 28, maxHp: 28, ac: 14 })),
+      companions: guideNames.map((n, i) => getRichCompanion({ id: `comp-${i}`, name: n })),
       npcs: guideNames.map((n, i) => ({ id: `npc-${i}`, name: n, trust: 2, note: 'Canonical guide' })),
       history: [`Adventure begun in ${title} (Chapter 1) as ${builder.name.trim() || 'Adventurer'}.`],
       checkpoints: [{ id: 'cp-0', chapter: 'Ch. 1', label: 'Opening Scene', msgCount: 1 }],
@@ -8355,9 +8554,15 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   <div className="text-xs font-black text-amber-400 uppercase">Journey Synopsis (So Far)</div>
                   <p className="text-xs text-slate-300 leading-relaxed">
                     <strong>{char.name}</strong> (Lv.{char.level} {char.ancestry} {char.charClass}) is currently in{' '}
-                    <strong>{currentChapter}</strong> of <em>{campaign.title}</em> alongside {currentPack.guide}.{' '}
+                    <strong>{currentChapter}</strong> of <em>{campaign.title}</em> alongside{' '}
+                    {(() => {
+                      const rawNames = (campaign.companions || []).map(c => c.name).filter(Boolean);
+                      const isStaleHobbit = campaign.title === 'The Hobbit' && rawNames.length > 0 && rawNames.includes('Aragorn') && !rawNames.includes('Thorin Oakenshield');
+                      const displayNames = isStaleHobbit ? getBookGuideNames(campaign.worldId, campaign.title) : (rawNames.length > 0 ? rawNames : getBookGuideNames(campaign.worldId, campaign.title));
+                      return formatNameList(displayNames);
+                    })()}.{' '}
                     {(campaign.history || []).length > 0
-                      ? `Key recorded events: ${(campaign.history || []).slice(0, 3).join(' • ')}.`
+                      ? `Key recorded events: ${(campaign.history || []).slice(0, 3).map(h => String(h || '').trim().replace(/\.+$/, '')).filter(Boolean).join(' • ')}.`
                       : 'The journey has just begun.'}
                   </p>
                 </div>
@@ -8438,193 +8643,353 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               </div>
             )}
 
-            {storySubTab === 'map' && (
-              <div className="space-y-3">
-                {/* Mode Toggle */}
-                <div className="flex items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-2xl p-2.5">
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setMapMode('world')}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
-                        mapMode === 'world' ? 'bg-amber-500 text-slate-950' : 'bg-slate-950 border border-slate-800 text-slate-400'
-                      }`}
-                    >
-                      World Overview
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMapMode('battle')}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
-                        mapMode === 'battle' ? 'bg-rose-500 text-white' : 'bg-slate-950 border border-slate-800 text-slate-400'
-                      }`}
-                    >
-                      12×12 Battle Grid
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setTurnMoveUsed(0)}
-                    className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-[10px] font-bold text-emerald-300"
-                  >
-                    Reset Move ({moveRemainingFt} ft)
-                  </button>
-                </div>
+            {storySubTab === 'map' && (() => {
+              const atlas = WORLD_ATLAS_DATA[campaign.worldId] || WORLD_ATLAS_DATA.lotr;
+              const atlasNodes = (campaign.title === 'The Hobbit' && atlas.hobbitNodes) ? atlas.hobbitNodes : atlas.nodes;
+              const curIdx = Math.min(Math.max(0, campaign.chapterIndex || 0), atlasNodes.length - 1);
+              const activePinIdx = selectedAtlasChapter !== null && atlasNodes[selectedAtlasChapter] ? selectedAtlasChapter : curIdx;
+              const activeNode = atlasNodes[activePinIdx] || atlasNodes[0];
+              const pathD = atlasNodes.map((n, i) => `${i === 0 ? 'M' : 'L'} ${n.x},${n.y}`).join(' ');
+              const visitedPathD = atlasNodes.slice(0, curIdx + 1).map((n, i) => `${i === 0 ? 'M' : 'L'} ${n.x},${n.y}`).join(' ');
 
-                {mapMode === 'world' ? (
-                  <div className="space-y-3 text-xs">
-                    {/* Current Location Card */}
-                    <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-4 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
-                          Current Location
-                        </span>
-                        <span className="text-[10px] text-slate-400">{currentChapter}</span>
-                      </div>
-                      <div className="text-base font-black text-slate-100">
-                        {currentLocation.name}
-                      </div>
-                      <p className="text-slate-300 leading-relaxed">
-                        {currentLocation.desc}
-                      </p>
-                    </div>
-
-                    {/* Interactive Journey Trail */}
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="font-black text-amber-400 uppercase text-[11px]">
-                          Journey Trail ({discoveredLocations.length} Discovered)
+              return (
+                <div className="space-y-3 text-xs">
+                  {/* World Overview Atlas Map (Pure Inline SVG) */}
+                  <div className="bg-[#18120c] border border-amber-500/35 rounded-2xl p-3.5 space-y-2.5 shadow-xl">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] font-black uppercase tracking-[0.18em] text-amber-400">
+                          World Atlas
                         </div>
-                        <span className="text-[10px] text-slate-500">Tap a stop</span>
-                      </div>
-                      <div className="flex items-center gap-1 overflow-x-auto pb-2">
-                        {discoveredLocations.map((loc, idx) => {
-                          const isCurrent = loc.name === currentLocation.name;
-                          const isSelected = selectedLocationIdx === idx;
-                          return (
-                            <React.Fragment key={`${loc.name}-${idx}`}>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedLocationIdx(idx)}
-                                className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold whitespace-nowrap shrink-0 transition ${
-                                  isSelected
-                                    ? 'bg-amber-500 text-slate-950 border-amber-400'
-                                    : isCurrent
-                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
-                                    : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600'
-                                }`}
-                              >
-                                {isCurrent ? '📍 ' : '• '}
-                                {loc.name}
-                              </button>
-                              {idx < discoveredLocations.length - 1 && (
-                                <span className="text-slate-600 font-bold shrink-0">→</span>
-                              )}
-                            </React.Fragment>
-                          );
-                        })}
-                      </div>
-                      {discoveredLocations[selectedLocationIdx] && (
-                        <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-300">
-                          <strong className="text-amber-300">
-                            {discoveredLocations[selectedLocationIdx].name}:
-                          </strong>{' '}
-                          {discoveredLocations[selectedLocationIdx].desc}
+                        <div className="text-base font-black text-amber-100 leading-tight">
+                          {atlas.title}
                         </div>
-                      )}
-                    </div>
-
-                    {/* Custom Pins */}
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
-                      <div className="font-bold text-slate-300 text-[11px] uppercase">Custom Pins</div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {mapPins.map((pin, idx) => (
-                          <span key={`${pin}-${idx}`} className="px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-semibold flex items-center gap-1.5">
-                            📌 {pin}
-                            <button
-                              type="button"
-                              onClick={() => setMapPins(prev => prev.filter((_, i) => i !== idx))}
-                              className="text-slate-500 hover:text-rose-400"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </span>
-                        ))}
+                        <div className="text-[10px] text-amber-200/60">{atlas.subtitle}</div>
                       </div>
-                      <div className="flex gap-2">
-                        <input
-                          value={newPin}
-                          onChange={e => setNewPin(e.target.value)}
-                          placeholder="Add landmark or note..."
-                          className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!newPin.trim()) return;
-                            setMapPins(prev => [...prev, newPin.trim()]);
-                            setNewPin('');
-                          }}
-                          className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
-                        >
-                          Pin
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 space-y-2.5">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-300 font-semibold">
-                        Tap any square to move <strong>{char.name}</strong> (5 ft/sq)
-                      </span>
-                      <span className={`font-bold ${inBattle ? 'text-rose-400' : 'text-slate-400'}`}>
-                        {inBattle ? 'In Combat' : 'Exploration'}
+                      <span className="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-[10px] font-bold text-amber-300 whitespace-nowrap">
+                        Ch. {curIdx + 1} / {chapters.length}
                       </span>
                     </div>
-                    <div className="overflow-x-auto pb-1">
-                      <div
-                        className="grid gap-0.5 mx-auto"
-                        style={{ gridTemplateColumns: `repeat(${MAP_SIZE}, minmax(26px, 1fr))`, minWidth: '320px' }}
+
+                    <div className="rounded-xl overflow-hidden border border-amber-900/60 bg-[#0f1722] relative">
+                      <svg
+                        viewBox="0 0 400 240"
+                        className="w-full h-auto block select-none"
+                        role="img"
+                        aria-label={`${atlas.title} world map`}
                       >
-                        {Array.from({ length: MAP_SIZE * MAP_SIZE }, (_, idx) => {
-                          const x = idx % MAP_SIZE;
-                          const y = Math.floor(idx / MAP_SIZE);
-                          const tok = mapTokens.find(t => t.x === x && t.y === y && (inBattle || t.type !== 'enemy'));
+                        <defs>
+                          <radialGradient id="atlasSea" cx="50%" cy="45%" r="65%">
+                            <stop offset="0%" stopColor="#1b2b3a" />
+                            <stop offset="100%" stopColor="#0d1520" />
+                          </radialGradient>
+                          <linearGradient id="atlasLand" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stopColor="#463726" />
+                            <stop offset="55%" stopColor="#35281b" />
+                            <stop offset="100%" stopColor="#261c12" />
+                          </linearGradient>
+                          <filter id="pinGlow" x="-60%" y="-60%" width="220%" height="220%">
+                            <feGaussianBlur stdDeviation="3" result="blur" />
+                            <feMerge>
+                              <feMergeNode in="blur" />
+                              <feMergeNode in="SourceGraphic" />
+                            </feMerge>
+                          </filter>
+                        </defs>
+
+                        {/* Ocean background */}
+                        <rect width="400" height="240" fill="url(#atlasSea)" />
+
+                        {/* Subtle ocean wave lines */}
+                        {[38, 86, 134, 182, 218].map(y => (
+                          <path
+                            key={y}
+                            d={`M 12,${y} Q 42,${y - 3} 72,${y} T 132,${y} T 192,${y} T 252,${y} T 312,${y} T 388,${y}`}
+                            fill="none"
+                            stroke="#6aa6c8"
+                            strokeOpacity="0.08"
+                            strokeWidth="1"
+                          />
+                        ))}
+
+                        {/* Compass Rose */}
+                        <g transform="translate(362, 34)" opacity="0.72">
+                          <circle r="16" fill="none" stroke="#d4a45a" strokeWidth="0.8" />
+                          <path d="M 0,-14 L 3,0 L 0,14 L -3,0 Z" fill="#d4a45a" fillOpacity="0.85" />
+                          <path d="M -14,0 L 0,-3 L 14,0 L 0,3 Z" fill="#9a753f" fillOpacity="0.7" />
+                          <text x="0" y="-18" textAnchor="middle" fill="#e9c88c" fontSize="6.5" fontWeight="bold">N</text>
+                        </g>
+
+                        {/* Sea label */}
+                        <text x="26" y="226" fill="#8bb9d4" fillOpacity="0.45" fontSize="7.5" fontStyle="italic">
+                          {atlas.seaLabel}
+                        </text>
+
+                        {/* Landmasses */}
+                        {atlas.landPaths.map((d, i) => (
+                          <path
+                            key={i}
+                            d={d}
+                            fill="url(#atlasLand)"
+                            stroke="#b88d52"
+                            strokeOpacity="0.55"
+                            strokeWidth="1.6"
+                          />
+                        ))}
+
+                        {/* Rivers */}
+                        {(atlas.rivers || []).map((r, i) => (
+                          <path
+                            key={i}
+                            d={r}
+                            fill="none"
+                            stroke="#4d82a3"
+                            strokeOpacity="0.65"
+                            strokeWidth="1.4"
+                            strokeLinecap="round"
+                          />
+                        ))}
+
+                        {/* Forests */}
+                        {(atlas.forests || []).map((f, i) => (
+                          <circle
+                            key={i}
+                            cx={f.x}
+                            cy={f.y}
+                            r={f.r}
+                            fill="#2d4c2f"
+                            fillOpacity="0.55"
+                            stroke="#4c7a49"
+                            strokeOpacity="0.35"
+                            strokeWidth="0.8"
+                          />
+                        ))}
+
+                        {/* Mountain peaks */}
+                        {(atlas.mountains || []).map((m, i) => (
+                          <polygon
+                            key={i}
+                            points={`${m.x},${m.y - 9} ${m.x - 8},${m.y + 4} ${m.x + 8},${m.y + 4}`}
+                            fill="#5f4e3d"
+                            stroke="#b3936b"
+                            strokeOpacity="0.45"
+                            strokeWidth="0.7"
+                          />
+                        ))}
+
+                        {/* Full Chapter Route (upcoming dashed) */}
+                        <path
+                          d={pathD}
+                          fill="none"
+                          stroke="#94a3b8"
+                          strokeOpacity="0.45"
+                          strokeWidth="1.8"
+                          strokeDasharray="4 4"
+                          strokeLinecap="round"
+                        />
+
+                        {/* Visited Chapter Route (warm gold) */}
+                        {curIdx > 0 && (
+                          <path
+                            d={visitedPathD}
+                            fill="none"
+                            stroke="#f59e0b"
+                            strokeOpacity="0.9"
+                            strokeWidth="2.4"
+                            strokeLinecap="round"
+                          />
+                        )}
+
+                        {/* Interactive Chapter Pins */}
+                        {atlasNodes.map((node, idx) => {
+                          const isCurrent = idx === curIdx;
+                          const isVisited = idx < curIdx;
+                          const isSelected = idx === activePinIdx;
+                          const labelY = node.y < 60 ? node.y + 18 : node.y - 11;
                           return (
-                            <button
-                              key={`${x}-${y}`}
-                              type="button"
-                              onClick={() => tryMoveHeroTo(x, y)}
-                              className={`aspect-square rounded flex items-center justify-center text-[10px] font-black border transition ${
-                                tok?.type === 'hero'
-                                  ? 'bg-amber-500 text-slate-950 border-amber-300'
-                                  : tok?.type === 'ally'
-                                  ? 'bg-sky-500/80 text-white border-sky-300'
-                                  : tok?.type === 'enemy'
-                                  ? 'bg-rose-600/80 text-white border-rose-400'
-                                  : tok?.type === 'terrain'
-                                  ? 'bg-slate-700 border-slate-600'
-                                  : 'bg-slate-950 border-slate-800/80 hover:border-amber-500/50'
-                              }`}
-                              title={tok ? `${tok.name} (${x + 1},${y + 1})` : `Square (${x + 1},${y + 1})`}
+                            <g
+                              key={node.label}
+                              onClick={() => setSelectedAtlasChapter(idx)}
+                              style={{ cursor: 'pointer' }}
                             >
-                              {tok ? tok.label : ''}
-                            </button>
+                              {isCurrent && (
+                                <>
+                                  <circle cx={node.x} cy={node.y} r="11" fill="#f59e0b" fillOpacity="0.24" filter="url(#pinGlow)" />
+                                  <circle cx={node.x} cy={node.y} r="7.5" fill="none" stroke="#fbbf24" strokeWidth="1.2" strokeOpacity="0.9" />
+                                </>
+                              )}
+                              <circle
+                                cx={node.x}
+                                cy={node.y}
+                                r={isCurrent ? 4.8 : isSelected ? 4.6 : 3.6}
+                                fill={isCurrent ? '#fbbf24' : isVisited ? '#d97706' : '#334155'}
+                                stroke={isSelected || isCurrent ? '#fff7ed' : '#cbd5e1'}
+                                strokeWidth={isSelected || isCurrent ? 1.5 : 0.9}
+                              />
+                              <text
+                                x={node.x}
+                                y={labelY}
+                                textAnchor="middle"
+                                fill={isCurrent ? '#fde68a' : isVisited ? '#fcd34d' : '#cbd5e1'}
+                                fontSize={isCurrent ? '7.5' : '6.5'}
+                                fontWeight={isCurrent || isSelected ? 'bold' : 'normal'}
+                                stroke="#0f1722"
+                                strokeWidth="2.2"
+                                paintOrder="stroke"
+                              >
+                                {node.label}
+                              </text>
+                              {isCurrent && (
+                                <text
+                                  x={node.x}
+                                  y={node.y + 14}
+                                  textAnchor="middle"
+                                  fill="#fbbf24"
+                                  fontSize="5.4"
+                                  fontWeight="bold"
+                                  letterSpacing="0.5"
+                                  stroke="#0f1722"
+                                  strokeWidth="1.8"
+                                  paintOrder="stroke"
+                                >
+                                  YOU ARE HERE
+                                </text>
+                              )}
+                            </g>
                           );
                         })}
-                      </div>
+                      </svg>
                     </div>
-                    <div className="flex flex-wrap gap-3 text-[10px] text-slate-400 pt-1">
-                      <span><strong className="text-amber-400">H</strong> = You</span>
-                      <span><strong className="text-sky-400">A</strong> = Ally</span>
-                      {inBattle && <span><strong className="text-rose-400">E1/E2</strong> = Foes</span>}
-                      <span>🪨 = Cover</span>
+
+                    {/* Selected Landmark Lore Card */}
+                    {activeNode && (
+                      <div className="p-3 rounded-xl bg-slate-950/90 border border-amber-500/30 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-black text-amber-300 text-xs">
+                            {activePinIdx === curIdx ? '📍 ' : activePinIdx < curIdx ? '✓ ' : '○ '}
+                            {activeNode.label}
+                          </span>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            {activePinIdx === curIdx ? 'Current Location' : activePinIdx < curIdx ? 'Visited' : 'Ahead'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-300 leading-relaxed">{activeNode.note}</p>
+                        {chapters[activePinIdx] && (
+                          <div className="text-[10px] text-amber-200/70 pt-0.5">{chapters[activePinIdx]}</div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Map Legend */}
+                    <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-400 pt-0.5">
+                      <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400 inline-block" /> You are here</span>
+                      <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-600 inline-block" /> Visited</span>
+                      <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-slate-700 border border-slate-400 inline-block" /> Upcoming</span>
+                      <span className="ml-auto text-slate-500">Tap any landmark</span>
                     </div>
                   </div>
-                )}
-              </div>
-            )}
+
+                  {/* Current Location Card */}
+                  <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-4 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
+                        Current Scene
+                      </span>
+                      <span className="text-[10px] text-slate-400">{currentChapter}</span>
+                    </div>
+                    <div className="text-base font-black text-slate-100">
+                      {currentLocation.name}
+                    </div>
+                    <p className="text-slate-300 leading-relaxed">
+                      {currentLocation.desc}
+                    </p>
+                  </div>
+
+                  {/* Interactive Journey Trail */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="font-black text-amber-400 uppercase text-[11px]">
+                        Journey Trail ({discoveredLocations.length} Discovered)
+                      </div>
+                      <span className="text-[10px] text-slate-500">Tap a stop</span>
+                    </div>
+                    <div className="flex items-center gap-1 overflow-x-auto pb-2">
+                      {discoveredLocations.map((loc, idx) => {
+                        const isCurrent = loc.name === currentLocation.name;
+                        const isSelected = selectedLocationIdx === idx;
+                        return (
+                          <React.Fragment key={`${loc.name}-${idx}`}>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedLocationIdx(idx)}
+                              className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold whitespace-nowrap shrink-0 transition ${
+                                isSelected
+                                  ? 'bg-amber-500 text-slate-950 border-amber-400'
+                                  : isCurrent
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
+                                  : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600'
+                              }`}
+                            >
+                              {isCurrent ? '📍 ' : '• '}
+                              {loc.name}
+                            </button>
+                            {idx < discoveredLocations.length - 1 && (
+                              <span className="text-slate-600 font-bold shrink-0">→</span>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </div>
+                    {discoveredLocations[selectedLocationIdx] && (
+                      <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-300">
+                        <strong className="text-amber-300">
+                          {discoveredLocations[selectedLocationIdx].name}:
+                        </strong>{' '}
+                        {discoveredLocations[selectedLocationIdx].desc}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Custom Pins */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                    <div className="font-bold text-slate-300 text-[11px] uppercase">Custom Pins</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {mapPins.map((pin, idx) => (
+                        <span key={`${pin}-${idx}`} className="px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-semibold flex items-center gap-1.5">
+                          📌 {pin}
+                          <button
+                            type="button"
+                            onClick={() => setMapPins(prev => prev.filter((_, i) => i !== idx))}
+                            className="text-slate-500 hover:text-rose-400"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        value={newPin}
+                        onChange={e => setNewPin(e.target.value)}
+                        placeholder="Add landmark or note..."
+                        className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newPin.trim()) return;
+                          setMapPins(prev => [...prev, newPin.trim()]);
+                          setNewPin('');
+                        }}
+                        className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
+                      >
+                        Pin
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -10529,13 +10894,6 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 )}
                 <button
                   type="button"
-                  onClick={() => setShowBattleGridOverlay(v => !v)}
-                  className={`px-2 py-1 rounded-md border text-[10px] font-semibold transition ${showBattleGridOverlay ? 'bg-amber-500/25 border-amber-400/70 text-amber-200' : 'bg-stone-900/80 border-stone-700 text-stone-300 hover:border-stone-500'}`}
-                >
-                  Grid
-                </button>
-                <button
-                  type="button"
                   onClick={() => setBattleModalMinimized(true)}
                   className="px-2 py-1 rounded-md bg-stone-900/80 border border-stone-700 hover:border-stone-500 text-[10px] font-semibold text-stone-300"
                 >
@@ -11015,40 +11373,6 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 </div>
               )}
             </section>
-
-            {/* Optional 12x12 Tactical Grid Drawer */}
-            {showBattleGridOverlay && (
-              <div className="shrink-0 max-w-xs w-full mx-auto px-4 pt-2">
-                <div className="p-2.5 rounded-xl bg-stone-950/95 border border-stone-700">
-                  <div className="flex items-center justify-between text-[10px] text-stone-300 mb-1.5">
-                    <span className="font-bold">12×12 Positions</span>
-                    <span>Move: {moveRemainingFt} ft</span>
-                  </div>
-                  <div className="grid grid-cols-12 gap-0.5 aspect-square">
-                    {Array.from({ length: MAP_SIZE * MAP_SIZE }).map((_, idx) => {
-                      const x = idx % MAP_SIZE;
-                      const y = Math.floor(idx / MAP_SIZE);
-                      const tok = mapTokens.find(t => t.x === x && t.y === y && (t.type !== 'enemy' || (t.hp ?? 1) > 0));
-                      return (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => { if (!tok) tryMoveHeroTo(x, y); }}
-                          className={`rounded-[2px] text-[7px] font-black flex items-center justify-center border ${
-                            tok?.type === 'hero' ? 'bg-amber-400 text-stone-950 border-amber-200'
-                              : tok?.type === 'ally' ? 'bg-sky-600 text-white border-sky-300'
-                              : tok?.type === 'enemy' ? 'bg-rose-700 text-white border-rose-400'
-                              : 'bg-stone-900/60 border-stone-800 hover:bg-stone-800'
-                          }`}
-                        >
-                          {tok ? tok.label?.slice(0, 2) : ''}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
 
             {/* SCROLLING CHAPTER COMBAT PROSE */}
             <main className="flex-1 overflow-y-auto max-w-2xl w-full mx-auto px-5 py-4 space-y-4" style={{ ...serifFont, lineHeight: 1.75 }}>
