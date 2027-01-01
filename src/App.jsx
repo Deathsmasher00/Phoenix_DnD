@@ -222,7 +222,7 @@ const getWeaponProperties = (weapon) => {
   if (!ability) {
     if (rangeType === 'ranged' && !/javelin|handaxe|spear|dagger|light hammer|trident/.test(name)) {
       ability = 'dex';
-    } else if (/rapier|dagger|scimitar|shortsword|whip|valyrian/.test(name)) {
+    } else if (/rapier|dagger|knife|scimitar|shortsword|whip/.test(name) && !/greatsword|greataxe|maul/.test(name)) {
       ability = 'finesse';
     } else {
       ability = 'str';
@@ -255,15 +255,61 @@ const getWeaponProperties = (weapon) => {
   };
 };
 
-const getWeaponAbilityMod = (weapon, actor) => {
+const getActorSubclasses = (actor) => {
+  const list = [];
+  if (actor?.subclass) list.push(String(actor.subclass));
+  if (actor?.subclasses && typeof actor.subclasses === 'object') {
+    Object.values(actor.subclasses).forEach((s) => { if (s) list.push(String(s)); });
+  }
+  return list.map((s) => s.toLowerCase());
+};
+
+const hasSubclass = (actor, name) => {
+  const needle = String(name || '').toLowerCase();
+  return getActorSubclasses(actor).some((s) => s.includes(needle));
+};
+
+const getWeaponDamageType = (weapon, dmgExpr = '') => {
+  const raw = String(dmgExpr || weapon?.dmg || '').toLowerCase();
+  if (/pierc/.test(raw)) return 'piercing';
+  if (/bludg/.test(raw)) return 'bludgeoning';
+  if (/slash/.test(raw)) return 'slashing';
+  const nm = String(weapon?.name || '').toLowerCase();
+  if (/mace|hammer|maul|club|staff|flail|sling/.test(nm)) return 'bludgeoning';
+  if (/bow|crossbow|dart|rapier|dagger|knife|spear|trident|pike|lance|sting/.test(nm)) return 'piercing';
+  return 'slashing';
+};
+
+const getWeaponAbilityInfo = (weapon, actor) => {
   const stats = actor?.stats || {};
   const strMod = calcMod(stats.str ?? 10);
   const dexMod = calcMod(stats.dex ?? 10);
+  const chaMod = calcMod(stats.cha ?? 10);
   const props = getWeaponProperties(weapon);
 
-  if (props.ability === 'dex') return dexMod;
-  if (props.ability === 'finesse') return Math.max(strMod, dexMod);
-  return strMod;
+  let label = 'STR';
+  let mod = strMod;
+  if (props.ability === 'dex') {
+    label = 'DEX';
+    mod = dexMod;
+  } else if (props.ability === 'finesse') {
+    if (dexMod >= strMod) { label = 'DEX'; mod = dexMod; }
+    else { label = 'STR'; mod = strMod; }
+  }
+  // The Hexblade (Warlock): use CHA for weapon attack & damage when higher than STR/DEX
+  if (hasSubclass(actor, 'hexblade') && chaMod > mod) {
+    label = 'CHA';
+    mod = chaMod;
+  }
+  return { label, mod };
+};
+
+const getWeaponAbilityMod = (weapon, actor) => getWeaponAbilityInfo(weapon, actor).mod;
+
+const getDraconicHpBonus = (level = 1, charClass = '', subclass = '') => {
+  const isDraconic = String(subclass || '').toLowerCase().includes('draconic');
+  if (!isDraconic) return 0;
+  return Math.max(0, Number(level) || 0);
 };
 
 /**
@@ -305,6 +351,8 @@ const calculateActorAC = (actor, coverBonus = 0) => {
     ac = 10 + dexMod + conMod;
   } else if (actor.charClass === 'Monk' && !equippedShield) {
     ac = 10 + dexMod + wisMod;
+  } else if (hasSubclass(actor, 'draconic')) {
+    ac = 13 + dexMod;
   } else {
     ac = 10 + dexMod;
   }
@@ -386,6 +434,141 @@ const getMaxRageUses = (actor) => {
   return 2;
 };
 
+// === TIER 2 SUBCLASS / CLASS RESOURCE HELPERS ===
+const getMaxUnleashUses = (actor) => {
+  if (!actor || !hasSubclass(actor, 'echo knight') || (actor.level || 1) < 3) return 0;
+  return Math.max(1, calcMod(actor.stats?.con ?? 10));
+};
+
+const getMaxSuperiorityDice = (actor) => {
+  if (!actor || !hasSubclass(actor, 'battle master') || (actor.level || 1) < 3) return 0;
+  return 4;
+};
+
+const getSuperiorityDieSides = (actor) => {
+  const lvl = actor?.level || 1;
+  return lvl >= 18 ? 12 : lvl >= 10 ? 10 : 8;
+};
+
+const getMaxBardicUses = (actor) => {
+  if (!actor || (actor.charClass !== 'Bard' && actor.role !== 'Bard')) return 0;
+  return Math.max(1, calcMod(actor.stats?.cha ?? 10));
+};
+
+const getBardicDieSides = (actor) => {
+  const lvl = actor?.level || 1;
+  return lvl >= 15 ? 12 : lvl >= 10 ? 10 : lvl >= 5 ? 8 : 6;
+};
+
+const getMaxChannelUses = (actor) => {
+  if (!actor || (actor.charClass !== 'Cleric' && actor.role !== 'Cleric')) return 0;
+  const lvl = actor.level || 1;
+  if (lvl < 2) return 0;
+  return lvl >= 18 ? 3 : lvl >= 6 ? 2 : 1;
+};
+
+const getMaxWildShapeUses = (actor) => {
+  if (!actor || (actor.charClass !== 'Druid' && actor.role !== 'Druid')) return 0;
+  return (actor.level || 1) >= 2 ? 2 : 0;
+};
+
+const getWildShapeFormStats = (actor) => {
+  const lvl = actor?.level || 1;
+  const isMoon = hasSubclass(actor, 'circle of the moon') || hasSubclass(actor, 'moon');
+  if (isMoon) {
+    return { name: 'Cave Bear', hp: Math.max(30, lvl * 6 + 6), ac: 13, dmg: '2d6 slashing', str: 20 };
+  }
+  return { name: 'Dire Wolf', hp: Math.max(16, lvl * 4 + 4), ac: 14, dmg: '2d4 piercing', str: 17 };
+};
+
+const isUndeadOrFiend = (enemy) => {
+  if (!enemy) return false;
+  const blob = `${enemy.name || ''} ${enemy.type || ''} ${Array.isArray(enemy.traits) ? enemy.traits.join(' ') : (enemy.traits || '')}`.toLowerCase();
+  return /undead|skeleton|zombie|ghoul|wraith|ghost|lich|vampire|dementor|fiend|demon|devil|imp|specter|shadow/.test(blob);
+};
+
+const COMBAT_WIRED_FEATS = new Set([
+  'alert', 'dual_wielder', 'dual wielder', 'crossbow_expert', 'crossbow expert',
+  'heavy_armor_master', 'heavy armor master', 'great_weapon_master', 'great weapon master',
+  'sharpshooter', 'elven_accuracy', 'elven accuracy', 'savage_attacker', 'savage attacker',
+  'piercer', 'crusher', 'slasher', 'sentinel', 'lucky', 'elemental_adept', 'elemental adept'
+]);
+const REST_SHEET_WIRED_FEATS = new Set([
+  'tough', 'mobile', 'observant', 'durable', 'chef', 'inspiring_leader', 'inspiring leader',
+  'healer', 'war_caster', 'war caster', 'mage_slayer', 'mage slayer'
+]);
+const COMBAT_WIRED_SUBCLASSES = ['echo knight', 'battle master', 'champion', 'assassin', 'gloom stalker', 'draconic bloodline', 'hexblade', 'circle of the moon'];
+
+const getFeatWiringStatus = (featNameOrId) => {
+  const key = String(featNameOrId || '').trim().toLowerCase();
+  if (COMBAT_WIRED_FEATS.has(key) || [...COMBAT_WIRED_FEATS].some((k) => key.includes(k))) return 'Combat Wired';
+  if (REST_SHEET_WIRED_FEATS.has(key) || [...REST_SHEET_WIRED_FEATS].some((k) => key.includes(k))) return 'Rest / Sheet Wired';
+  return 'Story / DM Guided';
+};
+
+const getSubclassWiringStatus = (subclassName) => {
+  const key = String(subclassName || '').trim().toLowerCase();
+  if (!key) return 'Story / DM Guided';
+  return COMBAT_WIRED_SUBCLASSES.some((k) => key.includes(k)) ? 'Combat Wired' : 'Story / DM Guided';
+};
+
+const getMaxLuckPoints = (actor) => {
+  const feats = getActorFeats(actor);
+  return feats.some((f) => f === 'lucky' || f.includes('lucky')) ? 3 : 0;
+};
+
+const buildActivePerksContext = (actor, featsDb = [], extraFeats = []) => {
+  if (!actor) return '';
+  const allFeats = [...new Set([...(actor.feats || []), ...(extraFeats || [])])].filter(Boolean);
+  const lines = [];
+  if (actor.subclass) {
+    lines.push(`- Subclass (${actor.charClass || 'Hero'}): ${actor.subclass} [${getSubclassWiringStatus(actor.subclass)}]`);
+  }
+  allFeats.forEach((ft) => {
+    const fObj = (featsDb || []).find((f) => f.name.toLowerCase() === String(ft).toLowerCase() || f.id === String(ft).toLowerCase());
+    const label = fObj?.name || ft;
+    const desc = fObj?.bonus ? `: ${fObj.bonus}` : '';
+    lines.push(`- Feat — ${label} [${getFeatWiringStatus(label)}]${desc}`);
+  });
+  if (lines.length === 0) return '';
+  return `ACTIVE FEATS & PERKS TO HONOR:\n${lines.join('\n')}\n- Weave these acquired feats and subclass traits naturally into clues, dialogue, stealth, traps, magic, and story outcomes (never invent unacquired perks, and never expose dice/rolls/AC numbers during combat narration).`;
+};
+
+const FULL_CASTER_SLOTS = {
+  1: [2], 2: [3], 3: [4, 2], 4: [4, 3], 5: [4, 3, 2],
+  6: [4, 3, 3], 7: [4, 3, 3, 1], 8: [4, 3, 3, 2], 9: [4, 3, 3, 3, 1], 10: [4, 3, 3, 3, 2],
+  11: [4, 3, 3, 3, 2, 1], 12: [4, 3, 3, 3, 2, 1], 13: [4, 3, 3, 3, 2, 1, 1], 14: [4, 3, 3, 3, 2, 1, 1],
+  15: [4, 3, 3, 3, 2, 1, 1, 1], 16: [4, 3, 3, 3, 2, 1, 1, 1], 17: [4, 3, 3, 3, 2, 1, 1, 1, 1],
+  18: [4, 3, 3, 3, 3, 1, 1, 1, 1], 19: [4, 3, 3, 3, 3, 2, 1, 1, 1], 20: [4, 3, 3, 3, 3, 2, 2, 1, 1]
+};
+
+const getSpellSlotsForLevel = (charClass, level = 1) => {
+  const cls = String(charClass || '').toLowerCase();
+  const lvl = Math.max(1, Math.min(20, Number(level) || 1));
+  let effLvl = 0;
+  if (['bard', 'cleric', 'druid', 'sorcerer', 'wizard'].includes(cls)) effLvl = lvl;
+  else if (['paladin', 'ranger'].includes(cls)) effLvl = Math.ceil(lvl / 2);
+  else if (cls === 'warlock') {
+    const slotLvl = lvl >= 9 ? 5 : lvl >= 7 ? 4 : lvl >= 5 ? 3 : lvl >= 3 ? 2 : 1;
+    const count = lvl >= 17 ? 4 : lvl >= 11 ? 3 : lvl >= 2 ? 2 : 1;
+    return { [slotLvl]: { used: 0, max: count } };
+  }
+  if (effLvl <= 0) return {};
+  const arr = FULL_CASTER_SLOTS[effLvl] || [];
+  const out = {};
+  arr.forEach((max, idx) => { out[idx + 1] = { used: 0, max }; });
+  return out;
+};
+
+const getLowestAvailableSlot = (spellSlots = {}) => {
+  const levels = Object.keys(spellSlots).map(Number).filter((n) => n >= 1).sort((a, b) => a - b);
+  for (const lvl of levels) {
+    const s = spellSlots[lvl];
+    if (s && (s.used || 0) < (s.max || 0)) return lvl;
+  }
+  return 0;
+};
+
 /**
  * Checks whether an actor can cast a spell of a given level, returning { ok, slotLevel }.
  * Level 0 (cantrips) are always allowed.
@@ -423,6 +606,10 @@ const CONDITION_LABELS = {
   sapped: 'thrown off balance',
   vexed: 'exposed',
   slowed: 'slowed',
+  pinned: 'pinned in place',
+  crushed: 'staggered wide open',
+  inspired: 'inspired',
+  riposte: 'poised to counter',
   dodge: 'on guard',
   hidden: 'hidden from view',
   blinded: 'blinded',
@@ -462,8 +649,13 @@ const tickConditions = (conditions = [], targetId) => {
 /**
  * Hidden d20 resolver respecting advantage / disadvantage cancellation.
  */
-const rollD20Check = ({ adv = false, dis = false, rng = Math.random } = {}) => {
-  if (adv && !dis) return Math.max(rollDie(20, rng), rollDie(20, rng));
+const rollD20Check = ({ adv = false, dis = false, elvenAccuracy = false, rng = Math.random } = {}) => {
+  if (adv && !dis) {
+    const r1 = rollDie(20, rng);
+    const r2 = rollDie(20, rng);
+    if (elvenAccuracy) return Math.max(r1, r2, rollDie(20, rng));
+    return Math.max(r1, r2);
+  }
   if (dis && !adv) return Math.min(rollDie(20, rng), rollDie(20, rng));
   return rollDie(20, rng);
 };
@@ -490,6 +682,9 @@ const resolveAttackRoll = ({
   coverBonus = 0,
   stance = 'Normal',
   conditions = [],
+  roundNumber = 1,
+  targetHasNotActed = false,
+  luckAvailable = 0,
   rng = Math.random
 }) => {
   const props = getWeaponProperties(weapon);
@@ -497,8 +692,10 @@ const resolveAttackRoll = ({
   const pb = getProfBonus(atkLevel);
   const style = attacker?.fightingStyle || '';
   const atkInv = attacker?.inventory || attacker?.gear || [];
-  const equippedWeapons = atkInv.filter((i) => i && typeof i === 'object' && i.equipped && i.category === 'Weapon');
-  const isDualWielding = equippedWeapons.length >= 2;
+  const equippedMeleeWeapons = atkInv.filter(
+    (i) => i && typeof i === 'object' && i.equipped && i.category === 'Weapon' && getWeaponProperties(i).rangeType !== 'ranged'
+  );
+  const isDualWielding = equippedMeleeWeapons.length >= 2;
   const atkFeats = getActorFeats(attacker);
   const defFeats = getActorFeats(defender);
 
@@ -507,14 +704,16 @@ const resolveAttackRoll = ({
   const wBonusAtk = typeof weapon?.bonusAtk === 'number' ? weapon.bonusAtk : wMagic;
   const wBonusDmg = typeof weapon?.bonusDmg === 'number' ? weapon.bonusDmg : wMagic;
 
-  let abilityMod = getWeaponAbilityMod(weapon, attacker);
+  const abilityInfo = getWeaponAbilityInfo(weapon, attacker);
+  let abilityMod = abilityInfo.mod;
   let hitBonus = attackerHitBonusOverride !== null ? attackerHitBonusOverride : abilityMod + pb + wBonusAtk;
   let dmgBonus = attackerHitBonusOverride !== null ? 0 : abilityMod + wBonusDmg;
   const dmgExpr = attackerDmgExprOverride || props.dmg;
 
-  // Bless (+1d4 to hit) / Bane (-1d4 to hit)
+  // Bless (+1d4 to hit) / Bane (-1d4 to hit) / Bardic Inspiration
   if (hasCondition(conditions, attacker?.id, 'bless')) hitBonus += rollDie(4, rng);
   if (hasCondition(conditions, attacker?.id, 'bane')) hitBonus -= rollDie(4, rng);
+  if (hasCondition(conditions, attacker?.id, 'inspired')) hitBonus += rollDie(getBardicDieSides(attacker), rng);
 
   // Fighting Style bonuses (Dueling works WITH a shield; only blocked by 2H or dual-wielding)
   if (attackerHitBonusOverride === null) {
@@ -540,12 +739,15 @@ const resolveAttackRoll = ({
   const defHasAlert = defFeats.some((f) => f.includes('alert'));
   const hasCrossbowExpert = atkFeats.some((f) => f.includes('crossbow_expert') || f.includes('crossbow expert'));
 
+  const isAssassinR1 = attackerHitBonusOverride === null && hasSubclass(attacker, 'assassin') && roundNumber === 1 && targetHasNotActed;
   const adv =
     stance === 'Reckless Attack' ||
+    isAssassinR1 ||
     (hasCondition(conditions, defender?.id, 'prone') && props.rangeType !== 'ranged') ||
     hasCondition(conditions, defender?.id, 'restrained') ||
     hasCondition(conditions, defender?.id, 'unconscious') ||
     hasCondition(conditions, defender?.id, 'vexed') ||
+    hasCondition(conditions, defender?.id, 'crushed') ||
     hasCondition(conditions, defender?.id, 'blinded') ||
     (hasCondition(conditions, attacker?.id, 'hidden') && !defHasAlert);
 
@@ -560,11 +762,43 @@ const resolveAttackRoll = ({
     hasCondition(conditions, defender?.id, 'dodge') ||
     (hasCondition(conditions, defender?.id, 'hidden') && !isBlindFighter);
 
-  const d20 = rollD20Check({ adv, dis, rng });
-  const isCrit = d20 === 20;
+  const hasElvenAcc = atkFeats.some((f) => f.includes('elven_accuracy') || f.includes('elven accuracy'));
+  const hasSavageAttacker = atkFeats.some((f) => f.includes('savage_attacker') || f.includes('savage attacker'));
+  const hasPiercer = atkFeats.some((f) => f.includes('piercer'));
+  const hasCrusher = atkFeats.some((f) => f.includes('crusher'));
+  const hasSlasher = atkFeats.some((f) => f.includes('slasher'));
+  const hasSentinel = atkFeats.some((f) => f.includes('sentinel'));
+  const hasSharpshooter = atkFeats.some((f) => f.includes('sharpshooter') || f === 'ss');
+  const hasGWM = atkFeats.some((f) => f.includes('great_weapon_master') || f.includes('great weapon master') || f === 'gwm');
+  const dmgType = getWeaponDamageType(weapon, dmgExpr);
+
+  // Elven Accuracy: roll 3 d20s on advantage using DEX, INT, WIS, or CHA
+  const useElvenAcc = hasElvenAcc && adv && !dis && (
+    attackerHitBonusOverride !== null || ['DEX', 'CHA'].includes(abilityInfo.label)
+  );
+  const d20 = rollD20Check({ adv, dis, elvenAccuracy: useElvenAcc, rng });
+
+  // Champion (Fighter): crit on 19-20 (18-20 at L15+)
+  const critThreshold = hasSubclass(attacker, 'champion') ? (atkLevel >= 15 ? 18 : 19) : 20;
   const isCritMiss = d20 === 1;
-  const targetAC = calculateActorAC(defender, coverBonus);
-  const hit = isCrit || (!isCritMiss && d20 + hitBonus >= targetAC);
+  // Sharpshooter: ignore cover bonus on ranged attacks
+  const effCover = hasSharpshooter && props.rangeType === 'ranged' ? 0 : coverBonus;
+  const targetAC = calculateActorAC(defender, effCover);
+  const hasLucky = atkFeats.some((f) => f === 'lucky' || f.includes('lucky'));
+  const hasElementalAdept = atkFeats.some((f) => f.includes('elemental_adept') || f.includes('elemental adept'));
+  let effD20 = d20;
+  let usedLuck = false;
+  let naturalCrit = effD20 >= critThreshold;
+  let hit = naturalCrit || (!isCritMiss && effD20 + hitBonus >= targetAC);
+  if (!hit && hasLucky && luckAvailable > 0 && attackerHitBonusOverride === null) {
+    usedLuck = true;
+    const luckRoll = rollDie(20, rng);
+    if (luckRoll > effD20) effD20 = luckRoll;
+    naturalCrit = effD20 >= critThreshold;
+    hit = naturalCrit || (effD20 !== 1 && effD20 + hitBonus >= targetAC);
+  }
+  // Assassin (Rogue): auto-crit on hit against a foe that hasn't acted on Round 1
+  const isCrit = hit && (naturalCrit || isAssassinR1);
 
   const rerollLow = style === 'Great Weapon Fighting' && props.rangeType !== 'ranged' && (props.twoHanded || props.versatile);
   let damage = 0;
@@ -572,7 +806,38 @@ const resolveAttackRoll = ({
   let bonusFollowUp = null;
 
   if (hit) {
-    const rolled = rollDiceExprCore(dmgExpr, { rng, rerollLow, doubleDice: isCrit });
+    let rolled = rollDiceExprCore(dmgExpr, { rng, rerollLow, doubleDice: isCrit });
+    // Elemental Adept: treat 1s on spell damage dice as 2s
+    if (attackerHitBonusOverride !== null && hasElementalAdept && Array.isArray(rolled.rolls)) {
+      let bump = 0;
+      rolled.rolls.forEach((v) => { if (v === 1) bump += 1; });
+      rolled = { ...rolled, total: rolled.total + bump };
+    }
+    // Savage Attacker: roll weapon damage dice twice and take higher total (primary attack)
+    if (attackerHitBonusOverride === null && hasSavageAttacker && !isOffhand) {
+      const rolledAlt = rollDiceExprCore(dmgExpr, { rng, rerollLow, doubleDice: isCrit });
+      if (rolledAlt.total > rolled.total) rolled = rolledAlt;
+    }
+
+    // Piercer: reroll lowest piercing die once & add +1 extra weapon die on piercing crit
+    let piercerBonus = 0;
+    if (attackerHitBonusOverride === null && hasPiercer && dmgType === 'piercing') {
+      const dieMatch = String(dmgExpr).match(/(\d*)d(\d+)/i);
+      const sides = dieMatch ? Number(dieMatch[2]) : 6;
+      if (isCrit) piercerBonus += rollDie(sides, rng);
+      if (Array.isArray(rolled.rolls) && rolled.rolls.length > 0) {
+        const minIdx = rolled.rolls.indexOf(Math.min(...rolled.rolls));
+        const rerollVal = rollDie(sides, rng);
+        piercerBonus += rerollVal - rolled.rolls[minIdx];
+      }
+    }
+
+    // Gloom Stalker (Ranger): Dread Ambusher +1d8 weapon damage on Round 1
+    let dreadBonus = 0;
+    if (attackerHitBonusOverride === null && hasSubclass(attacker, 'gloom stalker') && roundNumber === 1 && !isOffhand) {
+      dreadBonus = rollDiceExprCore('1d8', { rng, doubleDice: isCrit }).total;
+    }
+
     // Rogue Sneak Attack (finesse or ranged with advantage)
     let sneakDmg = 0;
     if (
@@ -585,7 +850,7 @@ const resolveAttackRoll = ({
       sneakDmg = rollDiceExprCore(`${sneakDice}d6`, { rng, doubleDice: isCrit }).total;
     }
 
-    damage = Math.max(1, rolled.total + dmgBonus + sneakDmg);
+    damage = Math.max(1, rolled.total + dmgBonus + sneakDmg + piercerBonus + dreadBonus);
 
     // Heavy Armor Master: reduce incoming weapon damage by 3 when defender wears heavy armor (dexCap === 0)
     const defArmor = (defender?.inventory || []).find((i) => i && i.equipped && i.category === 'Armor');
@@ -594,13 +859,29 @@ const resolveAttackRoll = ({
       damage = Math.max(1, damage - 3);
     }
 
+    // Feat hit / crit status effects (Crusher, Slasher, Sentinel)
+    if (attackerHitBonusOverride === null && hasCrusher && dmgType === 'bludgeoning' && isCrit) {
+      appliedEffects.push({ name: 'crushed', rounds: 1 });
+    }
+    if (attackerHitBonusOverride === null && hasSlasher && dmgType === 'slashing') {
+      appliedEffects.push({ name: 'slowed', rounds: 1 });
+      if (isCrit) appliedEffects.push({ name: 'sapped', rounds: 1 });
+    }
+    if (attackerHitBonusOverride === null && hasSentinel && props.rangeType !== 'ranged') {
+      appliedEffects.push({ name: 'pinned', rounds: 1 });
+    }
+    // GWM bonus Hew strike on crit
+    if (attackerHitBonusOverride === null && hasGWM && props.rangeType !== 'ranged' && isCrit && !isOffhand) {
+      bonusFollowUp = 'gwm_hew';
+    }
+
     // 2024 5.5e Weapon Masteries (mechanical)
     if (props.masteryKey === 'sap') appliedEffects.push({ name: 'sapped', rounds: 1 });
     if (props.masteryKey === 'vex') appliedEffects.push({ name: 'vexed', rounds: 1 });
     if (props.masteryKey === 'slow') appliedEffects.push({ name: 'slowed', rounds: 1 });
     if (props.masteryKey === 'push') appliedEffects.push({ name: 'push', rounds: 0 });
-    if (props.masteryKey === 'cleave') bonusFollowUp = 'cleave';
-    if (props.masteryKey === 'nick' && !isOffhand) bonusFollowUp = 'nick';
+    if (props.masteryKey === 'cleave' && !bonusFollowUp) bonusFollowUp = 'cleave';
+    if (props.masteryKey === 'nick' && !isOffhand && !bonusFollowUp) bonusFollowUp = 'nick';
     if (props.masteryKey === 'topple') {
       const conSave = rollDie(20, rng) + calcMod(defender?.stats?.con ?? 10);
       const dc = 8 + pb + abilityMod;
@@ -623,6 +904,7 @@ const resolveAttackRoll = ({
     masteryKey: props.masteryKey,
     hadAdvantage: adv && !dis,
     hadDisadvantage: dis && !adv,
+    usedLuck,
     defenderRow,
     // Internal only — never serialize these into UI logs or AI DM prompts
     _internal: { d20, hitBonus, dmgBonus, targetAC }
@@ -737,13 +1019,129 @@ const resolveBestiaryStats = (enemyToken, bestiary = [], options = {}) => {
   };
 };
 
+const inferWeaponFromGearEntry = (entry) => {
+  if (!entry) return null;
+  if (typeof entry === 'object') return entry.category === 'Weapon' ? entry : null;
+  const raw = String(entry).trim();
+  const n = raw.toLowerCase();
+  if (/greatsword|claymore/.test(n)) {
+    return { name: raw, category: 'Weapon', equipped: true, dmg: '2d6 slashing', ability: 'str', rangeType: 'melee', twoHanded: true, magicBonus: /valyrian|elven|magic/.test(n) ? 1 : 0 };
+  }
+  if (/greataxe|battleaxe.*2h|maul/.test(n)) {
+    return { name: raw, category: 'Weapon', equipped: true, dmg: /maul/.test(n) ? '2d6 bludgeoning' : '1d12 slashing', ability: 'str', rangeType: 'melee', twoHanded: true };
+  }
+  if (/recurve bow|longbow|hunting bow/.test(n)) {
+    return { name: raw, category: 'Weapon', equipped: true, dmg: '1d8 piercing', ability: 'dex', rangeType: 'ranged', twoHanded: true };
+  }
+  if (/shortbow|bow/.test(n)) {
+    return { name: raw, category: 'Weapon', equipped: true, dmg: '1d6 piercing', ability: 'dex', rangeType: 'ranged', twoHanded: true };
+  }
+  if (/crossbow/.test(n)) {
+    return { name: raw, category: 'Weapon', equipped: true, dmg: '1d8 piercing', ability: 'dex', rangeType: 'ranged', twoHanded: true };
+  }
+  if (/longsword|elven sword|glamdring|anduril|andúril/.test(n)) {
+    return { name: raw, category: 'Weapon', equipped: true, dmg: '1d8 slashing', ability: 'str', rangeType: 'melee', versatile: true, magicBonus: /glamdring|elven|anduril|andúril|valyrian/.test(n) ? 1 : 0 };
+  }
+  if (/rapier/.test(n)) {
+    return { name: raw, category: 'Weapon', equipped: true, dmg: '1d8 piercing', ability: 'finesse', rangeType: 'melee' };
+  }
+  if (/scimitar|shortsword|sting/.test(n)) {
+    return { name: raw, category: 'Weapon', equipped: true, dmg: '1d6 piercing', ability: 'finesse', rangeType: 'melee', light: true, magicBonus: /sting/.test(n) ? 1 : 0 };
+  }
+  if (/dagger|knife/.test(n)) {
+    return { name: raw, category: 'Weapon', equipped: true, dmg: '1d4 piercing', ability: 'finesse', rangeType: 'melee', light: true };
+  }
+  if (/battleaxe|warhammer|mace|axe/.test(n)) {
+    return { name: raw, category: 'Weapon', equipped: true, dmg: /mace/.test(n) ? '1d6 bludgeoning' : '1d8 slashing', ability: 'str', rangeType: 'melee', versatile: !/mace/.test(n) };
+  }
+  if (/spear|trident/.test(n)) {
+    return { name: raw, category: 'Weapon', equipped: true, dmg: '1d6 piercing', ability: 'str', rangeType: 'melee', versatile: true };
+  }
+  if (/wizard's staff|quarterstaff|staff/.test(n)) {
+    return { name: raw, category: 'Weapon', equipped: true, dmg: '1d6 bludgeoning', ability: 'str', rangeType: 'melee', versatile: true };
+  }
+  return null;
+};
+
+const computeWeaponCombatSummary = (weapon, actor, isOffhand = false, conditions = []) => {
+  const item = typeof weapon === 'string' ? inferWeaponFromGearEntry(weapon) : weapon;
+  if (!item) return null;
+  const props = getWeaponProperties(item);
+  const stats = actor?.stats || {};
+  const level = actor?.level || 1;
+  const pb = getProfBonus(level);
+  const style = actor?.fightingStyle || '';
+  const inv = actor?.inventory || actor?.gear || [];
+  const equippedMelee = inv.filter(
+    (i) => i && typeof i === 'object' && i.equipped && i.category === 'Weapon' && getWeaponProperties(i).rangeType !== 'ranged'
+  );
+  const isDual = equippedMelee.length >= 2;
+  const mag = getItemMagicBonus(item);
+  const atkBonusW = typeof item.bonusAtk === 'number' ? item.bonusAtk : mag;
+  const dmgBonusW = typeof item.bonusDmg === 'number' ? item.bonusDmg : mag;
+  const abInfo = getWeaponAbilityInfo(item, actor);
+  const abLabel = abInfo.label;
+  const abMod = abInfo.mod;
+  const critRange = hasSubclass(actor, 'champion') ? (level >= 15 ? '18–20' : '19–20') : '20';
+  const archeryBonus = style === 'Archery' && props.rangeType === 'ranged' ? 2 : 0;
+  const duelingBonus = style === 'Dueling' && props.rangeType !== 'ranged' && !props.twoHanded && !isDual ? 2 : 0;
+  const rageBonus = actor?.charClass === 'Barbarian' && props.rangeType !== 'ranged' && (conditions || []).some((c) => c.name === 'raging')
+    ? (level >= 16 ? 4 : level >= 9 ? 3 : 2)
+    : 0;
+  const effDmgAb = isOffhand && style !== 'Two-Weapon Fighting' ? Math.min(0, abMod) : abMod;
+  const totalAtk = abMod + pb + atkBonusW + archeryBonus;
+  const totalDmgMod = effDmgAb + dmgBonusW + duelingBonus + rageBonus;
+  const rawParts = String(props.dmg || item.dmg || '1d4 bludgeoning').trim().split(/\s+/);
+  const diePart = rawParts[0].replace(/[+-]\d+$/, '');
+  const typePart = rawParts.slice(1).join(' ');
+  const modStr = totalDmgMod === 0 ? '' : totalDmgMod > 0 ? `+${totalDmgMod}` : `${totalDmgMod}`;
+  const dmgFormula = `${diePart}${modStr}${typePart ? ' ' + typePart : ''}`;
+  const atkParts = [`PB +${pb}`, `${abLabel} ${formatMod(abMod)}`];
+  if (atkBonusW) atkParts.push(`Magic ${formatMod(atkBonusW)}`);
+  if (archeryBonus) atkParts.push(`Archery +${archeryBonus}`);
+  const dmgParts = [diePart, `${abLabel} ${formatMod(effDmgAb)}`];
+  if (dmgBonusW) dmgParts.push(`Magic ${formatMod(dmgBonusW)}`);
+  if (duelingBonus) dmgParts.push(`Dueling +${duelingBonus}`);
+  if (rageBonus) dmgParts.push(`Rage +${rageBonus}`);
+  return {
+    props,
+    mag,
+    totalAtk,
+    dmgFormula,
+    atkBreakdown: atkParts.join(' + '),
+    dmgBreakdown: dmgParts.join(' + '),
+    abLabel,
+    critRange,
+    isOffhand,
+    styleNotes: [
+      critRange !== '20' ? `Champion: Critical hits score on ${critRange}.` : null,
+      abLabel === 'CHA' && hasSubclass(actor, 'hexblade') ? 'Hexblade: Using Charisma for attack and damage.' : null,
+      style === 'Great Weapon Fighting' && props.rangeType !== 'ranged' && (props.twoHanded || props.versatile)
+        ? 'Great Weapon Fighting: Reroll 1s and 2s on weapon damage dice.'
+        : null,
+      isOffhand && style !== 'Two-Weapon Fighting'
+        ? 'Offhand rule: Ability modifier is only added to offhand damage with the Two-Weapon Fighting style.'
+        : null
+    ].filter(Boolean)
+  };
+};
+
 const getWeaponForActor = (actor, weaponName = null) => {
   const inv = actor?.inventory || actor?.gear || [];
   if (weaponName) {
-    const found = inv.find((i) => i.name === weaponName && i.category === 'Weapon');
+    const found = inv.find((i) => i && typeof i === 'object' && i.name === weaponName && i.category === 'Weapon');
     if (found) return found;
   }
-  return inv.find((i) => i.equipped && i.category === 'Weapon') || inv.find((i) => i.category === 'Weapon') || null;
+  const objEquipped = inv.find((i) => i && typeof i === 'object' && i.equipped && i.category === 'Weapon');
+  if (objEquipped) return objEquipped;
+  const objAny = inv.find((i) => i && typeof i === 'object' && i.category === 'Weapon');
+  if (objAny) return objAny;
+  // Support canonical companions whose gear entries are strings (e.g. "Ranger's Longsword", "Recurve Bow & Arrows")
+  for (const entry of inv) {
+    const inferred = inferWeaponFromGearEntry(entry);
+    if (inferred) return inferred;
+  }
+  return null;
 };
 
 const getOffhandWeapon = (actor, mainWeapon) => {
@@ -869,6 +1267,9 @@ const applyAttackEffects = ({
     }
   }
 
+  const attackerFeats = getActorFeats(attacker);
+  const attackerHasGWM = attackerFeats.some((f) => f.includes('great_weapon_master') || f.includes('great weapon master') || f === 'gwm');
+  const triggerGwmHew = isEnemyTarget && attackerHasGWM && (result.bonusFollowUp === 'gwm_hew' || (result.hit && target.hp === 0));
   if (target.hp === 0) {
     if (isEnemyTarget) {
       state.outcomes.push(makeOutcome(attacker, 'defeat', `${target.name} is defeated!`, { targetId: target.id }));
@@ -877,6 +1278,29 @@ const applyAttackEffects = ({
       state.outcomes.push(makeOutcome(target, 'defeat', `${target.name} collapses, gravely wounded!`));
     } else {
       state.outcomes.push(makeOutcome(target, 'defeat', `${target.name} is knocked out of the fight!`));
+    }
+  }
+  if (triggerGwmHew) {
+    const nextFoe = allEnemies.find((e) => e.id !== target.id && e.hp > 0) || (target.hp > 0 ? target : null);
+    if (nextFoe) {
+      const hewRes = resolveAttackRoll({
+        attacker,
+        defender: nextFoe,
+        weapon: getWeaponForActor(attacker),
+        isOffhand: true,
+        conditions: state.conditions,
+        roundNumber: 2,
+        rng: state.rng
+      });
+      if (hewRes.hit) {
+        nextFoe.hp = Math.max(0, nextFoe.hp - hewRes.damage);
+        state.outcomes.push(
+          makeOutcome(attacker, 'hit', `${attacker.name} presses the momentum with a sweeping follow-up against ${nextFoe.name} for ${hewRes.damage} damage!`, { targetId: nextFoe.id, damage: hewRes.damage })
+        );
+        if (nextFoe.hp === 0) {
+          state.outcomes.push(makeOutcome(attacker, 'defeat', `${nextFoe.name} is defeated!`, { targetId: nextFoe.id }));
+        }
+      }
     }
   }
 };
@@ -920,6 +1344,16 @@ const resolveCombatRound = ({
     secondWindUsed: resources.secondWindUsed || 0,
     actionSurgeUsed: resources.actionSurgeUsed || 0,
     rageUsed: resources.rageUsed || 0,
+    echoActive: Boolean(resources.echoActive),
+    echoRow: resources.echoRow || 'front',
+    unleashUsed: resources.unleashUsed || 0,
+    superiorityUsed: resources.superiorityUsed || 0,
+    bardicUsed: resources.bardicUsed || 0,
+    channelUsed: resources.channelUsed || 0,
+    wildShapeUsed: resources.wildShapeUsed || 0,
+    wildShapeForm: resources.wildShapeForm || null,
+    wildShapeHp: resources.wildShapeHp || 0,
+    luckUsed: resources.luckUsed || 0,
     companionHealingUses: { ...(resources.companionHealingUses || {}) }
   };
 
@@ -1073,6 +1507,191 @@ const resolveCombatRound = ({
         state.conditions = addCondition(state.conditions, { targetId: 'hero', name: 'raging', rounds: 10 });
         state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} erupts into primal Rage—fierce fury steadies every blow!`));
       }
+    } else if (action === 'Manifest Echo') {
+      if (!hasSubclass(nextHero, 'echo knight') || (nextHero.level || 1) < 3) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `${nextHero.name} cannot manifest a spectral echo.`));
+      } else {
+        nextResources.echoActive = true;
+        nextResources.echoRow = nextRows.hero || 'front';
+        state.outcomes.push(makeOutcome(nextHero, 'status', `A translucent shadow peels away from ${nextHero.name}, coalescing into a silent spectral echo!`));
+      }
+    } else if (action === 'Echo Swap') {
+      if (!nextResources.echoActive) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `No spectral echo is currently manifested to swap places with.`));
+      } else {
+        const prevHeroRow = nextRows.hero || 'front';
+        nextRows.hero = nextResources.echoRow || 'front';
+        nextResources.echoRow = prevHeroRow;
+        state.outcomes.push(makeOutcome(nextHero, 'move', `In a blink of shadow, ${nextHero.name} trades places cleanly with their spectral echo!`));
+      }
+    } else if (action === 'Unleash Incarnation' && target) {
+      const maxU = getMaxUnleashUses(nextHero);
+      if (!nextResources.echoActive) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `Manifest your spectral echo before unleashing an incarnation strike.`));
+      } else if (nextResources.unleashUsed >= maxU) {
+        state.outcomes.push(makeOutcome(nextHero, 'resource', `${nextHero.name} must rest before unleashing another echo strike.`));
+      } else {
+        nextResources.unleashUsed += 1;
+        const echoActor = { ...nextHero, id: 'echo', name: `${nextHero.name}'s Echo` };
+        const weapon = getWeaponForActor(nextHero);
+        const res = resolveAttackRoll({
+          attacker: echoActor,
+          defender: target,
+          weapon,
+          attackerRow: nextResources.echoRow || 'front',
+          defenderRow: target.row,
+          hasEnemyInFront: hasEnemyInFront(),
+          conditions: state.conditions,
+          roundNumber,
+          rng
+        });
+        applyAttackEffects({ state, attacker: echoActor, target, result: res, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
+        syncEnemyToken(target);
+      }
+    } else if ((action === 'Trip Attack' || action === 'Disarming Attack') && target) {
+      const maxD = getMaxSuperiorityDice(nextHero);
+      if (maxD <= 0) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `${nextHero.name} has not mastered Battle Master maneuvers.`));
+      } else if (nextResources.superiorityUsed >= maxD) {
+        state.outcomes.push(makeOutcome(nextHero, 'resource', `${nextHero.name} has no superiority dice left until a short rest.`));
+      } else {
+        nextResources.superiorityUsed += 1;
+        const weapon = getWeaponForActor(nextHero);
+        const res = resolveAttackRoll({
+          attacker: nextHero,
+          defender: target,
+          weapon,
+          attackerRow: nextRows.hero || 'front',
+          defenderRow: target.row,
+          hasEnemyInFront: hasEnemyInFront(),
+          conditions: state.conditions,
+          roundNumber,
+          rng
+        });
+        if (res.hit) {
+          const bonus = rollDie(getSuperiorityDieSides(nextHero), rng);
+          res.damage += bonus;
+          res.appliedEffects.push({ name: action === 'Trip Attack' ? 'prone' : 'sapped', rounds: 1 });
+        }
+        applyAttackEffects({ state, attacker: nextHero, target, result: res, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
+        syncEnemyToken(target);
+      }
+    } else if (action === 'Riposte') {
+      const maxD = getMaxSuperiorityDice(nextHero);
+      if (maxD <= 0) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `${nextHero.name} has not mastered Riposte.`));
+      } else if (nextResources.superiorityUsed >= maxD) {
+        state.outcomes.push(makeOutcome(nextHero, 'resource', `${nextHero.name} has no superiority dice left until a short rest.`));
+      } else {
+        nextResources.superiorityUsed += 1;
+        state.conditions = addCondition(state.conditions, { targetId: 'hero', name: 'riposte', rounds: 1 });
+        state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} settles into a coiled guard, blade poised to punish any missed swing!`));
+      }
+    } else if (action === 'Divine Smite' && target) {
+      const isPal = nextHero.charClass === 'Paladin' || nextHero.role === 'Paladin';
+      const slotLvl = getLowestAvailableSlot(nextSpellSlots);
+      if (!isPal || (nextHero.level || 1) < 2) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `${nextHero.name} cannot channel Divine Smite.`));
+      } else if (slotLvl <= 0) {
+        state.outcomes.push(makeOutcome(nextHero, 'resource', `${nextHero.name} has no spell energy left to channel Divine Smite.`));
+      } else {
+        nextSpellSlots = spendSpellSlot(nextSpellSlots, slotLvl);
+        const weapon = getWeaponForActor(nextHero);
+        const res = resolveAttackRoll({
+          attacker: nextHero,
+          defender: target,
+          weapon,
+          attackerRow: nextRows.hero || 'front',
+          defenderRow: target.row,
+          hasEnemyInFront: hasEnemyInFront(),
+          conditions: state.conditions,
+          roundNumber,
+          rng
+        });
+        if (res.hit) {
+          const baseDice = Math.min(5, 1 + slotLvl) + (isUndeadOrFiend(target) ? 1 : 0);
+          const smiteDmg = rollDiceExprCore(`${baseDice}d8`, { rng, doubleDice: res.isCrit }).total;
+          res.damage += smiteDmg;
+          state.outcomes.push(makeOutcome(nextHero, 'status', `Radiant fire erupts along ${nextHero.name}'s blade as sacred judgement crashes down!`));
+        }
+        applyAttackEffects({ state, attacker: nextHero, target, result: res, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
+        syncEnemyToken(target);
+      }
+    } else if (action === 'Bardic Inspiration') {
+      const maxB = getMaxBardicUses(nextHero);
+      if (maxB <= 0) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `${nextHero.name} has not acquired Bardic Inspiration.`));
+      } else if (nextResources.bardicUsed >= maxB) {
+        state.outcomes.push(makeOutcome(nextHero, 'resource', `${nextHero.name} has spent all Bardic Inspiration until resting.`));
+      } else {
+        nextResources.bardicUsed += 1;
+        state.conditions = addCondition(state.conditions, { targetId: 'hero', name: 'inspired', rounds: 2 });
+        state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} weaves a stirring note of courage through the clash—steadying their next strike!`));
+      }
+    } else if (action === 'Turn Undead') {
+      const maxC = getMaxChannelUses(nextHero);
+      if (maxC <= 0) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `${nextHero.name} has not acquired Channel Divinity.`));
+      } else if (nextResources.channelUsed >= maxC) {
+        state.outcomes.push(makeOutcome(nextHero, 'resource', `${nextHero.name} must rest before channeling divinity again.`));
+      } else {
+        nextResources.channelUsed += 1;
+        const undeadList = enemies.filter((e) => e.hp > 0 && isUndeadOrFiend(e));
+        undeadList.forEach((u) => {
+          state.conditions = addCondition(state.conditions, { targetId: u.id, name: 'frightened', rounds: 2 });
+        });
+        state.outcomes.push(
+          makeOutcome(
+            nextHero,
+            'status',
+            undeadList.length > 0
+              ? `${nextHero.name} raises a blazing holy symbol—unholy foes recoil in terror!`
+              : `${nextHero.name} raises a blazing holy symbol, though no undead stand before them to flee.`
+          )
+        );
+      }
+    } else if (action === 'Preserve Life') {
+      const maxC = getMaxChannelUses(nextHero);
+      if (maxC <= 0) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `${nextHero.name} has not acquired Channel Divinity.`));
+      } else if (nextResources.channelUsed >= maxC) {
+        state.outcomes.push(makeOutcome(nextHero, 'resource', `${nextHero.name} must rest before channeling divinity again.`));
+      } else {
+        nextResources.channelUsed += 1;
+        const injured = [nextHero, ...nextCompanions].filter((a) => (a.hp ?? 0) > 0 && a.hp < a.maxHp);
+        const pool = Math.max(5, (nextHero.level || 1) * 5);
+        const share = injured.length > 0 ? Math.max(2, Math.floor(pool / injured.length)) : 0;
+        injured.forEach((a) => { a.hp = Math.min(a.maxHp, a.hp + share); });
+        state.outcomes.push(
+          makeOutcome(
+            nextHero,
+            'heal',
+            injured.length > 0
+              ? `${nextHero.name} invokes Preserve Life—warm golden light mends wounds across the party!`
+              : `${nextHero.name} invokes Preserve Life, bathing the healthy company in soothing warmth.`,
+            { heal: share }
+          )
+        );
+      }
+    } else if (action === 'Wild Shape') {
+      if (nextResources.wildShapeForm) {
+        nextResources.wildShapeForm = null;
+        nextResources.wildShapeHp = 0;
+        state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} releases the wild spirit and returns smoothly to humanoid form.`));
+      } else {
+        const maxW = getMaxWildShapeUses(nextHero);
+        if (maxW <= 0) {
+          state.outcomes.push(makeOutcome(nextHero, 'error', `${nextHero.name} has not acquired Wild Shape.`));
+        } else if (nextResources.wildShapeUsed >= maxW) {
+          state.outcomes.push(makeOutcome(nextHero, 'resource', `${nextHero.name} must rest before shifting forms again.`));
+        } else {
+          const form = getWildShapeFormStats(nextHero);
+          nextResources.wildShapeUsed += 1;
+          nextResources.wildShapeForm = form.name;
+          nextResources.wildShapeHp = form.hp;
+          state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name}'s silhouette blurs and surges into a fierce ${form.name}!`));
+        }
+      }
     } else if (action.startsWith('Spell:')) {
       const spellName = action.replace(/^Spell:\s*/i, '').trim();
       const spellLevel = Number(heroCommand.spellLevel ?? 1);
@@ -1146,7 +1765,10 @@ const resolveCombatRound = ({
     } else if (target) {
       // Weapon / basic attack with range & row enforcement
       const weaponName = action.startsWith('Weapon:') ? action.replace(/^Weapon:\s*/i, '').trim() : null;
-      const weapon = getWeaponForActor(nextHero, weaponName);
+      const wsForm = nextResources.wildShapeForm ? getWildShapeFormStats(nextHero) : null;
+      const weapon = wsForm
+        ? { name: `${wsForm.name} Claws`, category: 'Weapon', equipped: true, dmg: wsForm.dmg, ability: 'str', rangeType: 'melee' }
+        : getWeaponForActor(nextHero, weaponName);
       const props = getWeaponProperties(weapon);
 
       // Enforce melee range consistency with row + 12x12 grid
@@ -1186,8 +1808,12 @@ const resolveCombatRound = ({
         coverBonus,
         stance: heroCommand.stance || 'Normal',
         conditions: state.conditions,
+        roundNumber,
+        targetHasNotActed: roundNumber === 1,
+        luckAvailable: Math.max(0, getMaxLuckPoints(nextHero) - nextResources.luckUsed),
         rng
       });
+      if (res.usedLuck) nextResources.luckUsed += 1;
       applyAttackEffects({ state, attacker: nextHero, target, result: res, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
 
       // Two-Weapon Fighting / Nick offhand follow-up
@@ -1367,6 +1993,17 @@ const resolveCombatRound = ({
       );
     }
 
+    if (chosenTarget.id === 'hero' && res.hit && nextResources.wildShapeHp > 0) {
+      const absorbed = Math.min(nextResources.wildShapeHp, res.damage);
+      nextResources.wildShapeHp -= absorbed;
+      res.damage -= absorbed;
+      if (nextResources.wildShapeHp <= 0) {
+        const oldForm = nextResources.wildShapeForm;
+        nextResources.wildShapeForm = null;
+        nextResources.wildShapeHp = 0;
+        state.outcomes.push(makeOutcome(nextHero, 'status', `The ${oldForm} form shatters under the blow, snapping ${nextHero.name} back to humanoid form!`));
+      }
+    }
     applyAttackEffects({
       state,
       attacker: enemy,
@@ -1376,6 +2013,26 @@ const resolveCombatRound = ({
       targetToken: nextTokens.find((t) => t.id === chosenTarget.id),
       allEnemies: enemies
     });
+    if (chosenTarget.id === 'hero' && !res.hit && hasCondition(state.conditions, 'hero', 'riposte') && enemy.hp > 0) {
+      state.conditions = consumeCondition(state.conditions, 'hero', 'riposte');
+      const ripRes = resolveAttackRoll({
+        attacker: nextHero,
+        defender: enemy,
+        weapon: getWeaponForActor(nextHero),
+        attackerRow: nextRows.hero || 'front',
+        defenderRow: enemy.row,
+        hasEnemyInFront: hasEnemyInFront(),
+        conditions: state.conditions,
+        roundNumber,
+        rng
+      });
+      if (ripRes.hit) {
+        ripRes.damage += rollDie(getSuperiorityDieSides(nextHero), rng);
+      }
+      state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} springs a lightning counter-strike!`));
+      applyAttackEffects({ state, attacker: nextHero, target: enemy, result: ripRes, isEnemyTarget: true, targetToken: enemy, allEnemies: enemies });
+      syncEnemyToken(enemy);
+    }
 
     syncEnemyToken(enemy);
   }
@@ -1403,7 +2060,8 @@ const finalizeResult = ({ state, nextHero, nextCompanions, nextTokens, nextRows,
   const initiativeScores = new Map();
   const heroFeats = getActorFeats(nextHero);
   const heroAlert = heroFeats.some((f) => f.includes('alert')) ? 5 : 0;
-  initiativeScores.set('hero', rollDie(20, initRng) + calcMod(nextHero.stats?.dex ?? 10) + heroAlert);
+  const heroGloom = hasSubclass(nextHero, 'gloom stalker') ? Math.max(0, calcMod(nextHero.stats?.wis ?? 10)) : 0;
+  initiativeScores.set('hero', rollDie(20, initRng) + calcMod(nextHero.stats?.dex ?? 10) + heroAlert + heroGloom);
   nextCompanions.forEach((c) => {
     const cFeats = getActorFeats(c);
     const cAlert = cFeats.some((f) => f.includes('alert')) ? 5 : 0;
@@ -3110,6 +3768,7 @@ const SKILL_DESCS = {
 const COMPANION_PROFILES = {
   Gandalf: {
     role: 'Istari Wizard • Mentor',
+    level: 7, charClass: 'Wizard', fightingStyle: '',
     hp: 68, maxHp: 68, ac: 12, gold: 40,
     stats: { str: 10, dex: 12, con: 14, int: 18, wis: 17, cha: 16 },
     skills: ['Arcana', 'History', 'Insight', 'Persuasion'],
@@ -3120,6 +3779,7 @@ const COMPANION_PROFILES = {
   },
   Aragorn: {
     role: 'Dúnedain Ranger • Guide',
+    level: 6, charClass: 'Ranger', fightingStyle: 'Dueling',
     hp: 56, maxHp: 56, ac: 16, gold: 25,
     stats: { str: 16, dex: 16, con: 15, int: 13, wis: 16, cha: 14 },
     skills: ['Survival', 'Perception', 'Athletics', 'Medicine'],
@@ -3130,6 +3790,7 @@ const COMPANION_PROFILES = {
   },
   'Eddard Stark': {
     role: 'Lord of Winterfell • Warden',
+    level: 6, charClass: 'Fighter', fightingStyle: 'Great Weapon Fighting',
     hp: 48, maxHp: 48, ac: 17, gold: 120,
     stats: { str: 16, dex: 12, con: 15, int: 12, wis: 14, cha: 14 },
     skills: ['Athletics', 'History', 'Insight', 'Intimidation'],
@@ -3140,6 +3801,7 @@ const COMPANION_PROFILES = {
   },
   'Tyrion Lannister': {
     role: 'Scholar & Strategist',
+    level: 3, charClass: 'Rogue', fightingStyle: '',
     hp: 26, maxHp: 26, ac: 12, gold: 250,
     stats: { str: 8, dex: 12, con: 12, int: 18, wis: 14, cha: 17 },
     skills: ['Persuasion', 'Deception', 'History', 'Investigation'],
@@ -3150,6 +3812,7 @@ const COMPANION_PROFILES = {
   },
   'Rubeus Hagrid': {
     role: 'Keeper of Keys • Giant-kin',
+    level: 5, charClass: 'Barbarian', fightingStyle: '',
     hp: 76, maxHp: 76, ac: 13, gold: 15,
     stats: { str: 19, dex: 9, con: 18, int: 10, wis: 13, cha: 12 },
     skills: ['Animal Handling', 'Athletics', 'Survival', 'Nature'],
@@ -3160,6 +3823,7 @@ const COMPANION_PROFILES = {
   },
   'Albus Dumbledore': {
     role: 'Headmaster • Archmage',
+    level: 8, charClass: 'Wizard', fightingStyle: '',
     hp: 62, maxHp: 62, ac: 13, gold: 80,
     stats: { str: 9, dex: 12, con: 13, int: 20, wis: 18, cha: 17 },
     skills: ['Arcana', 'Insight', 'History', 'Persuasion'],
@@ -3170,6 +3834,7 @@ const COMPANION_PROFILES = {
   },
   'Finn Whitman': {
     role: 'DHI Leader • Scout',
+    level: 3, charClass: 'Rogue', fightingStyle: '',
     hp: 30, maxHp: 30, ac: 13, gold: 20,
     stats: { str: 11, dex: 15, con: 13, int: 12, wis: 13, cha: 14 },
     skills: ['Acrobatics', 'Stealth', 'Perception', 'Persuasion'],
@@ -3180,6 +3845,7 @@ const COMPANION_PROFILES = {
   },
   'Wayne Kresky': {
     role: 'Veteran Imagineer • Mentor',
+    level: 4, charClass: 'Wizard', fightingStyle: '',
     hp: 34, maxHp: 34, ac: 11, gold: 60,
     stats: { str: 9, dex: 10, con: 12, int: 17, wis: 16, cha: 13 },
     skills: ['History', 'Investigation', 'Insight', 'Sleight of Hand'],
@@ -3190,6 +3856,7 @@ const COMPANION_PROFILES = {
   },
   'Haymitch Abernathy': {
     role: 'District 12 Mentor',
+    level: 4, charClass: 'Fighter', fightingStyle: 'Dueling',
     hp: 40, maxHp: 40, ac: 13, gold: 75,
     stats: { str: 13, dex: 13, con: 14, int: 14, wis: 15, cha: 14 },
     skills: ['Deception', 'Insight', 'Survival', 'Intimidation'],
@@ -3200,6 +3867,7 @@ const COMPANION_PROFILES = {
   },
   'Katniss Everdeen': {
     role: 'Hunter • Archer',
+    level: 5, charClass: 'Ranger', fightingStyle: 'Archery',
     hp: 42, maxHp: 42, ac: 15, gold: 10,
     stats: { str: 12, dex: 17, con: 14, int: 11, wis: 15, cha: 11 },
     skills: ['Survival', 'Perception', 'Stealth', 'Nature'],
@@ -3217,6 +3885,9 @@ const getRichCompanion = (c) => {
     return {
       ...base,
       role: base.role || 'Canonical Companion',
+      level: base.level || 1,
+      charClass: base.charClass || '',
+      fightingStyle: base.fightingStyle || '',
       hp: base.hp ?? 28,
       maxHp: base.maxHp ?? 28,
       ac: base.ac ?? 14,
@@ -3233,6 +3904,9 @@ const getRichCompanion = (c) => {
     ...profile,
     ...base,
     role: base.role || profile.role,
+    level: base.level ?? profile.level ?? 1,
+    charClass: base.charClass ?? profile.charClass ?? '',
+    fightingStyle: base.fightingStyle ?? profile.fightingStyle ?? '',
     hp: base.hp === 28 && profile.hp !== 28 ? profile.hp : (base.hp ?? profile.hp),
     maxHp: base.maxHp === 28 && profile.maxHp !== 28 ? profile.maxHp : (base.maxHp ?? profile.maxHp),
     ac: base.ac === 14 && profile.ac !== 14 ? profile.ac : (base.ac ?? profile.ac),
@@ -3570,13 +4244,21 @@ export default function App() {
   const [battleModalMinimized, setBattleModalMinimized] = useState(false);
   const [partyRows, setPartyRows] = useState({ hero: 'front' });
   const [companionStances, setCompanionStances] = useState({});
-  const [combatResources, setCombatResources] = useState({ secondWindUsed: 0, actionSurgeUsed: 0, rageUsed: 0, companionHealingUses: {} });
+  const [combatResources, setCombatResources] = useState({
+    secondWindUsed: 0, actionSurgeUsed: 0, rageUsed: 0,
+    echoActive: false, echoRow: 'front', unleashUsed: 0,
+    superiorityUsed: 0, bardicUsed: 0, channelUsed: 0,
+    wildShapeUsed: 0, wildShapeForm: null, wildShapeHp: 0,
+    luckUsed: 0,
+    companionHealingUses: {}
+  });
   const [roundNumber, setRoundNumber] = useState(1);
   const [combatOutcomes, setCombatOutcomes] = useState([]);
   const [tagWarnings, setTagWarnings] = useState([]);
   const [dragPartyId, setDragPartyId] = useState(null);
   const [hoverRowZone, setHoverRowZone] = useState(null);
   const [showSquadRoster, setShowSquadRoster] = useState(false);
+  const [sheetInspector, setSheetInspector] = useState(null);
   const [showBattleEntryTear, setShowBattleEntryTear] = useState(false);
   const prevInBattleRef = useRef(false);
   const formationRectRefs = useRef({});
@@ -3786,13 +4468,33 @@ export default function App() {
   };
 
   const shortRest = () => {
-    const heal = Math.max(1, rollDie(classInfo.hitDie) + calcMod(char.stats.con));
+    const allF = [...(char.feats || []), ...(selectedFeats || [])].map(f => String(f || '').toLowerCase());
+    const conMod = calcMod(char.stats.con);
+    const chaMod = calcMod(char.stats.cha);
+    const rawDie = rollDie(classInfo.hitDie);
+    const dieVal = allF.some(f => f.includes('durable')) ? Math.max(rawDie, Math.max(2, conMod * 2)) : rawDie;
+    const healerBonus = allF.some(f => f.includes('healer')) ? (rollDie(6) + 4 + (char.level || 1)) : 0;
+    const chefBonus = allF.some(f => f.includes('chef')) ? rollDie(8) : 0;
+    const heal = Math.max(1, dieVal + conMod + healerBonus + chefBonus);
     adjustHp(heal);
+    if (allF.some(f => f.includes('inspiring_leader') || f.includes('inspiring leader'))) {
+      const gainedTemp = (char.level || 1) + Math.max(0, chaMod);
+      setTempHp(prev => Math.max(prev, gainedTemp));
+    }
+    const extraNotes = [healerBonus ? 'Healer' : '', chefBonus ? 'Chef' : '', allF.some(f => f.includes('durable')) ? 'Durable' : ''].filter(Boolean).join(', ');
     setCampaign(prev => ({
       ...prev,
-      history: [`Took a short rest (+${heal} HP).`, ...(prev.history || [])]
+      history: [`Took a short rest (+${heal} HP${extraNotes ? ` • ${extraNotes}` : ''}).`, ...(prev.history || [])]
     }));
-    setCombatResources(prev => ({ ...prev, secondWindUsed: Math.max(0, (prev.secondWindUsed || 0) - 1), actionSurgeUsed: 0 }));
+    setCombatResources(prev => ({
+      ...prev,
+      secondWindUsed: Math.max(0, (prev.secondWindUsed || 0) - 1),
+      actionSurgeUsed: 0,
+      superiorityUsed: 0,
+      channelUsed: 0,
+      wildShapeUsed: 0,
+      bardicUsed: (char.level || 1) >= 5 ? 0 : (prev.bardicUsed || 0)
+    }));
     showToast(`Short Rest: recovered +${heal} HP!`);
   };
 
@@ -3807,7 +4509,20 @@ export default function App() {
       Object.entries(prev).forEach(([lvl, s]) => { next[lvl] = { ...s, used: 0 }; });
       return next;
     });
-    setCombatResources({ secondWindUsed: 0, actionSurgeUsed: 0, rageUsed: 0, companionHealingUses: {} });
+    setCombatResources({
+      secondWindUsed: 0, actionSurgeUsed: 0, rageUsed: 0,
+      echoActive: false, echoRow: 'front', unleashUsed: 0,
+      superiorityUsed: 0, bardicUsed: 0, channelUsed: 0,
+      wildShapeUsed: 0, wildShapeForm: null, wildShapeHp: 0,
+      luckUsed: 0,
+      companionHealingUses: {}
+    });
+    const allFL = [...(char.feats || []), ...(selectedFeats || [])].map(f => String(f || '').toLowerCase());
+    const longTemp = Math.max(
+      allFL.some(f => f.includes('chef')) ? getProfBonus(char.level || 1) : 0,
+      allFL.some(f => f.includes('inspiring_leader') || f.includes('inspiring leader')) ? ((char.level || 1) + Math.max(0, calcMod(char.stats.cha))) : 0
+    );
+    if (longTemp > 0) setTempHp(prev => Math.max(prev, longTemp));
     setConditions([]);
     setDeathSaves({ success: 0, fail: 0 });
     showToast('Long Rest: HP, resources & spell slots restored!');
@@ -4502,12 +5217,15 @@ export default function App() {
     const prevTough = getToughHpBonus(char.level, existingFeats);
     const nextTough = getToughHpBonus(nextLevel, nextFeats);
     const toughBonus = nextTough - prevTough;
+    const prevDraconic = getDraconicHpBonus(char.level, char.charClass, prevSubclasses[char.charClass] || char.subclass);
+    const nextDraconic = getDraconicHpBonus(nextLevel, targetClass, grantsSubclass ? levelUpSubclass : (prevSubclasses[targetClass] || char.subclass));
+    const draconicBonus = Math.max(0, nextDraconic - prevDraconic);
 
     // 4. Hit die for the chosen class + new CON mod + retroactive bonuses
     const baseGain = levelUpHpMode === 'roll'
       ? Math.max(1, rollDie(targetClassInfo.hitDie) + nextConMod)
       : Math.max(1, Math.floor(targetClassInfo.hitDie / 2) + 1 + nextConMod);
-    const hpGain = baseGain + retroConHp + toughBonus;
+    const hpGain = baseGain + retroConHp + toughBonus + draconicBonus;
 
     if (grantsSubclass && levelUpSubclass) {
       prevSubclasses[targetClass] = levelUpSubclass;
@@ -4546,6 +5264,20 @@ export default function App() {
         subclass: targetClass === prev.character.charClass && grantsSubclass ? levelUpSubclass : prev.character.subclass
       }
     }));
+    if (grantsAsi && levelUpChoiceMode === 'feat' && levelUpFeatId) {
+      setSelectedFeats(nextFeats);
+    }
+    const nextSlots = getSpellSlotsForLevel(targetClass, nextClassLevel);
+    if (Object.keys(nextSlots).length > 0) {
+      setSpellSlots(prev => {
+        const merged = { ...prev };
+        Object.entries(nextSlots).forEach(([lvl, s]) => {
+          const prevUsed = merged[lvl]?.used || 0;
+          merged[lvl] = { used: Math.min(prevUsed, s.max), max: Math.max(merged[lvl]?.max || 0, s.max) };
+        });
+        return merged;
+      });
+    }
     setShowLevelUpModal(false);
     showToast(`${logNote}!`);
   };
@@ -4853,6 +5585,7 @@ LOCKED PLAYER STATE:
 - Background: ${char.background || 'Adventurer'} (${BACKGROUND_PERKS[char.background] || 'Custom perk'}) | Alignment: ${char.alignment || 'Neutral'}
 - Fighting Style: ${char.fightingStyle ? `${char.fightingStyle} (${FIGHTING_STYLES.find(f => f.name === char.fightingStyle)?.desc || ''})` : 'None'}
 - Active Perks/Feats: ${activeFeatNames || 'None'}
+${buildActivePerksContext(char, FEATS_DB, selectedFeats)}
 - SECRET HIDDEN ORIGIN: ${char.hiddenOrigin || 'Story Traveler'} (Keep this strictly SECRET from NPCs and characters in the story! They do not know the hero came from outside the book.)
 ${char.appearance ? `- Appearance: ${char.appearance}\n` : ''}${char.backstory ? `- Backstory/Origin: ${char.backstory}\n` : ''}- HP: ${char.hp}/${char.maxHp}${tempHp > 0 ? ` (+${tempHp} Temp HP)` : ''} | AC: ${calculateAC()} | Gold: ${char.gold} gp | XP: ${char.xp}
 - Equipped & Carried Gear: ${gearNames || 'None'}
@@ -6437,10 +7170,212 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           const equippedGear = (char.inventory || []).filter(i => i.equipped);
           const heroConditions = conditions.filter(c => c.targetId === 'hero');
           const secondWindLeft = Math.max(0, getMaxSecondWindUses(char) - (combatResources.secondWindUsed || 0));
+          const actionSurgeLeft = Math.max(0, getMaxActionSurgeUses(char) - (combatResources.actionSurgeUsed || 0));
+          const rageLeft = Math.max(0, getMaxRageUses(char) - (combatResources.rageUsed || 0));
           const heroFeats = [...new Set([...(char.feats || []), ...(selectedFeats || [])])];
           const heroSkills = [...new Set([...(char.skills || []), ...Object.keys(skillRanks || {}).filter(k => (skillRanks[k] || 0) > 0)])];
-          const heroSpells = [...(char.cantrips || []), ...(char.spells || [])];
-          const initBonus = calcMod(stats.dex) + (heroFeats.some(f => String(f).toLowerCase().includes('alert')) ? 5 : 0);
+          const heroCantrips = (char.cantrips || []).map(s => ({ name: typeof s === 'string' ? s : s?.name || 'Cantrip', level: 0 }));
+          const heroLeveled = (char.spells || []).map(s => ({ name: typeof s === 'string' ? s : s?.name || 'Spell', level: Math.max(1, Number(typeof s === 'object' ? s?.level : 1) || 1) }));
+          const heroSpells = [...heroCantrips, ...heroLeveled];
+          const gloomInit = hasSubclass(char, 'gloom stalker') ? Math.max(0, calcMod(stats.wis)) : 0;
+          const initBonus = calcMod(stats.dex) + (heroFeats.some(f => String(f).toLowerCase().includes('alert')) ? 5 : 0) + gloomInit;
+
+          const MASTERY_DESC = {
+            cleave: 'On a hit, slice into a second nearby foe (extra splash damage against mobs/swarms).',
+            graze: 'Even on a miss, your weapon glances for ability-modifier damage.',
+            nick: 'Allows an extra light offhand follow-up strike in the same turn.',
+            push: 'Drives a hit target backward on the battlefield.',
+            sap: 'Throws the target off-balance, imposing disadvantage on their next attack.',
+            slow: 'Reduces the target’s speed on a hit.',
+            topple: 'Forces the target off its feet (knocked prone) on a failed balance check.',
+            vex: 'Exposes a gap in the target’s defense, granting advantage on your next strike.'
+          };
+          const ABILITY_DESC = {
+            str: 'Governs raw power, heavy melee weapon attacks and damage, grappling, shoving, and carrying capacity.',
+            dex: 'Governs agility, finesse & ranged weapon attacks, Armor Class (unless wearing heavy armor), and Initiative order.',
+            con: 'Governs toughness, maximum Hit Points, Short Rest healing, and resisting poison/exhaustion.',
+            int: 'Governs memory, logic, arcane lore, investigation, and Wizard spellcasting.',
+            wis: 'Governs intuition, awareness, healing, reading foes, and Cleric/Druid/Ranger spellcasting.',
+            cha: 'Governs force of personality, persuasion, intimidation, deception, and Bard/Paladin/Sorcerer/Warlock spellcasting.'
+          };
+          const CONDITION_DESC = {
+            prone: 'Melee attacks against you have advantage; ranged attacks have disadvantage. Your attacks suffer disadvantage.',
+            poisoned: 'Disadvantage on attack rolls and ability checks.',
+            restrained: 'Speed drops to 0. Attacks against you have advantage; your attacks have disadvantage.',
+            frightened: 'Disadvantage on attack rolls and ability checks while the source is in sight.',
+            sapped: 'Disadvantage on your next attack roll.',
+            vexed: 'The next attack against this target has advantage.',
+            slowed: 'Movement speed reduced by 10 ft.',
+            dodge: 'Incoming attacks have disadvantage while you guard carefully.',
+            hidden: 'Your next attack strikes with advantage; unseen by foes without Alert.',
+            blinded: 'Attacks against you have advantage; your attacks have disadvantage.',
+            bless: 'Add +1d4 to attack rolls.',
+            bane: 'Subtract 1d4 from attack rolls.',
+            raging: 'Barbarian Fury: Bonus melee damage (+2 L1–8, +3 L9–15, +4 L16+) and fierce combat presence.',
+            unconscious: 'Helpless on the ground; attacks against you have advantage. Roll Death Saves each turn.',
+            stabilized: 'No longer slipping toward death while at 0 HP.'
+          };
+
+          const getAcBreakdown = () => {
+            const armor = equippedGear.find(i => i.category === 'Armor');
+            const shield = equippedGear.find(i => i.category === 'Shield');
+            const weapons = equippedGear.filter(i => i.category === 'Weapon');
+            const dexMod = calcMod(stats.dex);
+            const lines = [];
+            if (armor) {
+              const base = armor.baseAc || 10;
+              const cap = typeof armor.dexCap === 'number' ? armor.dexCap : dexMod;
+              const appliedDex = Math.min(dexMod, cap);
+              lines.push({ label: `${armor.name}`, value: `${base}` });
+              if (appliedDex !== 0) lines.push({ label: `DEX modifier (cap ${cap === 99 ? 'none' : cap})`, value: formatMod(appliedDex) });
+              const mag = getItemMagicBonus(armor);
+              if (mag) lines.push({ label: 'Magic armor bonus', value: `+${mag}` });
+            } else if (char.charClass === 'Barbarian') {
+              lines.push({ label: 'Unarmored Defense (10 + DEX + CON)', value: `${10 + dexMod + calcMod(stats.con)}` });
+            } else if (char.charClass === 'Monk') {
+              lines.push({ label: 'Unarmored Defense (10 + DEX + WIS)', value: `${10 + dexMod + calcMod(stats.wis)}` });
+            } else if (hasSubclass(char, 'draconic')) {
+              lines.push({ label: 'Draconic Resilience (13 + DEX)', value: `${13 + dexMod}` });
+            } else {
+              lines.push({ label: 'Base Unarmored', value: '10' });
+              if (dexMod !== 0) lines.push({ label: 'DEX modifier', value: formatMod(dexMod) });
+            }
+            if (shield) {
+              const sb = (shield.acBonus ?? 2) + getItemMagicBonus(shield);
+              lines.push({ label: shield.name, value: `+${sb}` });
+            }
+            if (char.fightingStyle === 'Defense' && armor) lines.push({ label: 'Defense Fighting Style', value: '+1' });
+            if (weapons.length >= 2 && heroFeats.some(f => String(f).toLowerCase().includes('dual'))) {
+              lines.push({ label: 'Dual Wielder Feat', value: '+1' });
+            }
+            equippedGear.filter(i => i.category !== 'Armor' && i.category !== 'Shield' && i.category !== 'Weapon').forEach(acc => {
+              const b = typeof acc.bonusAc === 'number' ? acc.bonusAc : getItemMagicBonus(acc);
+              if (b) lines.push({ label: acc.name, value: `+${b}` });
+            });
+            return lines;
+          };
+
+          const openAbility = (ab) => {
+            const score = stats[ab.key] ?? 10;
+            const mod = calcMod(score);
+            const linked = Object.entries(SKILL_ABILITY_MAP).filter(([, k]) => k === ab.key).map(([sk]) => sk);
+            setSheetInspector({
+              badge: 'Ability Score',
+              title: `${ab.label} — ${score} (${formatMod(mod)})`,
+              accent: 'text-amber-300',
+              summary: ABILITY_DESC[ab.key] || 'Core character attribute.',
+              stats: [
+                { label: 'Score', value: `${score}` },
+                { label: 'Modifier', value: formatMod(mod) },
+                { label: 'Saving Throw', value: formatMod(mod) }
+              ],
+              details: linked.map(sk => {
+                const prof = getActorSkillProfLevel(sk, char, skillRanks);
+                return `${sk}: ${formatMod(getSkillMod(sk, char))} (${prof === 'expert' ? 'Expert' : prof === 'proficient' ? 'Trained' : 'Untrained'})`;
+              })
+            });
+          };
+
+          const getWeaponCombatSummary = (item, isOffhand = false) =>
+            computeWeaponCombatSummary(item, { ...char, stats, level: curLevel, inventory: char.inventory || [] }, isOffhand, heroConditions);
+
+          const openItem = (item, itemIdx = 0) => {
+            const isWeapon = item.category === 'Weapon';
+            const eqMelee = equippedGear.filter(i => i.category === 'Weapon' && getWeaponProperties(i).rangeType !== 'ranged');
+            const isOffhand = isWeapon && item.equipped && getWeaponProperties(item).rangeType !== 'ranged' && eqMelee.length >= 2 && eqMelee[0]?.id !== item.id && eqMelee[0]?.name !== item.name;
+            const wSum = isWeapon ? getWeaponCombatSummary(item, isOffhand) : null;
+            const props = wSum?.props || null;
+            const mag = getItemMagicBonus(item);
+            const masteryKey = props?.masteryKey || (item.mastery ? String(item.mastery).toLowerCase() : null);
+            const itemStats = [];
+            if (item.category) itemStats.push({ label: 'Type', value: isOffhand ? 'Weapon (Offhand)' : item.category });
+            if (wSum) {
+              itemStats.push({ label: 'Attack Bonus', value: formatMod(wSum.totalAtk) });
+              itemStats.push({ label: 'Total Damage', value: wSum.dmgFormula });
+            } else if (item.dmg) {
+              itemStats.push({ label: 'Damage', value: item.dmg });
+            }
+            if (item.baseAc) itemStats.push({ label: 'Base AC', value: `${item.baseAc}` });
+            if (item.acBonus) itemStats.push({ label: 'AC Bonus', value: `+${item.acBonus}` });
+            if (mag > 0) itemStats.push({ label: 'Magic Bonus', value: `+${mag}` });
+            if (item.weightKg) itemStats.push({ label: 'Weight', value: `${item.weightKg} kg` });
+            const details = [];
+            if (wSum) {
+              details.push(`To Hit: ${wSum.atkBreakdown}`);
+              details.push(`Damage: ${wSum.dmgBreakdown}`);
+              if (isOffhand && char.fightingStyle !== 'Two-Weapon Fighting') {
+                details.push('Offhand rule: Ability modifier is only added to offhand damage with the Two-Weapon Fighting style.');
+              }
+              if (char.charClass === 'Barbarian' && props.rangeType !== 'ranged' && !heroConditions.some(c => c.name === 'raging')) {
+                const rVal = curLevel >= 16 ? 4 : curLevel >= 9 ? 3 : 2;
+                details.push(`Rage bonus: +${rVal} melee damage while raging.`);
+              }
+              details.push('Critical hits double weapon damage dice only (flat modifiers are added once).');
+            }
+            if (props) {
+              const pList = [props.rangeType, props.twoHanded ? 'two-handed' : '', props.versatile ? 'versatile' : '', props.light ? 'light' : '', props.ability === 'finesse' ? 'finesse' : '', props.reachFt > 5 ? `reach ${props.reachFt} ft` : ''].filter(Boolean);
+              if (pList.length) details.push(`Properties: ${pList.join(', ')}`);
+              if (masteryKey && MASTERY_DESC[masteryKey]) {
+                details.push(`Mastery (${masteryKey.toUpperCase()}): ${MASTERY_DESC[masteryKey]}`);
+              }
+            }
+            if (item.effect) details.push(`Effect: ${item.effect}`);
+            if (item.note) details.push(item.note);
+            setSheetInspector({
+              badge: item.equipped ? 'Equipped Item' : 'Inventory Item',
+              title: item.name,
+              accent: 'text-sky-300',
+              summary: item.category === 'Weapon'
+                ? 'Used in the Strike menu during combat. Attacks scale with your relevant ability modifier, proficiency, and fighting style.'
+                : item.category === 'Consumable'
+                  ? 'Usable from the Use Item tab during combat or directly in the story.'
+                  : 'Contributes passively to your hero’s defenses and loadout.',
+              stats: itemStats,
+              details
+            });
+          };
+
+          const openSkill = (sk) => {
+            const abKey = SKILL_ABILITY_MAP[sk] || 'wis';
+            const prof = getActorSkillProfLevel(sk, char, skillRanks);
+            const tactics = TACTICAL_ACTIONS.filter(t => t.skill === sk);
+            setSheetInspector({
+              badge: 'Skill',
+              title: `${sk} (${formatMod(getSkillMod(sk, char))})`,
+              accent: 'text-emerald-300',
+              summary: `Uses your ${abKey.toUpperCase()} modifier${prof === 'expert' ? ' plus double Proficiency Bonus (Expert).' : prof === 'proficient' ? ' plus Proficiency Bonus (Trained).' : '.'}`,
+              stats: [
+                { label: 'Governing Stat', value: abKey.toUpperCase() },
+                { label: 'Total Bonus', value: formatMod(getSkillMod(sk, char)) },
+                { label: 'Training', value: prof === 'expert' ? 'Expert' : prof === 'proficient' ? 'Trained' : 'Untrained' }
+              ],
+              details: tactics.length > 0
+                ? tactics.map(t => `Unlocks battle tactic "${t.label}": ${t.summary}.`)
+                : ['Used in story exploration, dialogue, and AI DM skill checks.'],
+              skillToggle: sk
+            });
+          };
+
+          const openSpell = (sp) => {
+            const isCantrip = sp.level === 0;
+            const castMod = getSpellcastingMod(char);
+            const slotInfo = !isCantrip ? spellSlots[sp.level] : null;
+            const left = slotInfo ? Math.max(0, (slotInfo.max || 0) - (slotInfo.used || 0)) : 0;
+            setSheetInspector({
+              badge: isCantrip ? 'Cantrip' : `Level ${sp.level} Spell`,
+              title: sp.name,
+              accent: 'text-sky-300',
+              summary: isCantrip
+                ? 'At-will spell. Never consumes a spell slot and stays available even when all slots are spent.'
+                : `Prepared spell. Consumes 1 Level ${sp.level} spell slot per cast in battle.`,
+              stats: [
+                { label: 'Slot Cost', value: isCantrip ? 'None (At-Will)' : `Level ${sp.level}` },
+                { label: 'Spell Attack', value: formatMod(castMod + profBonus) },
+                ...(slotInfo ? [{ label: 'Slots Left', value: `${left}/${slotInfo.max || 0}` }] : [])
+              ],
+              details: ['Available inside the Cast Spell tab during combat.']
+            });
+          };
 
           return (
             <div className="space-y-3">
@@ -6484,9 +7419,24 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     {/* HP Bar + Controls */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-emerald-300 flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setSheetInspector({
+                            badge: 'Vitality',
+                            title: `Hit Points — ${char.hp}/${char.maxHp}`,
+                            accent: 'text-emerald-300',
+                            summary: 'Your hero’s remaining stamina and life force. At 0 HP you fall unconscious and must roll Death Saves each round.',
+                            stats: [
+                              { label: 'Current HP', value: `${char.hp}` },
+                              { label: 'Maximum HP', value: `${char.maxHp}` },
+                              { label: 'Hit Die', value: `d${classInfo?.hitDie || 8}` }
+                            ],
+                            details: ['Short Rest spends a Hit Die + CON mod to recover HP.', 'Long Rest restores full HP, resources, and all spell slots.']
+                          })}
+                          className="font-bold text-emerald-300 flex items-center gap-1 hover:underline"
+                        >
                           <Heart className="w-3.5 h-3.5" /> HP {char.hp}/{char.maxHp}
-                        </span>
+                        </button>
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
@@ -6538,18 +7488,68 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     </div>
                   </div>
 
-                  {/* Core Combat Stats */}
+                  {/* Core Combat Stats (clickable for full breakdowns) */}
                   <div className="grid grid-cols-4 gap-2 text-center">
                     {[
-                      { label: 'Armor Class', value: calculateAC(), color: 'text-sky-300' },
-                      { label: 'Speed', value: `${heroBaseSpeed} ft`, color: 'text-emerald-300' },
-                      { label: 'Initiative', value: formatMod(initBonus), color: 'text-amber-300' },
-                      { label: 'Hit Die', value: `d${classInfo?.hitDie || 8}`, color: 'text-rose-300' }
+                      {
+                        label: 'Armor Class', value: calculateAC(), color: 'text-sky-300',
+                        onClick: () => setSheetInspector({
+                          badge: 'Derived Stat',
+                          title: `Armor Class — ${calculateAC()}`,
+                          accent: 'text-sky-300',
+                          summary: 'How difficult you are to strike cleanly in battle. Calculated automatically from armor, shield, stats, feats, and fighting style.',
+                          stats: getAcBreakdown(),
+                          details: ['Standing in the Rear line behind a Front-line ally adds +2 cover AC against melee foes.']
+                        })
+                      },
+                      {
+                        label: 'Speed', value: `${heroBaseSpeed} ft`, color: 'text-emerald-300',
+                        onClick: () => setSheetInspector({
+                          badge: 'Movement',
+                          title: `Speed — ${heroBaseSpeed} ft`,
+                          accent: 'text-emerald-300',
+                          summary: 'Distance your hero can cover each round on the tactical grid. Higher speed also boosts enemy initiative ordering.',
+                          stats: [{ label: 'Base Speed', value: `${heroBaseSpeed} ft` }, { label: 'Grid Squares', value: `${Math.floor(heroBaseSpeed / 5)} sq` }],
+                          details: ['Drag your card between Front and Rear rows freely inside the Formation Map.']
+                        })
+                      },
+                      {
+                        label: 'Initiative', value: formatMod(initBonus), color: 'text-amber-300',
+                        onClick: () => setSheetInspector({
+                          badge: 'Turn Order',
+                          title: `Initiative — ${formatMod(initBonus)}`,
+                          accent: 'text-amber-300',
+                          summary: 'Determines who acts first during sequential turn playback each round.',
+                          stats: [
+                            { label: 'DEX Mod', value: formatMod(calcMod(stats.dex)) },
+                            ...(heroFeats.some(f => String(f).toLowerCase().includes('alert')) ? [{ label: 'Alert Feat', value: '+5' }] : []),
+                            ...(gloomInit > 0 ? [{ label: 'Gloom Stalker (WIS)', value: `+${gloomInit}` }] : []),
+                            { label: 'Total', value: formatMod(initBonus) }
+                          ],
+                          details: ['Higher Initiative lets your rectangle slam into foes first!']
+                        })
+                      },
+                      {
+                        label: 'Hit Die', value: `d${classInfo?.hitDie || 8}`, color: 'text-rose-300',
+                        onClick: () => setSheetInspector({
+                          badge: 'Class Vitality',
+                          title: `Hit Die — d${classInfo?.hitDie || 8}`,
+                          accent: 'text-rose-300',
+                          summary: `Class hit die for ${char.charClass || 'your hero'}. Used for Short Rest recovery and HP growth on level-up.`,
+                          stats: [{ label: 'Die Size', value: `d${classInfo?.hitDie || 8}` }, { label: 'CON Mod', value: formatMod(calcMod(stats.con)) }],
+                          details: ['Short Rest recovers 1 Hit Die + CON modifier HP.']
+                        })
+                      }
                     ].map(stat => (
-                      <div key={stat.label} className="p-2.5 rounded-2xl bg-slate-900 border border-slate-800">
+                      <button
+                        key={stat.label}
+                        type="button"
+                        onClick={stat.onClick}
+                        className="p-2.5 rounded-2xl bg-slate-900 border border-slate-800 hover:border-amber-400/60 transition cursor-pointer"
+                      >
                         <div className={`text-lg font-black ${stat.color}`}>{stat.value}</div>
                         <div className="text-[10px] text-slate-400 font-semibold">{stat.label}</div>
-                      </div>
+                      </button>
                     ))}
                   </div>
 
@@ -6559,11 +7559,16 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       const score = stats[ab.key] ?? 10;
                       const mod = calcMod(score);
                       return (
-                        <div key={ab.key} className="p-2.5 rounded-2xl bg-slate-900 border border-slate-800 text-center">
+                        <button
+                          key={ab.key}
+                          type="button"
+                          onClick={() => openAbility(ab)}
+                          className="p-2.5 rounded-2xl bg-slate-900 border border-slate-800 hover:border-amber-400/60 text-center transition cursor-pointer"
+                        >
                           <div className="text-[10px] font-bold text-slate-400 uppercase">{ab.label}</div>
                           <div className="text-lg font-black text-slate-100">{score}</div>
                           <div className="text-xs font-bold text-amber-300">{formatMod(mod)}</div>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -6574,9 +7579,21 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       <div className="text-[10px] font-bold uppercase tracking-wider text-violet-300">Active Status</div>
                       <div className="flex flex-wrap gap-1.5">
                         {heroConditions.map(c => (
-                          <span key={c.id} className="px-2 py-0.5 rounded-lg bg-violet-500/20 border border-violet-500/40 text-violet-200 font-bold capitalize">
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => setSheetInspector({
+                              badge: 'Active Condition',
+                              title: CONDITION_LABELS[c.name] || c.name,
+                              accent: 'text-violet-300',
+                              summary: CONDITION_DESC[c.name] || 'Active combat condition affecting this actor.',
+                              stats: [{ label: 'Remaining Rounds', value: c.rounds === -1 ? 'Until cleared' : `${c.rounds}` }],
+                              details: ['Conditions clear automatically as rounds pass or on a Long Rest.']
+                            })}
+                            className="px-2 py-0.5 rounded-lg bg-violet-500/20 border border-violet-500/40 hover:border-violet-300 text-violet-200 font-bold capitalize transition cursor-pointer"
+                          >
                             {CONDITION_LABELS[c.name] || c.name}
-                          </span>
+                          </button>
                         ))}
                       </div>
                       {char.hp <= 0 && (
@@ -6596,19 +7613,184 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Combat Resources</div>
                     <div className="flex flex-wrap gap-1.5 text-xs">
                       {char.charClass === 'Fighter' && (
-                        <span className="px-2.5 py-1 rounded-xl bg-slate-950 border border-amber-500/30 text-amber-300 font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setSheetInspector({
+                            badge: 'Class Feature • Fighter',
+                            title: 'Second Wind',
+                            accent: 'text-amber-300',
+                            summary: 'Bonus Action: Recover 1d10 + Fighter level HP mid-battle.',
+                            stats: [{ label: 'Uses Left', value: `${secondWindLeft}/${getMaxSecondWindUses(char)}` }, { label: 'Reset', value: 'Short / Long Rest' }],
+                            details: ['Available inside the Tactics tab during combat.']
+                          })}
+                          className="px-2.5 py-1 rounded-xl bg-slate-950 border border-amber-500/30 hover:border-amber-400 text-amber-300 font-bold transition cursor-pointer"
+                        >
                           Second Wind: {secondWindLeft}/{getMaxSecondWindUses(char)}
-                        </span>
+                        </button>
+                      )}
+                      {char.charClass === 'Fighter' && curLevel >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setSheetInspector({
+                            badge: 'Class Feature • Fighter L2+',
+                            title: 'Action Surge',
+                            accent: 'text-amber-200',
+                            summary: 'Push past your limits to take an immediate extra action without letting enemies act first.',
+                            stats: [{ label: 'Uses Left', value: `${actionSurgeLeft}/${getMaxActionSurgeUses(char)}` }, { label: 'Reset', value: 'Short / Long Rest' }],
+                            details: ['Available inside the Tactics tab during combat.']
+                          })}
+                          className="px-2.5 py-1 rounded-xl bg-slate-950 border border-amber-400/30 hover:border-amber-300 text-amber-200 font-bold transition cursor-pointer"
+                        >
+                          Action Surge: {actionSurgeLeft}/{getMaxActionSurgeUses(char)}
+                        </button>
+                      )}
+                      {char.charClass === 'Barbarian' && (
+                        <button
+                          type="button"
+                          onClick={() => setSheetInspector({
+                            badge: 'Class Feature • Barbarian',
+                            title: 'Rage',
+                            accent: 'text-rose-300',
+                            summary: 'Enter primal battle-fury for bonus melee damage (+2 L1–8, +3 L9–15, +4 L16+) and fierce staying power.',
+                            stats: [{ label: 'Uses Left', value: `${rageLeft}/${getMaxRageUses(char)}` }, { label: 'Reset', value: 'Long Rest' }],
+                            details: ['Toggle on or off inside the Tactics tab during combat.']
+                          })}
+                          className="px-2.5 py-1 rounded-xl bg-slate-950 border border-rose-500/30 hover:border-rose-400 text-rose-300 font-bold transition cursor-pointer"
+                        >
+                          Rage: {rageLeft}/{getMaxRageUses(char)}
+                        </button>
+                      )}
+                      {hasSubclass(char, 'echo knight') && curLevel >= 3 && (
+                        <button
+                          type="button"
+                          onClick={() => setSheetInspector({
+                            badge: 'Subclass Feature • Echo Knight',
+                            title: 'Unleash Incarnation',
+                            accent: 'text-indigo-300',
+                            summary: 'Summon a spectral Echo on the Formation Map, swap positions with it, and unleash extra melee strikes from its square.',
+                            stats: [{ label: 'Uses Left', value: `${Math.max(0, getMaxUnleashUses(char) - (combatResources.unleashUsed || 0))}/${getMaxUnleashUses(char)}` }, { label: 'Reset', value: 'Long Rest' }],
+                            details: ['Echo status: ' + (combatResources.echoActive ? 'Manifested' : 'Inactive')]
+                          })}
+                          className="px-2.5 py-1 rounded-xl bg-slate-950 border border-indigo-500/30 hover:border-indigo-400 text-indigo-300 font-bold transition cursor-pointer"
+                        >
+                          Echo: {Math.max(0, getMaxUnleashUses(char) - (combatResources.unleashUsed || 0))}/{getMaxUnleashUses(char)}
+                        </button>
+                      )}
+                      {hasSubclass(char, 'battle master') && curLevel >= 3 && (
+                        <button
+                          type="button"
+                          onClick={() => setSheetInspector({
+                            badge: 'Subclass Feature • Battle Master',
+                            title: 'Superiority Dice',
+                            accent: 'text-sky-300',
+                            summary: 'Fuel tactical maneuvers: Trip Attack (knock prone), Disarming Attack (impose disadvantage), and Riposte counter-strikes.',
+                            stats: [{ label: 'Dice Left', value: `${Math.max(0, getMaxSuperiorityDice(char) - (combatResources.superiorityUsed || 0))}/${getMaxSuperiorityDice(char)}` }, { label: 'Die', value: `d${getSuperiorityDieSides(char)}` }],
+                            details: ['Restored on a Short or Long Rest.']
+                          })}
+                          className="px-2.5 py-1 rounded-xl bg-slate-950 border border-sky-500/30 hover:border-sky-400 text-sky-300 font-bold transition cursor-pointer"
+                        >
+                          Superiority: {Math.max(0, getMaxSuperiorityDice(char) - (combatResources.superiorityUsed || 0))}/{getMaxSuperiorityDice(char)}
+                        </button>
+                      )}
+                      {char.charClass === 'Bard' && (
+                        <button
+                          type="button"
+                          onClick={() => setSheetInspector({
+                            badge: 'Class Feature • Bard',
+                            title: 'Bardic Inspiration',
+                            accent: 'text-fuchsia-300',
+                            summary: 'Grant an inspiration die (+d6 to +d12) boosting your next attack silently in battle.',
+                            stats: [{ label: 'Uses Left', value: `${Math.max(0, getMaxBardicUses(char) - (combatResources.bardicUsed || 0))}/${getMaxBardicUses(char)}` }, { label: 'Die', value: `d${getBardicDieSides(char)}` }],
+                            details: [curLevel >= 5 ? 'Restored on a Short or Long Rest.' : 'Restored on a Long Rest.']
+                          })}
+                          className="px-2.5 py-1 rounded-xl bg-slate-950 border border-fuchsia-500/30 hover:border-fuchsia-400 text-fuchsia-300 font-bold transition cursor-pointer"
+                        >
+                          Inspiration: {Math.max(0, getMaxBardicUses(char) - (combatResources.bardicUsed || 0))}/{getMaxBardicUses(char)}
+                        </button>
+                      )}
+                      {char.charClass === 'Cleric' && curLevel >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setSheetInspector({
+                            badge: 'Class Feature • Cleric',
+                            title: 'Channel Divinity',
+                            accent: 'text-yellow-300',
+                            summary: 'Invoke divine power to Turn Undead or restore party vitality with Preserve Life.',
+                            stats: [{ label: 'Uses Left', value: `${Math.max(0, getMaxChannelUses(char) - (combatResources.channelUsed || 0))}/${getMaxChannelUses(char)}` }, { label: 'Reset', value: 'Short / Long Rest' }],
+                            details: ['Available inside the Tactics tab during combat.']
+                          })}
+                          className="px-2.5 py-1 rounded-xl bg-slate-950 border border-yellow-500/30 hover:border-yellow-400 text-yellow-300 font-bold transition cursor-pointer"
+                        >
+                          Channel: {Math.max(0, getMaxChannelUses(char) - (combatResources.channelUsed || 0))}/{getMaxChannelUses(char)}
+                        </button>
+                      )}
+                      {getMaxLuckPoints(char) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSheetInspector({
+                            badge: 'Feat • Combat Wired',
+                            title: 'Lucky',
+                            accent: 'text-amber-200',
+                            summary: 'Silently spend 1 Luck Point to reroll a missed attack under the hood during battle.',
+                            stats: [{ label: 'Luck Left', value: `${Math.max(0, getMaxLuckPoints(char) - (combatResources.luckUsed || 0))}/${getMaxLuckPoints(char)}` }, { label: 'Reset', value: 'Long Rest' }],
+                            details: ['Rerolls happen automatically on misses while hidden from battle narration.']
+                          })}
+                          className="px-2.5 py-1 rounded-xl bg-slate-950 border border-amber-400/30 hover:border-amber-300 text-amber-200 font-bold transition cursor-pointer"
+                        >
+                          Luck: {Math.max(0, getMaxLuckPoints(char) - (combatResources.luckUsed || 0))}/{getMaxLuckPoints(char)}
+                        </button>
+                      )}
+                      {char.charClass === 'Druid' && curLevel >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setSheetInspector({
+                            badge: 'Class Feature • Druid',
+                            title: 'Wild Shape',
+                            accent: 'text-emerald-300',
+                            summary: 'Shift into a beast form with a temporary HP buffer that absorbs damage before your true HP.',
+                            stats: [{ label: 'Uses Left', value: `${Math.max(0, getMaxWildShapeUses(char) - (combatResources.wildShapeUsed || 0))}/${getMaxWildShapeUses(char)}` }, { label: 'Active Form', value: combatResources.wildShapeForm || 'None' }],
+                            details: ['Restored on a Short or Long Rest.']
+                          })}
+                          className="px-2.5 py-1 rounded-xl bg-slate-950 border border-emerald-500/30 hover:border-emerald-400 text-emerald-300 font-bold transition cursor-pointer"
+                        >
+                          Wild Shape: {Math.max(0, getMaxWildShapeUses(char) - (combatResources.wildShapeUsed || 0))}/{getMaxWildShapeUses(char)}
+                        </button>
                       )}
                       {Object.entries(spellSlots).map(([lvl, s]) => (
-                        <span key={lvl} className="px-2.5 py-1 rounded-xl bg-slate-950 border border-sky-500/30 text-sky-300 font-bold">
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => setSheetInspector({
+                            badge: 'Spellcasting Resource',
+                            title: `Level ${lvl} Spell Slots`,
+                            accent: 'text-sky-300',
+                            summary: `Spent when casting Level ${lvl} spells. Cantrips never cost spell slots.`,
+                            stats: [{ label: 'Remaining', value: `${Math.max(0, (s.max || 0) - (s.used || 0))}/${s.max || 0}` }, { label: 'Reset', value: 'Long Rest' }],
+                            details: ['Restored fully on a Long Rest.']
+                          })}
+                          className="px-2.5 py-1 rounded-xl bg-slate-950 border border-sky-500/30 hover:border-sky-400 text-sky-300 font-bold transition cursor-pointer"
+                        >
                           Tier {lvl} Slots: {Math.max(0, (s.max || 0) - (s.used || 0))}/{s.max || 0}
-                        </span>
+                        </button>
                       ))}
                       {char.fightingStyle && (
-                        <span className="px-2.5 py-1 rounded-xl bg-slate-950 border border-emerald-500/30 text-emerald-300 font-bold">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const fsObj = FIGHTING_STYLES.find(f => f.name === char.fightingStyle);
+                            setSheetInspector({
+                              badge: 'Fighting Style',
+                              title: char.fightingStyle,
+                              accent: 'text-emerald-300',
+                              summary: fsObj?.desc || 'Specialized combat training applied automatically in battle.',
+                              stats: [{ label: 'Type', value: 'Passive' }],
+                              details: ['Always active during combat resolution.']
+                            });
+                          }}
+                          className="px-2.5 py-1 rounded-xl bg-slate-950 border border-emerald-500/30 hover:border-emerald-400 text-emerald-300 font-bold transition cursor-pointer"
+                        >
                           Style: {char.fightingStyle}
-                        </span>
+                        </button>
                       )}
                     </div>
                   </div>
@@ -6618,17 +7800,29 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Equipped Loadout</div>
                     {equippedGear.length > 0 ? (
                       <div className="space-y-1.5">
-                        {equippedGear.map((item, idx) => (
-                          <div key={item.id || idx} className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800">
-                            <div>
-                              <span className="font-bold text-slate-100">{item.name}</span>
-                              <span className="ml-1.5 text-[10px] text-slate-400">{item.category}</span>
-                            </div>
-                            <span className="text-[10px] font-semibold text-amber-300">
-                              {item.dmg || (item.baseAc ? `AC ${item.baseAc}` : item.acBonus ? `+${item.acBonus} AC` : '')}
-                            </span>
-                          </div>
-                        ))}
+                        {equippedGear.map((item, idx) => {
+                          const eqWeapons = equippedGear.filter(i => i.category === 'Weapon');
+                          const isOff = item.category === 'Weapon' && eqWeapons.length >= 2 && eqWeapons[0]?.id !== item.id && eqWeapons[0]?.name !== item.name;
+                          const displayRight = item.category === 'Weapon'
+                            ? getWeaponCombatSummary(item, isOff).dmgFormula
+                            : (item.baseAc ? `AC ${item.baseAc}` : item.acBonus ? `+${item.acBonus} AC` : '');
+                          return (
+                            <button
+                              key={item.id || idx}
+                              type="button"
+                              onClick={() => openItem(item, idx)}
+                              className="w-full flex items-center justify-between text-xs px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-amber-400/60 transition cursor-pointer text-left"
+                            >
+                              <div>
+                                <span className="font-bold text-slate-100">{item.name}</span>
+                                <span className="ml-1.5 text-[10px] text-slate-400">{isOff ? 'Weapon • Offhand' : item.category}</span>
+                              </div>
+                              <span className="text-[10px] font-semibold text-amber-300">
+                                {displayRight} ›
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     ) : (
                       <div className="text-xs text-slate-500 italic">No gear equipped. Equip items in the Gear tab.</div>
@@ -6642,9 +7836,14 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       {heroSkills.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
                           {heroSkills.map(sk => (
-                            <span key={sk} className="px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-700 text-[10px] text-slate-200 font-semibold">
+                            <button
+                              key={sk}
+                              type="button"
+                              onClick={() => openSkill(sk)}
+                              className="px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-700 hover:border-emerald-400/70 text-[10px] text-slate-200 font-semibold transition cursor-pointer"
+                            >
                               {sk} {formatMod(getSkillMod(sk, char))}
-                            </span>
+                            </button>
                           ))}
                         </div>
                       ) : (
@@ -6652,23 +7851,70 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       )}
                       {heroFeats.length > 0 && (
                         <div className="flex flex-wrap gap-1 pt-1">
-                          {heroFeats.map(ft => (
-                            <span key={ft} className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-[10px] text-amber-300 font-semibold">
-                              {ft}
-                            </span>
-                          ))}
+                          {heroFeats.map(ft => {
+                            const fObj = FEATS_DB.find(f => f.name.toLowerCase() === String(ft).toLowerCase() || f.id === String(ft).toLowerCase());
+                            const wStatus = getFeatWiringStatus(fObj?.name || ft);
+                            const fLow = String(fObj?.name || ft).toLowerCase();
+                            const extraDetail = fLow.includes('observant')
+                              ? `Passive Perception ${10 + getSkillModCore('Perception', char, skillRanks) + 5} • Passive Investigation ${10 + getSkillModCore('Investigation', char, skillRanks) + 5}`
+                              : fLow.includes('war caster')
+                                ? 'Advantage on concentration saves when damaged while concentrating.'
+                                : fLow.includes('mage slayer')
+                                  ? 'Disrupts enemy casters and pressures concentration.'
+                                  : wStatus === 'Combat Wired'
+                                    ? 'Enforced automatically in client-side combat math.'
+                                    : wStatus === 'Rest / Sheet Wired'
+                                      ? 'Applied automatically on Short/Long Rest or Character Sheet stats.'
+                                      : 'Actively injected into the AI DM prompt for story, clues, and RP outcomes.';
+                            return (
+                              <button
+                                key={ft}
+                                type="button"
+                                onClick={() => setSheetInspector({
+                                  badge: `Feat • ${wStatus}`,
+                                  title: fObj?.name || ft,
+                                  accent: wStatus === 'Combat Wired' ? 'text-emerald-300' : wStatus === 'Rest / Sheet Wired' ? 'text-sky-300' : 'text-amber-300',
+                                  summary: fObj?.bonus || 'Active character feat.',
+                                  stats: [{ label: 'Status', value: 'Acquired' }, { label: 'Wiring', value: wStatus }],
+                                  details: [extraDetail]
+                                })}
+                                className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 hover:border-amber-300 text-[10px] text-amber-300 font-semibold transition cursor-pointer"
+                              >
+                                {ft}
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
 
+                    <div className="p-2.5 rounded-2xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Passive Senses</span>
+                      {(() => {
+                        const obsBonus = heroFeats.some(f => String(f).toLowerCase().includes('observant')) ? 5 : 0;
+                        const pPerc = 10 + getSkillModCore('Perception', char, skillRanks) + obsBonus;
+                        const pInv = 10 + getSkillModCore('Investigation', char, skillRanks) + obsBonus;
+                        return (
+                          <span className="text-slate-200 font-semibold">
+                            Perception <strong className="text-amber-300">{pPerc}</strong> • Investigation <strong className="text-amber-300">{pInv}</strong>
+                            {obsBonus > 0 && <span className="ml-1.5 text-[10px] text-sky-300">(+5 Observant)</span>}
+                          </span>
+                        );
+                      })()}
+                    </div>
                     <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-1.5">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Spells &amp; Cantrips</div>
                       {heroSpells.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
                           {heroSpells.map(sp => (
-                            <span key={sp} className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-500/30 text-[10px] text-sky-300 font-semibold">
-                              {sp}
-                            </span>
+                            <button
+                              key={`${sp.level}-${sp.name}`}
+                              type="button"
+                              onClick={() => openSpell(sp)}
+                              className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-500/30 hover:border-sky-300 text-[10px] text-sky-300 font-semibold transition cursor-pointer"
+                            >
+                              {sp.name}{sp.level === 0 ? ' •' : ''}
+                            </button>
                           ))}
                         </div>
                       ) : (
@@ -6701,6 +7947,80 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       </ul>
                     ) : (
                       <div className="text-xs text-slate-500 italic">No milestones recorded yet.</div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Clickable Character Sheet Detail Inspector Modal (matches Companions tab style) */}
+              {sheetInspector && (
+                <div
+                  data-testid="sheet-inspector-modal"
+                  className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+                  onClick={() => setSheetInspector(null)}
+                >
+                  <div
+                    className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-4 space-y-3"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                          {sheetInspector.badge}
+                        </div>
+                        <h3 className={`text-lg font-black ${sheetInspector.accent || 'text-amber-300'}`}>
+                          {sheetInspector.title}
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSheetInspector(null)}
+                        className="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-300 hover:text-white"
+                      >
+                        Close
+                      </button>
+                    </div>
+
+                    <p className="text-xs text-slate-300 leading-relaxed">{sheetInspector.summary}</p>
+
+                    {Array.isArray(sheetInspector.stats) && sheetInspector.stats.length > 0 && (
+                      <div className="space-y-1 p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                        {sheetInspector.stats.map((row, idx) => (
+                          <div key={idx} className="flex items-center justify-between text-xs">
+                            <span className="text-slate-400">{row.label}</span>
+                            <span className="font-bold text-slate-100">{row.value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {Array.isArray(sheetInspector.details) && sheetInspector.details.length > 0 && (
+                      <ul className="space-y-1 text-[11px] text-slate-300">
+                        {sheetInspector.details.map((d, idx) => (
+                          <li key={idx} className="flex items-start gap-1.5">
+                            <span className="text-amber-400 shrink-0">•</span>
+                            <span>{d}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {sheetInspector.skillToggle && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sk = sheetInspector.skillToggle;
+                          setSkillRanks(prev => {
+                            const cur = prev[sk] || 0;
+                            const next = (cur + 1) % 3;
+                            return { ...prev, [sk]: next };
+                          });
+                          setSheetInspector(null);
+                        }}
+                        className="w-full py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30"
+                      >
+                        Cycle Training (Untrained → Trained → Expert)
+                      </button>
                     )}
                   </div>
                 </div>
@@ -7579,7 +8899,14 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <div className="text-base font-black text-amber-300">{activeComp.name}</div>
-                            <div className="text-[11px] text-slate-400">{activeComp.role}</div>
+                            <div className="text-[11px] text-slate-400">
+                              Lv.{activeComp.level || 1}{activeComp.charClass ? ` ${activeComp.charClass}` : ''} • {activeComp.role}
+                            </div>
+                            {activeComp.fightingStyle && (
+                              <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/35 text-[10px] font-bold text-indigo-300">
+                                Style: {activeComp.fightingStyle}
+                              </span>
+                            )}
                           </div>
                           <div className="flex flex-wrap justify-end gap-1 text-[11px] font-bold">
                             <span className="px-2 py-0.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300">
@@ -7692,6 +9019,8 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                             <div className="flex flex-wrap gap-1.5">
                               {activeComp.gear.map((g, i) => {
                                 const isSel = selectedCompItem === g;
+                                const cwSum = computeWeaponCombatSummary(g, activeComp, false);
+                                const label = typeof g === 'string' ? g : g?.name || 'Item';
                                 return (
                                   <button
                                     key={i}
@@ -7703,18 +9032,50 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                                         : 'bg-slate-900 border-slate-800 text-slate-200 hover:border-amber-500/40'
                                     }`}
                                   >
-                                    {g}
+                                    {label}
+                                    {cwSum && (
+                                      <span className="ml-1.5 text-[10px] font-bold text-rose-300">
+                                        {formatMod(cwSum.totalAtk)} · {cwSum.dmgFormula.split(' ')[0]}
+                                      </span>
+                                    )}
                                   </button>
                                 );
                               })}
                             </div>
                           )}
-                          {selectedCompItem && activeComp.gear.includes(selectedCompItem) && (
-                            <div className="p-2.5 rounded-xl bg-slate-900 border border-amber-500/40 text-[11px] text-slate-300">
-                              <strong className="text-amber-300">{selectedCompItem}:</strong>{' '}
-                              {COMPANION_ITEM_DESCS[selectedCompItem] || 'Signature companion gear maintained for the journey.'}
-                            </div>
-                          )}
+                          {selectedCompItem && activeComp.gear.includes(selectedCompItem) && (() => {
+                            const cwSum = computeWeaponCombatSummary(selectedCompItem, activeComp, false);
+                            const itemLabel = typeof selectedCompItem === 'string' ? selectedCompItem : selectedCompItem?.name || 'Item';
+                            return (
+                              <div className="p-2.5 rounded-xl bg-slate-900 border border-amber-500/40 text-[11px] text-slate-300 space-y-1.5">
+                                <div>
+                                  <strong className="text-amber-300">{itemLabel}:</strong>{' '}
+                                  {COMPANION_ITEM_DESCS[itemLabel] || 'Signature companion gear maintained for the journey.'}
+                                </div>
+                                {cwSum && (
+                                  <div className="pt-1.5 border-t border-slate-800 space-y-1">
+                                    <div className="flex flex-wrap gap-2 text-[11px]">
+                                      <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 text-sky-200 font-bold">
+                                        To Hit: {formatMod(cwSum.totalAtk)}
+                                      </span>
+                                      <span className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-200 font-bold">
+                                        Damage: {cwSum.dmgFormula}
+                                      </span>
+                                    </div>
+                                    <div className="text-[10px] text-slate-400">
+                                      Hit breakdown: {cwSum.atkBreakdown}
+                                    </div>
+                                    <div className="text-[10px] text-slate-400">
+                                      Damage breakdown: {cwSum.dmgBreakdown}
+                                    </div>
+                                    {cwSum.styleNotes.map((n, ni) => (
+                                      <div key={ni} className="text-[10px] text-indigo-300">{n}</div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                     )}
@@ -8315,6 +9676,10 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         const avgBase = Math.max(1, Math.floor(targetClassInfo.hitDie / 2) + 1 + conMod);
         const willGetTough = grantsAsi && levelUpChoiceMode === 'feat' && levelUpFeatId === 'tough' && !existingFeats.includes('tough');
         const toughPreview = willGetTough ? nextLevel * 2 : (existingFeats.includes('tough') ? 2 : 0);
+        const effDraconicSub = grantsSubclass ? levelUpSubclass : (prevSubclasses[targetClass] || char.subclass);
+        const prevDracPreview = getDraconicHpBonus(char.level, char.charClass, prevSubclasses[char.charClass] || char.subclass);
+        const nextDracPreview = getDraconicHpBonus(nextLevel, targetClass, effDraconicSub);
+        const draconicPreview = Math.max(0, nextDracPreview - prevDracPreview);
 
         return (
           <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
@@ -8372,6 +9737,11 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 {toughPreview > 0 && (
                   <div className="text-[11px] text-emerald-300 font-semibold">
                     + Tough Feat Bonus: +{toughPreview} HP {willGetTough ? `(Retroactive for all ${nextLevel} levels!)` : '(+2/level)'}
+                  </div>
+                )}
+                {draconicPreview > 0 && (
+                  <div className="text-[11px] text-amber-300 font-semibold">
+                    + Draconic Bloodline Bonus: +{draconicPreview} HP {prevDracPreview === 0 ? `(Retroactive for all ${nextLevel} levels!)` : '(+1/level)'}
                   </div>
                 )}
               </div>
@@ -8898,6 +10268,75 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 onClick: () => executeCombatRound({ action: 'Rage', targetId: selectedTarget?.id, target: selectedTarget?.name })
               });
             }
+            if (hasSubclass(char, 'echo knight') && heroLevel >= 3) {
+              if (!combatResources.echoActive) {
+                list.push({
+                  label: 'Manifest Spectral Echo',
+                  hint: 'Echo Knight',
+                  onClick: () => executeCombatRound({ action: 'Manifest Echo', targetId: selectedTarget?.id, target: selectedTarget?.name })
+                });
+              } else {
+                list.push({
+                  label: 'Swap Places with Echo',
+                  hint: 'Echo Swap',
+                  onClick: () => executeCombatRound({ action: 'Echo Swap', targetId: selectedTarget?.id, target: selectedTarget?.name })
+                });
+                const unleashLeft = Math.max(0, getMaxUnleashUses(char) - (combatResources.unleashUsed || 0));
+                if (unleashLeft > 0 && selectedTarget) {
+                  list.push({
+                    label: 'Strike from Echo (Unleash Incarnation)',
+                    hint: `${unleashLeft} left`,
+                    onClick: () => executeCombatRound({ action: 'Unleash Incarnation', targetId: selectedTarget.id, target: selectedTarget.name })
+                  });
+                }
+              }
+            }
+            if (hasSubclass(char, 'battle master') && heroLevel >= 3) {
+              const supLeft = Math.max(0, getMaxSuperiorityDice(char) - (combatResources.superiorityUsed || 0));
+              if (supLeft > 0) {
+                list.push(
+                  { label: 'Trip Attack', hint: `${supLeft} dice`, onClick: () => executeCombatRound({ action: 'Trip Attack', targetId: selectedTarget?.id, target: selectedTarget?.name }) },
+                  { label: 'Disarming Attack', hint: `${supLeft} dice`, onClick: () => executeCombatRound({ action: 'Disarming Attack', targetId: selectedTarget?.id, target: selectedTarget?.name }) },
+                  { label: 'Riposte Stance', hint: `${supLeft} dice`, onClick: () => executeCombatRound({ action: 'Riposte', targetId: selectedTarget?.id, target: selectedTarget?.name }) }
+                );
+              }
+            }
+            if (char.charClass === 'Paladin' && heroLevel >= 2 && getLowestAvailableSlot(spellSlots) > 0 && selectedTarget) {
+              list.push({
+                label: 'Channel Divine Smite',
+                hint: 'Radiant strike',
+                onClick: () => executeCombatRound({ action: 'Divine Smite', targetId: selectedTarget.id, target: selectedTarget.name })
+              });
+            }
+            if (char.charClass === 'Bard') {
+              const bardLeft = Math.max(0, getMaxBardicUses(char) - (combatResources.bardicUsed || 0));
+              if (bardLeft > 0) {
+                list.push({
+                  label: 'Bardic Inspiration',
+                  hint: `${bardLeft} left`,
+                  onClick: () => executeCombatRound({ action: 'Bardic Inspiration', targetId: selectedTarget?.id, target: selectedTarget?.name })
+                });
+              }
+            }
+            if (char.charClass === 'Cleric' && heroLevel >= 2) {
+              const chLeft = Math.max(0, getMaxChannelUses(char) - (combatResources.channelUsed || 0));
+              if (chLeft > 0) {
+                list.push(
+                  { label: 'Turn Undead', hint: `${chLeft} left`, onClick: () => executeCombatRound({ action: 'Turn Undead', targetId: selectedTarget?.id, target: selectedTarget?.name }) },
+                  { label: 'Preserve Life', hint: `${chLeft} left`, onClick: () => executeCombatRound({ action: 'Preserve Life', targetId: selectedTarget?.id, target: selectedTarget?.name }) }
+                );
+              }
+            }
+            if (char.charClass === 'Druid' && heroLevel >= 2) {
+              const wsLeft = Math.max(0, getMaxWildShapeUses(char) - (combatResources.wildShapeUsed || 0));
+              if (combatResources.wildShapeForm || wsLeft > 0) {
+                list.push({
+                  label: combatResources.wildShapeForm ? `End Wild Shape (${combatResources.wildShapeForm})` : 'Shift Form (Wild Shape)',
+                  hint: combatResources.wildShapeForm ? `${combatResources.wildShapeHp} HP buffer` : `${wsLeft} left`,
+                  onClick: () => executeCombatRound({ action: 'Wild Shape', targetId: selectedTarget?.id, target: selectedTarget?.name })
+                });
+              }
+            }
             TACTICAL_ACTIONS.forEach(t => {
               const profLevel = getActorSkillProfLevel(t.skill, heroWithSkills, skillRanks);
               if (profLevel === 'none') return;
@@ -9403,6 +10842,17 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         {partyFront.length > 0
                           ? partyFront.map(u => renderPartyRect(u, -3))
                           : <span className="text-[9px] italic text-stone-500">Drop here to advance</span>}
+                        {combatResources.echoActive && (combatResources.echoRow || 'front') === 'front' && (
+                          <div
+                            ref={(el) => { if (el) formationRectRefs.current.echo = el; else delete formationRectRefs.current.echo; }}
+                            style={{ transform: 'translateY(-3px)' }}
+                            className="px-2 py-1 rounded border border-dashed border-indigo-400/70 bg-indigo-950/50 text-indigo-200 text-[10px] font-serif flex flex-col items-center justify-center min-w-[46px] shadow-[0_0_8px_rgba(99,102,241,0.2)]"
+                            title="Manifested Spectral Echo"
+                          >
+                            <span className="font-bold tracking-wide leading-tight">Echo</span>
+                            <span className="text-[8px] text-indigo-300/80 uppercase tracking-wider">Spectral</span>
+                          </div>
+                        )}
                       </div>
                       <div
                         data-row-zone="back"
@@ -9423,6 +10873,17 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         {partyBack.length > 0
                           ? partyBack.map(u => renderPartyRect(u, 4))
                           : <span className="text-[9px] italic text-stone-500">Drop here to fall back</span>}
+                        {combatResources.echoActive && combatResources.echoRow === 'back' && (
+                          <div
+                            ref={(el) => { if (el) formationRectRefs.current.echo = el; else delete formationRectRefs.current.echo; }}
+                            style={{ transform: 'translateY(4px)' }}
+                            className="px-2 py-1 rounded border border-dashed border-indigo-400/70 bg-indigo-950/50 text-indigo-200 text-[10px] font-serif flex flex-col items-center justify-center min-w-[46px] shadow-[0_0_8px_rgba(99,102,241,0.2)]"
+                            title="Manifested Spectral Echo"
+                          >
+                            <span className="font-bold tracking-wide leading-tight">Echo</span>
+                            <span className="text-[8px] text-indigo-300/80 uppercase tracking-wider">Spectral</span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
