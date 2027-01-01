@@ -5845,6 +5845,8 @@ export default function App() {
   const prevInBattleRef = useRef(false);
   const formationRectRefs = useRef({});
   const playbackSkipRef = useRef(false);
+  const [displayHpById, setDisplayHpById] = useState(null);
+  const playbackHpRef = useRef(null);
   const [turnPlayback, setTurnPlayback] = useState({
     active: false,
     activeActorId: null,
@@ -7114,11 +7116,75 @@ export default function App() {
 
   const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  const playTurnSequence = async (outcomesList = [], roundNum = 1, victoryEntry = null) => {
+  const extractOutcomeHpDelta = (outcome) => {
+    if (!outcome || typeof outcome !== 'object') return null;
+    const t = outcome.type;
+    const txt = String(outcome.text || '');
+    if (t === 'hit' || t === 'crit' || t === 'graze') {
+      const targetId = outcome.targetId;
+      if (!targetId) return null;
+      let dmg = Number(outcome.damage);
+      if (!Number.isFinite(dmg) || dmg <= 0) {
+        const m = txt.match(/\bfor\s+(\d+)\s+damage\b/i) || txt.match(/\b(\d+)\s+(?:[a-z]+\s+)?damage\b/i);
+        dmg = m ? parseInt(m[1], 10) : 0;
+      }
+      if (dmg > 0) return { targetId, delta: -dmg };
+      return null;
+    }
+    if (t === 'heal') {
+      const targetId = outcome.targetId || outcome.actorId;
+      if (!targetId) return null;
+      let amt = Number(outcome.heal ?? outcome.amount);
+      if (!Number.isFinite(amt) || amt <= 0) {
+        const m = txt.match(/(?:restores?|heals?|recovers?|regains?)\s+\+?(\d+)\s*(?:HP)?|\+(\d+)\s*HP/i);
+        amt = m ? parseInt(m[1] || m[2], 10) : 0;
+      }
+      if (amt > 0) return { targetId, delta: amt };
+      return null;
+    }
+    return null;
+  };
+
+  const classifyPlaybackBeat = (outcome) => {
+    if (!outcome || typeof outcome !== 'object') return 'neutral';
+    const actorId = outcome.actorId;
+    const targetId = outcome.targetId;
+    const distinctPair = Boolean(actorId && targetId && actorId !== targetId);
+    const t = outcome.type;
+    if ((t === 'hit' || t === 'crit' || t === 'graze') && distinctPair) {
+      const hpChange = extractOutcomeHpDelta(outcome);
+      if (hpChange && hpChange.delta < 0) return 'slam';
+      return 'neutral';
+    }
+    if (t === 'miss' && distinctPair) return 'whiff';
+    if (t === 'heal') return 'heal';
+    if (t === 'status' || t === 'resource') return 'buff';
+    return 'neutral';
+  };
+
+  const playTurnSequence = async (outcomesList = [], roundNum = 1, victoryEntry = null, preRoundHpMap = null, maxHpMap = null) => {
     const proseLines = narrateOutcomeProse(outcomesList, roundNum);
     const entryId = `rnd-${Date.now()}-${roundNum}`;
     const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     playbackSkipRef.current = false;
+
+    // Seed per-hit playback HP overlay from pre-round HP so rectangles step down one hit at a time!
+    if (preRoundHpMap && typeof preRoundHpMap === 'object') {
+      const seeded = { ...preRoundHpMap };
+      playbackHpRef.current = seeded;
+      setDisplayHpById(seeded);
+    }
+
+    const applyHpStep = (hpChange) => {
+      if (!hpChange || !playbackHpRef.current) return;
+      const { targetId, delta } = hpChange;
+      if (typeof playbackHpRef.current[targetId] !== 'number') return;
+      const maxHp = (maxHpMap && typeof maxHpMap[targetId] === 'number') ? maxHpMap[targetId] : 9999;
+      const nextVal = Math.max(0, Math.min(maxHp, playbackHpRef.current[targetId] + delta));
+      const nextMap = { ...playbackHpRef.current, [targetId]: nextVal };
+      playbackHpRef.current = nextMap;
+      setDisplayHpById(nextMap);
+    };
 
     setStorybookEntries(prev => [...prev, { id: entryId, round: roundNum, lines: [] }]);
     setTurnPlayback({ active: true, activeActorId: null, slamState: null, impactState: null, pulseState: null });
@@ -7139,13 +7205,14 @@ export default function App() {
       const lineObj = proseLines[i] || { tone: 'hit', text: o.text };
       const actorId = o.actorId;
       const targetId = o.targetId;
-      const isStrike = (o.type === 'hit' || o.type === 'crit' || o.type === 'miss' || o.type === 'graze') && actorId && targetId && actorId !== targetId;
-      const actorEl = formationRectRefs.current[actorId];
-      const targetEl = formationRectRefs.current[targetId];
+      const beatKind = classifyPlaybackBeat(o);
+      const hpChange = extractOutcomeHpDelta(o);
+      const actorEl = actorId ? formationRectRefs.current[actorId] : null;
+      const targetEl = targetId ? formationRectRefs.current[targetId] : null;
 
-      setTurnPlayback({ active: true, activeActorId: actorId, slamState: null, impactState: null, pulseState: null });
+      setTurnPlayback({ active: true, activeActorId: actorId || null, slamState: null, impactState: null, pulseState: null });
 
-      if (isStrike && actorEl && targetEl && !reducedMotion) {
+      if (beatKind === 'slam' && actorEl && targetEl && !reducedMotion) {
         const aRect = actorEl.getBoundingClientRect();
         const tRect = targetEl.getBoundingClientRect();
         const rawDx = (tRect.left + tRect.width / 2) - (aRect.left + aRect.width / 2);
@@ -7156,21 +7223,38 @@ export default function App() {
         setTurnPlayback({ active: true, activeActorId: actorId, slamState: { actorId, dx, dy }, impactState: null, pulseState: null });
         await sleepMs(160);
         if (!playbackSkipRef.current) {
-          const impactTone = o.type === 'crit' ? 'crit' : o.type === 'miss' ? 'miss' : 'hit';
+          const impactTone = o.type === 'crit' ? 'crit' : 'hit';
+          applyHpStep(hpChange);
           setTurnPlayback({ active: true, activeActorId: actorId, slamState: { actorId, dx, dy }, impactState: { targetId, tone: impactTone }, pulseState: null });
           appendLineToRound(lineObj);
-          await sleepMs(110);
+          await sleepMs(130);
           setTurnPlayback({ active: true, activeActorId: actorId, slamState: null, impactState: { targetId, tone: impactTone }, pulseState: null });
-          await sleepMs(220);
+          await sleepMs(230);
         } else {
           appendLineToRound(lineObj);
         }
-      } else if (o.type === 'heal' || o.type === 'status' || o.type === 'resource') {
-        const pTone = o.type === 'heal' ? 'heal' : 'buff';
-        setTurnPlayback({ active: true, activeActorId: actorId, slamState: null, impactState: null, pulseState: { actorId, tone: pTone } });
+      } else if (beatKind === 'slam') {
+        applyHpStep(hpChange);
+        setTurnPlayback({ active: true, activeActorId: actorId || null, slamState: null, impactState: targetId ? { targetId, tone: o.type === 'crit' ? 'crit' : 'hit' } : null, pulseState: null });
         appendLineToRound(lineObj);
         await sleepMs(reducedMotion ? 80 : 320);
+      } else if (beatKind === 'whiff') {
+        // Subtle whiff pulse & Evaded fade text — NO heavy slam, NO shake, NO HP decrease!
+        setTurnPlayback({ active: true, activeActorId: actorId || null, slamState: null, impactState: targetId ? { targetId, tone: 'whiff' } : null, pulseState: actorId ? { actorId, tone: 'whiff' } : null });
+        appendLineToRound(lineObj);
+        await sleepMs(reducedMotion ? 70 : 280);
+      } else if (beatKind === 'heal') {
+        const healTarget = hpChange?.targetId || targetId || actorId;
+        applyHpStep(hpChange);
+        setTurnPlayback({ active: true, activeActorId: actorId || null, slamState: null, impactState: null, pulseState: healTarget ? { actorId: healTarget, tone: 'heal' } : null });
+        appendLineToRound(lineObj);
+        await sleepMs(reducedMotion ? 80 : 320);
+      } else if (beatKind === 'buff') {
+        setTurnPlayback({ active: true, activeActorId: actorId || null, slamState: null, impactState: null, pulseState: actorId ? { actorId, tone: 'buff' } : null });
+        appendLineToRound(lineObj);
+        await sleepMs(reducedMotion ? 70 : 240);
       } else {
+        // Movement, flavor, or missing actor/target pair: NEVER slam!
         appendLineToRound(lineObj);
         await sleepMs(reducedMotion ? 60 : 210);
       }
@@ -7179,6 +7263,8 @@ export default function App() {
     if (victoryEntry) {
       setStorybookEntries(prev => [...prev, victoryEntry]);
     }
+    playbackHpRef.current = null;
+    setDisplayHpById(null);
     setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null });
   };
 
@@ -7232,6 +7318,20 @@ export default function App() {
       moveRemainingFt,
       bestiary: BESTIARY,
       roundNumber
+    });
+
+    // Snapshot pre-round HP so Formation Rectangles step down per hit during playback
+    const preRoundHpMap = { hero: char.hp ?? char.maxHp ?? 10 };
+    const maxHpMap = { hero: char.maxHp ?? 10 };
+    (campaign.companions || []).forEach(c => {
+      if (c && c.id) {
+        preRoundHpMap[c.id] = c.hp ?? c.maxHp ?? 28;
+        maxHpMap[c.id] = c.maxHp ?? 28;
+      }
+    });
+    (mapTokens || []).filter(t => t.type === 'enemy').forEach(f => {
+      preRoundHpMap[f.id] = f.hp ?? f.maxHp ?? 20;
+      maxHpMap[f.id] = f.maxHp ?? 20;
     });
 
     // Apply deterministic client-side state updates immediately
@@ -7318,7 +7418,7 @@ export default function App() {
         companionLevelUps: compLevelUps
       };
     }
-    await playTurnSequence(result.outcomes, roundNumber, victoryEntry);
+    await playTurnSequence(result.outcomes, roundNumber, victoryEntry, preRoundHpMap, maxHpMap);
     if (pendingVictoryModal) {
       setVictoryModal(pendingVictoryModal);
     }
@@ -13455,7 +13555,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 {turnPlayback.active && (
                   <button
                     type="button"
-                    onClick={() => { playbackSkipRef.current = true; }}
+                    onClick={() => { playbackSkipRef.current = true; playbackHpRef.current = null; setDisplayHpById(null); }}
                     className="px-2 py-1 rounded-md bg-amber-500/20 border border-amber-400/70 text-[10px] font-bold text-amber-200 hover:bg-amber-500/35"
                   >
                     Skip
@@ -13514,17 +13614,19 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 const enemyBack = allFoes.filter(f => (f.row || 'front') === 'back');
                 const enemyFront = allFoes.filter(f => (f.row || 'front') !== 'back');
                 const partyUnits = [
-                  { id: 'hero', isHero: true, name: char.name || 'Hero', hp: char.hp, maxHp: char.maxHp, row: heroRow },
-                  ...richComps.map(c => ({ id: c.id, isHero: false, comp: c, name: c.name, hp: c.hp ?? 28, maxHp: c.maxHp ?? 28, row: partyRows[c.id] || (c.archetype === 'Tank' ? 'front' : 'back') }))
+                  { id: 'hero', isHero: true, name: char.name || 'Hero', hp: (displayHpById && typeof displayHpById.hero === 'number') ? displayHpById.hero : char.hp, maxHp: char.maxHp, row: heroRow },
+                  ...richComps.map(c => ({ id: c.id, isHero: false, comp: c, name: c.name, hp: (displayHpById && typeof displayHpById[c.id] === 'number') ? displayHpById[c.id] : (c.hp ?? 28), maxHp: c.maxHp ?? 28, row: partyRows[c.id] || (c.archetype === 'Tank' ? 'front' : 'back') }))
                 ];
                 const partyFront = partyUnits.filter(u => u.row === 'front');
                 const partyBack = partyUnits.filter(u => u.row !== 'front');
 
                 const renderEnemyRect = (foe, shiftPx) => {
-                  const st = getHealthState(foe.hp ?? 20, foe.maxHp ?? 20);
-                  const isAlive = (foe.hp ?? 1) > 0;
+                  const liveHp = (displayHpById && typeof displayHpById[foe.id] === 'number') ? displayHpById[foe.id] : (foe.hp ?? 20);
+                  const foeDisp = { ...foe, hp: liveHp };
+                  const st = getHealthState(liveHp, foe.maxHp ?? 20);
+                  const isAlive = liveHp > 0;
                   const isTarget = selectedTarget?.id === foe.id && isAlive;
-                  const liveCount = getLiveMobCount(foe);
+                  const liveCount = getLiveMobCount(foeDisp);
                   const isMob = (foe.maxCount || 1) > 1;
                   const hasCond = conditions.some(c => c.targetId === foe.id);
                   const isSlamming = turnPlayback.slamState?.actorId === foe.id;
@@ -13534,7 +13636,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   const rectStyle = isSlamming
                     ? { transform: `translate(${turnPlayback.slamState.dx}px, ${turnPlayback.slamState.dy}px) scale(1.06)`, transition: 'transform 155ms cubic-bezier(0.32, 0, 0.2, 1)', zIndex: 40, position: 'relative' }
                     : { transform: `translateY(${shiftPx}px)${isActiveTurn ? ' scale(1.04)' : ''}`, transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)', zIndex: isActiveTurn ? 30 : 1, position: 'relative' };
-                  const fxClass = impactTone === 'crit' ? 'rect-impact-crit' : impactTone === 'hit' ? 'rect-impact-hit' : impactTone === 'miss' ? 'rect-impact-miss' : pulseTone === 'heal' ? 'rect-pulse-heal' : pulseTone === 'buff' ? 'rect-pulse-buff' : isActiveTurn ? 'ring-1 ring-amber-400/80' : '';
+                  const fxClass = impactTone === 'crit' ? 'rect-impact-crit' : impactTone === 'hit' ? 'rect-impact-hit' : impactTone === 'whiff' ? 'ring-1 ring-slate-400/50' : pulseTone === 'heal' ? 'rect-pulse-heal' : pulseTone === 'buff' ? 'rect-pulse-buff' : pulseTone === 'whiff' ? 'opacity-90' : isActiveTurn ? 'ring-1 ring-amber-400/80' : '';
                   return (
                     <button
                       key={foe.id}
@@ -13568,7 +13670,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         <span className="flex items-center gap-1">
                           {foe.maxHp > 0 && (
                             <span className="text-stone-400 font-medium">
-                              {shouldHideEnemyHp(foe) ? '???' : `${Math.max(0, foe.hp ?? 0)}/${foe.maxHp}`}
+                              {shouldHideEnemyHp(foeDisp) ? '???' : `${Math.max(0, liveHp)}/${foe.maxHp}`}
                             </span>
                           )}
                           {hasCond && <span className="w-1.5 h-1.5 rounded-full bg-violet-400" title="Afflicted" />}
@@ -13659,7 +13761,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   const partyRectStyle = isSlamming
                     ? { transform: `translate(${turnPlayback.slamState.dx}px, ${turnPlayback.slamState.dy}px) scale(1.06)`, transition: 'transform 155ms cubic-bezier(0.32, 0, 0.2, 1)', zIndex: 40, position: 'relative' }
                     : { transform: `translateY(${shiftPx}px)${isActiveTurn ? ' scale(1.04)' : ''}`, transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)', zIndex: isActiveTurn ? 30 : 1, position: 'relative' };
-                  const partyFxClass = impactTone === 'crit' ? 'rect-impact-crit' : impactTone === 'hit' ? 'rect-impact-hit' : impactTone === 'miss' ? 'rect-impact-miss' : pulseTone === 'heal' ? 'rect-pulse-heal' : pulseTone === 'buff' ? 'rect-pulse-buff' : isActiveTurn ? 'ring-1 ring-amber-400/80' : '';
+                  const partyFxClass = impactTone === 'crit' ? 'rect-impact-crit' : impactTone === 'hit' ? 'rect-impact-hit' : impactTone === 'whiff' ? 'ring-1 ring-slate-400/50' : pulseTone === 'heal' ? 'rect-pulse-heal' : pulseTone === 'buff' ? 'rect-pulse-buff' : pulseTone === 'whiff' ? 'opacity-90' : isActiveTurn ? 'ring-1 ring-amber-400/80' : '';
                   if (u.isHero) {
                     return (
                       <div
@@ -13689,12 +13791,12 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         </div>
                         <div className="flex items-center justify-between gap-1.5 text-[9px] leading-none">
                           <span className={`italic ${st.tone}`}>{st.label}</span>
-                          <span className="text-stone-300 font-medium">{char.hp}/{char.maxHp}</span>
+                          <span className="text-stone-300 font-medium">{u.hp}/{u.maxHp}</span>
                         </div>
                         <div className="w-full h-1 rounded-full bg-stone-800/90 overflow-hidden mt-0.5">
                           <div
-                            className={`h-full transition-all ${char.hp / Math.max(1, char.maxHp) > 0.5 ? 'bg-emerald-500/85' : char.hp / Math.max(1, char.maxHp) > 0.25 ? 'bg-amber-500/90' : 'bg-rose-500'}`}
-                            style={{ width: `${Math.max(0, Math.min(100, Math.round((char.hp / Math.max(1, char.maxHp)) * 100)))}%` }}
+                            className={`h-full transition-all ${u.hp / Math.max(1, u.maxHp) > 0.5 ? 'bg-emerald-500/85' : u.hp / Math.max(1, u.maxHp) > 0.25 ? 'bg-amber-500/90' : 'bg-rose-500'}`}
+                            style={{ width: `${Math.max(0, Math.min(100, Math.round((u.hp / Math.max(1, u.maxHp)) * 100)))}%` }}
                           />
                         </div>
                       </div>
