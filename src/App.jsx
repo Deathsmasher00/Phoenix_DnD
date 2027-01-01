@@ -2314,6 +2314,8 @@ const parseStoryTags = (reply = '', options = {}) => {
     xpDelta: 0,
     goldDelta: 0,
     itemsAdded: [],
+    itemsRemoved: [],
+    itemsUpgraded: [],
     moves: [],
     location: null,
     petAdded: null,
@@ -2422,18 +2424,45 @@ const parseStoryTags = (reply = '', options = {}) => {
         break;
       }
 
-      case 'ITEM_ADD': {
+      case 'ITEM_ADD':
+      case 'ADD_ITEM':
+      case 'ITEM_GAIN':
+      case 'GAIN_ITEM':
+      case 'LOOT': {
         const parts = payload.split('|').map((s) => s.trim());
         const itemName = parts[0] || '';
         const isPlaceholder = !itemName || /^(n|x|item|tbd|none|placeholder|\?+)$/i.test(itemName);
         if (isPlaceholder) {
-          warnings.push(`Malformed or placeholder ITEM_ADD tag ignored: ${full}`);
+          warnings.push(`Malformed or placeholder ${tag} tag ignored: ${full}`);
         } else {
           actions.itemsAdded.push({
             name: itemName,
-            category: parts[1] || 'Gear',
+            category: parts[1] && parts[1] !== 'Loot' ? parts[1] : undefined,
             desc: parts[2] || ''
           });
+        }
+        break;
+      }
+
+      case 'ITEM_REMOVE':
+      case 'REMOVE_ITEM': {
+        const parts = payload.split('|').map((s) => s.trim());
+        const itemName = parts[0] || '';
+        if (!itemName) {
+          warnings.push(`Malformed ${tag} tag ignored: ${full}`);
+        } else {
+          actions.itemsRemoved.push(itemName);
+        }
+        break;
+      }
+
+      case 'ITEM_UPGRADE':
+      case 'UPGRADE_ITEM': {
+        const upg = parseUpgradeTagPayload(payload);
+        if (!upg) {
+          warnings.push(`Malformed ${tag} tag ignored: ${full}`);
+        } else {
+          actions.itemsUpgraded.push(upg);
         }
         break;
       }
@@ -2498,6 +2527,71 @@ const parseStoryTags = (reply = '', options = {}) => {
   return { actions, warnings, cleanText };
 };
 
+const parseUpgradeTagPayload = (payload = '') => {
+  const raw = String(payload || '').trim();
+  if (!raw) return null;
+  const [leftPart, ...restParts] = raw.split('|');
+  const effectNote = restParts.join(' | ').trim();
+  const arrowMatch = leftPart.match(/^(.+?)\s*(?:->|=>|→)\s*(.+)$/);
+  if (arrowMatch) {
+    return {
+      oldName: arrowMatch[1].trim(),
+      newName: arrowMatch[2].trim(),
+      effect: effectNote
+    };
+  }
+  const oldName = leftPart.trim();
+  if (!oldName) return null;
+  return { oldName, newName: oldName, effect: effectNote };
+};
+
+const applyItemUpgradeToList = (inventory = [], upgrade = null, hydrateFn = null) => {
+  if (!upgrade || !upgrade.oldName) return { nextInventory: inventory, upgradedItem: null, oldName: '' };
+  const targetLow = upgrade.oldName.toLowerCase();
+  let matchIdx = inventory.findIndex(it => String(it?.name || '').trim().toLowerCase() === targetLow);
+  if (matchIdx < 0) {
+    matchIdx = inventory.findIndex(it => {
+      const nm = String(it?.name || '').toLowerCase();
+      return nm.includes(targetLow) || targetLow.includes(nm);
+    });
+  }
+  const nextInv = [...inventory];
+  if (matchIdx < 0) return { nextInventory: inventory, upgradedItem: null, oldName: upgrade.oldName };
+
+  const baseRaw = nextInv[matchIdx];
+  const base = hydrateFn ? hydrateFn(baseRaw) : { ...baseRaw };
+  const eff = String(upgrade.effect || '').trim();
+  const effLow = eff.toLowerCase();
+  const plusMatch = eff.match(/\+(\d+)/) || String(upgrade.newName || '').match(/\+(\d+)/);
+  const bonusBump = plusMatch ? parseInt(plusMatch[1], 10) : 1;
+  const nextMagic = Math.max((base.magicBonus || 0) + (plusMatch ? 0 : 1), bonusBump);
+  const isLighter = /light|lighter|feather|weight/i.test(effLow);
+  const nextWeight = isLighter && base.weightKg ? Math.max(0.1, Number((base.weightKg * 0.7).toFixed(2))) : base.weightKg;
+  const nextRarity = base.rarity === 'Common' ? 'Uncommon' : base.rarity === 'Uncommon' ? 'Rare' : base.rarity === 'Rare' ? 'Very Rare' : (base.rarity || 'Uncommon');
+  const nextAcBonus = (base.category === 'Shield' || base.category === 'Armor' || base.slot === 'cloak' || /ac|ward|shield|armor/i.test(effLow))
+    ? (typeof base.acBonus === 'number' ? base.acBonus + 1 : 1)
+    : base.acBonus;
+  const upgraded = {
+    ...base,
+    id: baseRaw.id || base.id,
+    equipped: Boolean(baseRaw.equipped),
+    slot: baseRaw.slot || base.slot,
+    name: upgrade.newName || base.name,
+    magicBonus: nextMagic,
+    rarity: nextRarity,
+    weightKg: nextWeight,
+    valueGp: Math.round((base.valueGp || base.cost || 10) * 2.2),
+    cost: Math.round((base.valueGp || base.cost || 10) * 2.2),
+    ...(typeof nextAcBonus === 'number' ? { acBonus: nextAcBonus } : {}),
+    effect: eff ? `${base.effect ? `${base.effect} • ` : ''}${eff}` : (base.effect || 'Enhanced by masterwork craft.'),
+    desc: eff
+      ? `${base.desc || ''} Upgraded: ${eff}.`.trim()
+      : `${base.desc || ''} Enhanced with magical craftsmanship.`.trim()
+  };
+  nextInv[matchIdx] = upgraded;
+  return { nextInventory: nextInv, upgradedItem: upgraded, oldName: baseRaw.name || upgrade.oldName };
+};
+
 const stripTacticalMapLeak = (text = '') =>
   String(text || '')
     .replace(/Tactical Map\s*\([^)]*\):\s*(?:-[^\n]*?\[(?:\d+\s*ft\s+from\s+[^\]]+)\]\s*)+/gi, '')
@@ -2509,7 +2603,7 @@ const stripTacticalMapLeak = (text = '') =>
 const stripStoryTags = (text = '') =>
   stripTacticalMapLeak(String(text || ''))
     .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|ENEMY|HP|XP|GOLD|MOVE|ITEM_ADD|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
+    .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|ENEMY|HP|XP|GOLD|MOVE|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -4866,7 +4960,7 @@ const stripHiddenTags = (text = '') =>
   stripTacticalMapLeak(String(text))
     .replace(/\[(HP|XP|GOLD|PET_HP):\s*[+-]?\d+\]/gi, '')
     .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|ENEMY|PET_ADD|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|LOCATION|MOVE):[^\]]+\]/gi, '')
+    .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|ENEMY|PET_ADD|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|LOCATION|MOVE):[^\]]+\]/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -7513,7 +7607,7 @@ COMPANION BALANCE & TRADE RULES:
 - If the player gives or trades an item/gold with a companion, include [COMP_GEAR_ADD: CompanionName | ItemName], [COMP_GEAR_REMOVE: CompanionName | ItemName], or [COMP_GOLD: CompanionName | +/-amount].
 - LOCATION TRACKING: Whenever the party arrives at a new town, building, landmark, or area, emit [LOCATION: LocationName | Short 1-2 sentence description] so the World Map updates automatically.
 AUTO-SHEET SYNC RULES:
-- Whenever the player takes damage, heals, earns XP, gains/spends gold, or receives a real item, emit concrete values only: [HP: -6] (or +6), [XP: +50], [GOLD: +12] (or -10), [ITEM_ADD: Iron Dagger]. NEVER emit placeholder letters like N, X, or ? inside any tag.
+- Whenever the player takes damage, heals, earns XP, gains/spends gold, receives, loses, crafts, tempers, or enchants an item, you MUST emit concrete tags (never just narrate it in prose!): [HP: -6] (or +6), [XP: +50], [GOLD: +12] (or -10), [ITEM_ADD: Exact Item Name], [ITEM_REMOVE: Exact Item Name], or [ITEM_UPGRADE: Old Name -> New Name | effect] (e.g., [ITEM_UPGRADE: Steel Shield -> Elven-Tempered Steel Shield | +1 AC ward, lighter weight]). NEVER emit placeholder letters like N, X, or ? inside any tag.
 - Only when the final chapter/climax of the book truly concludes and the story ends, emit [BOOK_END] so the player automatically earns their Phoenix Points.
 - When the party takes a safe ~1-hour breather to bandage up and catch their breath outside battle, emit [SHORT_REST]. When the party camps overnight, sleeps at an inn, or rests until dawn, emit [LONG_REST]. Do NOT also emit a positive [HP: +5] tag alongside [SHORT_REST] or [LONG_REST] (the client automatically restores HP, spell slots, and abilities).
 
@@ -7736,17 +7830,87 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         if (parts.length) showToast(`Auto-updated: ${parts.join(', ')}`);
       }
 
-      if (xpDelta > 0 || goldDelta > 0 || parsedActions.itemsAdded.length > 0) {
-        const items = parsedActions.itemsAdded.map((it, idx) =>
-          hydrateLootItem({
-            id: `rew-${Date.now()}-${idx}`,
-            name: it.name,
-            category: it.category && it.category !== 'Loot' ? it.category : undefined,
-            desc: it.desc || 'Discovered during the adventure.'
-          })
-        );
-        setRewardPopup({ xp: xpDelta > 0 ? xpDelta : 0, gold: goldDelta > 0 ? goldDelta : 0, items });
-        setSelectedRewardItem(items[0] || null);
+      const invChangeNotes = [];
+      const hydratedAddedItems = (parsedActions.itemsAdded || []).map((it, idx) =>
+        hydrateLootItem({
+          id: `rew-${Date.now()}-${idx}`,
+          name: it.name,
+          category: it.category && it.category !== 'Loot' ? it.category : undefined,
+          desc: it.desc || 'Discovered during the adventure.'
+        })
+      );
+      if (hydratedAddedItems.length > 0 || (parsedActions.itemsRemoved || []).length > 0 || (parsedActions.itemsUpgraded || []).length > 0) {
+        setCampaign(prev => {
+          let nextInv = [...(prev.character?.inventory || [])];
+          const logNotes = [];
+          hydratedAddedItems.forEach(it => {
+            nextInv.push(it);
+            invChangeNotes.push(`+ ${it.name}`);
+            logNotes.push(`Acquired ${it.name}.`);
+          });
+          (parsedActions.itemsRemoved || []).forEach(remName => {
+            const low = String(remName || '').toLowerCase();
+            const idx = nextInv.findIndex(i => String(i?.name || '').toLowerCase() === low || String(i?.name || '').toLowerCase().includes(low));
+            if (idx >= 0) {
+              const removed = nextInv[idx];
+              if ((removed.qty || 1) > 1) nextInv[idx] = { ...removed, qty: removed.qty - 1 };
+              else nextInv.splice(idx, 1);
+              invChangeNotes.push(`− ${removed.name}`);
+              logNotes.push(`Lost ${removed.name}.`);
+            }
+          });
+          (parsedActions.itemsUpgraded || []).forEach(upg => {
+            const res = applyItemUpgradeToList(nextInv, upg, hydrateLootItem);
+            if (res.upgradedItem) {
+              nextInv = res.nextInventory;
+              invChangeNotes.push(`↑ ${res.oldName} → ${res.upgradedItem.name}`);
+              logNotes.push(`Upgraded ${res.oldName} to ${res.upgradedItem.name}!`);
+            } else {
+              const fallbackItem = hydrateLootItem({
+                id: `upg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                name: upg.newName || upg.oldName,
+                effect: upg.effect || 'Enhanced by masterwork craft.',
+                desc: upg.effect ? `Enhanced item: ${upg.effect}` : 'Enhanced item from your adventure.'
+              });
+              nextInv.push(fallbackItem);
+              invChangeNotes.push(`↑ ${fallbackItem.name}`);
+              logNotes.push(`Received upgraded ${fallbackItem.name}!`);
+            }
+          });
+          const updatedMsgs = [...(prev.messages || [])];
+          if (invChangeNotes.length > 0 && updatedMsgs.length > 0 && updatedMsgs[updatedMsgs.length - 1].role === 'assistant') {
+            updatedMsgs[updatedMsgs.length - 1] = {
+              ...updatedMsgs[updatedMsgs.length - 1],
+              invChanges: [...(updatedMsgs[updatedMsgs.length - 1].invChanges || []), ...invChangeNotes]
+            };
+          }
+          return {
+            ...prev,
+            character: { ...prev.character, inventory: nextInv },
+            messages: updatedMsgs,
+            history: logNotes.length > 0 ? [...logNotes, ...(prev.history || [])] : prev.history
+          };
+        });
+        if (invChangeNotes.length > 0) {
+          showToast(`Inventory updated: ${invChangeNotes.join(' • ')}`);
+        }
+      }
+      if (goldDelta !== 0) {
+        setCampaign(prev => {
+          const updatedMsgs = [...(prev.messages || [])];
+          if (updatedMsgs.length > 0 && updatedMsgs[updatedMsgs.length - 1].role === 'assistant') {
+            updatedMsgs[updatedMsgs.length - 1] = {
+              ...updatedMsgs[updatedMsgs.length - 1],
+              invChanges: [...(updatedMsgs[updatedMsgs.length - 1].invChanges || []), `${goldDelta > 0 ? '+' : ''}${goldDelta} gp`]
+            };
+          }
+          return { ...prev, messages: updatedMsgs };
+        });
+      }
+
+      if (xpDelta > 0 || goldDelta > 0 || hydratedAddedItems.length > 0) {
+        setRewardPopup({ xp: xpDelta > 0 ? xpDelta : 0, gold: goldDelta > 0 ? goldDelta : 0, items: hydratedAddedItems });
+        setSelectedRewardItem(hydratedAddedItems[0] || null);
       }
 
       if (parsedActions.petAdded) {
@@ -11299,11 +11463,18 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
               {gearSubTab === 'catalog' && (
                 !shopOpen ? (
-                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center space-y-2">
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center space-y-3">
                     <div className="text-sm font-black text-slate-200">No Merchant Nearby</div>
                     <p className="text-xs text-slate-400">
-                      Shops and traveling merchants only open when the AI Dungeon Master allows one in town or on the road.
+                      Shops open automatically when the AI DM introduces one, or you can hail a traveling peddler anytime.
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => { setShopOpen(true); showToast('Traveling Merchant opened!'); }}
+                      className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs hover:brightness-105 transition cursor-pointer"
+                    >
+                      Open Traveling Merchant
+                    </button>
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -11311,35 +11482,66 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       <span><strong>Merchant Stock</strong> (Limited Selection)</span>
                       <span className="font-black text-amber-300">{char.gold} gp</span>
                     </div>
-                    {GEAR_CATALOG.slice(0, 6).map(item => {
-                      const canAfford = char.gold >= (item.cost || 0);
+                    {(() => {
+                      const wId = campaign?.worldId || '';
+                      const worldItems = ITEM_TEMPLATES.filter(t => t.world === wId && (t.valueGp || 0) <= 250).slice(0, 3);
+                      const coreItems = ITEM_TEMPLATES.filter(t => !t.world && ['Healing Potion', 'Longsword', 'Shortbow', 'Leather Armor', 'Steel Shield', 'Fur Mantle', 'Thieves’ Tools', 'Lembas Bread'].includes(t.name));
+                      const stockRaw = [...coreItems, ...worldItems];
+                      const seen = new Set();
+                      return stockRaw.filter(it => {
+                        const k = it.name.toLowerCase();
+                        if (seen.has(k)) return false;
+                        seen.add(k);
+                        return true;
+                      }).slice(0, 8).map(it => hydrateLootItem({ ...it, id: `shop-${it.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` }));
+                    })().map(item => {
+                      const price = item.valueGp || item.cost || 5;
+                      const canAfford = (char.gold || 0) >= price;
                       return (
                         <div
                           key={item.id}
-                          onClick={() => setSelectedGearId(item.id)}
-                          className={`p-3 rounded-2xl border flex items-center justify-between gap-2 cursor-pointer transition ${
+                          onClick={() => {
+                            setSelectedGearId(item.id);
+                            setSheetInspector(buildLootInspectorPayload(item, inv));
+                          }}
+                          className={`p-3 rounded-2xl border flex items-center justify-between gap-2 cursor-pointer transition hover:border-amber-400/50 ${
                             selectedGearId === item.id ? 'bg-amber-500/15 border-amber-400' : 'bg-slate-900 border-slate-800'
                           }`}
                         >
                           <div className="min-w-0 flex-1">
                             <div className="text-xs font-bold text-slate-100 break-words">{item.name}</div>
-                            <div className="text-[11px] text-slate-400">{item.category} • {item.weightKg} kg • {item.cost} gp</div>
+                            <div className="text-[11px] text-slate-400">{item.category} • {item.rarity || 'Common'} • {item.weightKg || 0} kg • {price} gp</div>
                           </div>
                           <button
                             type="button"
-                            disabled={!canAfford}
                             onClick={(e) => {
                               e.stopPropagation();
-                              if (!canAfford) return;
+                              if (!canAfford) {
+                                showToast(`Not enough gold! Need ${price} gp (you have ${char.gold || 0} gp).`);
+                                return;
+                              }
+                              const boughtItem = hydrateLootItem({
+                                ...item,
+                                id: `buy-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                qty: 1,
+                                equipped: false
+                              });
                               setCampaign(prev => ({
                                 ...prev,
-                                character: { ...prev.character, gold: prev.character.gold - (item.cost || 0) }
+                                character: {
+                                  ...prev.character,
+                                  gold: Math.max(0, (prev.character.gold || 0) - price),
+                                  inventory: [...(prev.character.inventory || []), boughtItem]
+                                },
+                                history: [`Bought ${boughtItem.name} for ${price} gp.`, ...(prev.history || [])]
                               }));
-                              addItemToInventory(item);
+                              showToast(`Bought ${boughtItem.name} (−${price} gp)!`);
                             }}
-                            className="px-3 py-1.5 rounded-xl bg-amber-500 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-bold text-xs shrink-0"
+                            className={`px-3 py-1.5 rounded-xl font-bold text-xs shrink-0 cursor-pointer ${
+                              canAfford ? 'bg-amber-500 text-slate-950 hover:brightness-105' : 'bg-slate-800 text-slate-500'
+                            }`}
                           >
-                            Buy ({item.cost} gp)
+                            Buy ({price} gp)
                           </button>
                         </div>
                       );
