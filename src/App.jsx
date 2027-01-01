@@ -3253,6 +3253,471 @@ const GEAR_CATALOG = [
   { id: 'wand', name: 'Holly & Phoenix Wand (HP)', category: 'Gear', weightKg: 0.1, cost: 50, effect: 'Arcane spellcasting focus' }
 ];
 
+const ITEM_TEMPLATES = [
+  {"name": "Club", "category": "Weapon", "weightKg": 0.9, "valueGp": 1, "rarity": "Common", "description": "Sturdy wooden cudgel suited for close brawls.", "slot": "weapon", "dmg": "1d4 bludgeoning", "damageType": "bludgeoning", "properties": "Light", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Dagger", "category": "Weapon", "weightKg": 0.5, "valueGp": 2, "rarity": "Common", "description": "Quick double-edged blade ideal for parrying or throwing.", "slot": "weapon", "dmg": "1d4 piercing", "damageType": "piercing", "properties": "Finesse, Light, Thrown", "mastery": "Nick (Extra off-hand light attack)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": true},
+  {"name": "Worn Dagger", "category": "Weapon", "weightKg": 0.5, "valueGp": 2, "rarity": "Common", "description": "Travel-scarred dagger with a dull hilt and keen point.", "slot": "weapon", "dmg": "1d4 piercing", "damageType": "piercing", "properties": "Finesse, Light, Thrown", "mastery": "Nick (Extra off-hand light attack)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": true},
+  {"name": "Jagged Dagger", "category": "Weapon", "weightKg": 0.5, "valueGp": 3, "rarity": "Common", "description": "Serrated knife that bites cruelly on the draw.", "slot": "weapon", "dmg": "1d4 piercing", "damageType": "piercing", "properties": "Finesse, Light", "mastery": "Nick (Extra off-hand light attack)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Silvered Dagger", "category": "Weapon", "weightKg": 0.5, "valueGp": 102, "rarity": "Uncommon", "description": "Alchemically silvered blade feared by fiends and lycanthropes.", "slot": "weapon", "dmg": "1d4 piercing", "damageType": "piercing", "properties": "Finesse, Light, Thrown", "mastery": "Nick (Extra off-hand light attack)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": true},
+  {"name": "Handaxe", "category": "Weapon", "weightKg": 0.9, "valueGp": 5, "rarity": "Common", "description": "Balanced throwing hatchet favored by skirmishers.", "slot": "weapon", "dmg": "1d6 slashing", "damageType": "slashing", "properties": "Light, Thrown", "mastery": "Vex (Adv on your next attack vs target)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": true},
+  {"name": "Notched Handaxe", "category": "Weapon", "weightKg": 0.9, "valueGp": 4, "rarity": "Common", "description": "Battle-chipped hatchet still heavy enough to cleave leather.", "slot": "weapon", "dmg": "1d6 slashing", "damageType": "slashing", "properties": "Light, Thrown", "mastery": "Vex (Adv on your next attack vs target)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": true},
+  {"name": "Javelin", "category": "Weapon", "weightKg": 0.9, "valueGp": 1, "rarity": "Common", "description": "Light throwing spear balanced for long arcs.", "slot": "weapon", "dmg": "1d6 piercing", "damageType": "piercing", "properties": "Thrown", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": false, "thrown": true},
+  {"name": "Light Hammer", "category": "Weapon", "weightKg": 0.9, "valueGp": 2, "rarity": "Common", "description": "Compact iron hammer useful both in melee and thrown.", "slot": "weapon", "dmg": "1d4 bludgeoning", "damageType": "bludgeoning", "properties": "Light, Thrown", "mastery": "Nick (Extra off-hand light attack)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": true},
+  {"name": "Mace", "category": "Weapon", "weightKg": 1.8, "valueGp": 5, "rarity": "Common", "description": "Flanged steel head built to dent mail and shields.", "slot": "weapon", "dmg": "1d6 bludgeoning", "damageType": "bludgeoning", "properties": "Melee", "mastery": "Sap (Disadv on foe’s next attack)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Quarterstaff", "category": "Weapon", "weightKg": 1.8, "valueGp": 1, "rarity": "Common", "description": "Shod ash staff favored by travelers and mages.", "slot": "weapon", "dmg": "1d6 bludgeoning", "damageType": "bludgeoning", "properties": "Versatile", "mastery": "Topple (CON save or knocked prone)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": false},
+  {"name": "Sickle", "category": "Weapon", "weightKg": 0.9, "valueGp": 1, "rarity": "Common", "description": "Curved harvest blade repurposed for swift cuts.", "slot": "weapon", "dmg": "1d4 slashing", "damageType": "slashing", "properties": "Light", "mastery": "Nick (Extra off-hand light attack)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Spear", "category": "Weapon", "weightKg": 1.4, "valueGp": 1, "rarity": "Common", "description": "Ash-hafted spear effective one- or two-handed.", "slot": "weapon", "dmg": "1d6 piercing", "damageType": "piercing", "properties": "Thrown, Versatile", "mastery": "Sap (Disadv on foe’s next attack)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": true},
+  {"name": "Shortbow", "category": "Weapon", "weightKg": 0.9, "valueGp": 25, "rarity": "Common", "description": "Compact bow suited for woodland ambushes.", "slot": "weapon", "dmg": "1d6 piercing", "damageType": "piercing", "properties": "Ranged, Two-Handed", "mastery": "Vex (Adv on your next attack vs target)", "magicBonus": 0, "ability": "dex", "rangeType": "ranged", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Sling", "category": "Weapon", "weightKg": 0.1, "valueGp": 1, "rarity": "Common", "description": "Leather strap that hurls lead bullets with sharp snap.", "slot": "weapon", "dmg": "1d4 bludgeoning", "damageType": "bludgeoning", "properties": "Ranged", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "magicBonus": 0, "ability": "dex", "rangeType": "ranged", "light": false, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Dart", "category": "Weapon", "weightKg": 0.1, "valueGp": 1, "rarity": "Common", "description": "Weighted throwing spike carried in bundles.", "slot": "weapon", "dmg": "1d4 piercing", "damageType": "piercing", "properties": "Finesse, Thrown", "mastery": "Vex (Adv on your next attack vs target)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": false, "thrown": true},
+  {"name": "Battleaxe", "category": "Weapon", "weightKg": 1.8, "valueGp": 10, "rarity": "Common", "description": "Broad crescent axe built for sweeping strikes.", "slot": "weapon", "dmg": "1d8 slashing", "damageType": "slashing", "properties": "Versatile", "mastery": "Topple (CON save or knocked prone)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": false},
+  {"name": "Dwarven Battleaxe", "category": "Weapon", "weightKg": 2.0, "valueGp": 28, "rarity": "Uncommon", "description": "Rune-etched forged steel with immaculate balance.", "slot": "weapon", "dmg": "1d8 slashing", "damageType": "slashing", "properties": "Versatile", "mastery": "Topple (CON save or knocked prone)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": false},
+  {"name": "Flail", "category": "Weapon", "weightKg": 0.9, "valueGp": 10, "rarity": "Common", "description": "Spiked head on a short chain to wrap past shields.", "slot": "weapon", "dmg": "1d8 bludgeoning", "damageType": "bludgeoning", "properties": "Melee", "mastery": "Sap (Disadv on foe’s next attack)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Glaive", "category": "Weapon", "weightKg": 2.7, "valueGp": 20, "rarity": "Common", "description": "Curved polearm blade granting decisive reach.", "slot": "weapon", "dmg": "1d10 slashing", "damageType": "slashing", "properties": "Heavy, Reach, Two-Handed", "mastery": "Graze (Deal ability mod dmg on miss)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Greataxe", "category": "Weapon", "weightKg": 3.2, "valueGp": 30, "rarity": "Common", "description": "Massive two-handed axe capable of splitting helms.", "slot": "weapon", "dmg": "1d12 slashing", "damageType": "slashing", "properties": "Heavy, Two-Handed", "mastery": "Cleave (Hit adjacent foe on hit)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Greatsword", "category": "Weapon", "weightKg": 2.7, "valueGp": 50, "rarity": "Common", "description": "Long double-edged blade swung with full momentum.", "slot": "weapon", "dmg": "2d6 slashing", "damageType": "slashing", "properties": "Heavy, Two-Handed", "mastery": "Graze (Deal ability mod dmg on miss)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Halberd", "category": "Weapon", "weightKg": 2.7, "valueGp": 20, "rarity": "Common", "description": "Axeblade, spike, and hook mounted on an eight-foot shaft.", "slot": "weapon", "dmg": "1d10 slashing", "damageType": "slashing", "properties": "Heavy, Reach, Two-Handed", "mastery": "Cleave (Hit adjacent foe on hit)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Lance", "category": "Weapon", "weightKg": 2.7, "valueGp": 10, "rarity": "Common", "description": "Long cavalry spear with devastating mounted reach.", "slot": "weapon", "dmg": "1d12 piercing", "damageType": "piercing", "properties": "Heavy, Reach", "mastery": "Topple (CON save or knocked prone)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Longsword", "category": "Weapon", "weightKg": 1.4, "valueGp": 15, "rarity": "Common", "description": "Classic knightly blade balanced for thrust or cut.", "slot": "weapon", "dmg": "1d8 slashing", "damageType": "slashing", "properties": "Versatile", "mastery": "Sap (Disadv on foe’s next attack)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": false},
+  {"name": "Masterwork Longsword", "category": "Weapon", "weightKg": 1.3, "valueGp": 65, "rarity": "Uncommon", "description": "Folded steel edge forged by a master armorer.", "slot": "weapon", "dmg": "1d8 slashing", "damageType": "slashing", "properties": "Versatile", "mastery": "Sap (Disadv on your foe’s next attack)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": false},
+  {"name": "Maul", "category": "Weapon", "weightKg": 4.5, "valueGp": 10, "rarity": "Common", "description": "Iron-headed sledge built to shatter stone and plate.", "slot": "weapon", "dmg": "2d6 bludgeoning", "damageType": "bludgeoning", "properties": "Heavy, Two-Handed", "mastery": "Topple (CON save or knocked prone)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Morningstar", "category": "Weapon", "weightKg": 1.8, "valueGp": 15, "rarity": "Common", "description": "Heavy spiked sphere capable of piercing thick hide.", "slot": "weapon", "dmg": "1d8 piercing", "damageType": "piercing", "properties": "Melee", "mastery": "Sap (Disadv on foe’s next attack)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Pike", "category": "Weapon", "weightKg": 8.2, "valueGp": 5, "rarity": "Common", "description": "Long infantry spear formed to hold tight ranks.", "slot": "weapon", "dmg": "1d10 piercing", "damageType": "piercing", "properties": "Heavy, Reach, Two-Handed", "mastery": "Push (Push Large or smaller foe 10 ft)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Rapier", "category": "Weapon", "weightKg": 0.9, "valueGp": 25, "rarity": "Common", "description": "Slender dueling blade built for lethal precision.", "slot": "weapon", "dmg": "1d8 piercing", "damageType": "piercing", "properties": "Finesse", "mastery": "Vex (Adv on your next attack vs target)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Silvered Rapier", "category": "Weapon", "weightKg": 0.9, "valueGp": 125, "rarity": "Uncommon", "description": "Gleaming dueling sword tempered with pure silver.", "slot": "weapon", "dmg": "1d8 piercing", "damageType": "piercing", "properties": "Finesse", "mastery": "Vex (Adv on your next attack vs target)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Scimitar", "category": "Weapon", "weightKg": 1.4, "valueGp": 25, "rarity": "Common", "description": "Sweeping curved blade light enough for paired fighting.", "slot": "weapon", "dmg": "1d6 slashing", "damageType": "slashing", "properties": "Finesse, Light", "mastery": "Nick (Extra off-hand light attack)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Shortsword", "category": "Weapon", "weightKg": 0.9, "valueGp": 10, "rarity": "Common", "description": "Compact thrusting sword ideal for cramped tunnels.", "slot": "weapon", "dmg": "1d6 piercing", "damageType": "piercing", "properties": "Finesse, Light", "mastery": "Vex (Adv on your next attack vs target)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Notched Shortsword", "category": "Weapon", "weightKg": 0.9, "valueGp": 7, "rarity": "Common", "description": "Pitted iron blade recovered from old battlefields.", "slot": "weapon", "dmg": "1d6 piercing", "damageType": "piercing", "properties": "Finesse, Light", "mastery": "Vex (Adv on your next attack vs target)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Trident", "category": "Weapon", "weightKg": 1.8, "valueGp": 5, "rarity": "Common", "description": "Three-pronged spear suited for thrusting or throwing.", "slot": "weapon", "dmg": "1d8 piercing", "damageType": "piercing", "properties": "Thrown, Versatile", "mastery": "Topple (CON save or knocked prone)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": true},
+  {"name": "Warhammer", "category": "Weapon", "weightKg": 0.9, "valueGp": 15, "rarity": "Common", "description": "Square-faced steel hammer forged to crush armor.", "slot": "weapon", "dmg": "1d8 bludgeoning", "damageType": "bludgeoning", "properties": "Versatile", "mastery": "Push (Push Large or smaller foe 10 ft)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": false},
+  {"name": "War Pick", "category": "Weapon", "weightKg": 0.9, "valueGp": 5, "rarity": "Common", "description": "Curved steel spike engineered to punch through plate.", "slot": "weapon", "dmg": "1d8 piercing", "damageType": "piercing", "properties": "Versatile", "mastery": "Sap (Disadv on foe’s next attack)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": false},
+  {"name": "Whip", "category": "Weapon", "weightKg": 1.4, "valueGp": 2, "rarity": "Common", "description": "Braided leather lash offering surprising reach.", "slot": "weapon", "dmg": "1d4 slashing", "damageType": "slashing", "properties": "Finesse, Reach", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Longbow", "category": "Weapon", "weightKg": 0.9, "valueGp": 50, "rarity": "Common", "description": "Tall yew bow capable of piercing mail at range.", "slot": "weapon", "dmg": "1d8 piercing", "damageType": "piercing", "properties": "Heavy, Ranged, Two-Handed", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "magicBonus": 0, "ability": "dex", "rangeType": "ranged", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Heavy Crossbow", "category": "Weapon", "weightKg": 8.2, "valueGp": 50, "rarity": "Common", "description": "Winch-drawn crossbow with fearsome armor punch.", "slot": "weapon", "dmg": "1d10 piercing", "damageType": "piercing", "properties": "Heavy, Ranged, Two-Handed", "mastery": "Push (Push Large or smaller foe 10 ft)", "magicBonus": 0, "ability": "dex", "rangeType": "ranged", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Light Crossbow", "category": "Weapon", "weightKg": 2.3, "valueGp": 25, "rarity": "Common", "description": "Simple lever crossbow easy to aim from cover.", "slot": "weapon", "dmg": "1d8 piercing", "damageType": "piercing", "properties": "Ranged, Two-Handed", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "magicBonus": 0, "ability": "dex", "rangeType": "ranged", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Hand Crossbow", "category": "Weapon", "weightKg": 1.4, "valueGp": 75, "rarity": "Uncommon", "description": "Compact pistol-like crossbow used one-handed.", "slot": "weapon", "dmg": "1d6 piercing", "damageType": "piercing", "properties": "Light, Ranged", "mastery": "Vex (Adv on your next attack vs target)", "magicBonus": 0, "ability": "dex", "rangeType": "ranged", "light": true, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Orcish Cleaver", "category": "Weapon", "weightKg": 2.3, "valueGp": 9, "rarity": "Common", "description": "Brutal iron chopping blade notched for cruel weight.", "slot": "weapon", "dmg": "1d8 slashing", "damageType": "slashing", "properties": "Melee", "mastery": "Cleave (Hit adjacent foe on hit)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Rusty Scimitar", "category": "Weapon", "weightKg": 1.4, "valueGp": 12, "rarity": "Common", "description": "Oxidized curved blade still sharp enough to wound.", "slot": "weapon", "dmg": "1d6 slashing", "damageType": "slashing", "properties": "Finesse, Light", "mastery": "Nick (Extra off-hand light attack)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Elven Longblade", "category": "Weapon", "weightKg": 1.2, "valueGp": 95, "rarity": "Uncommon", "description": "Graceful pale steel humming softly in starlight.", "slot": "weapon", "dmg": "1d8 slashing", "damageType": "slashing", "properties": "Finesse, Versatile", "mastery": "Sap (Disadv on foe’s next attack)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": false},
+  {"name": "Crude Iron Mace", "category": "Weapon", "weightKg": 2.0, "valueGp": 4, "rarity": "Common", "description": "Rough-forged club banded with riveted iron straps.", "slot": "weapon", "dmg": "1d6 bludgeoning", "damageType": "bludgeoning", "properties": "Melee", "mastery": "Sap (Disadv on foe’s next attack)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Bone Spear", "category": "Weapon", "weightKg": 1.3, "valueGp": 6, "rarity": "Common", "description": "Carved femur tip lashed tightly to seasoned ash.", "slot": "weapon", "dmg": "1d6 piercing", "damageType": "piercing", "properties": "Thrown, Versatile", "mastery": "Sap (Disadv on foe’s next attack)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": true},
+  {"name": "Curved Cutlass", "category": "Weapon", "weightKg": 1.2, "valueGp": 22, "rarity": "Common", "description": "Corsair sword balanced for boarding actions.", "slot": "weapon", "dmg": "1d6 slashing", "damageType": "slashing", "properties": "Finesse, Light", "mastery": "Vex (Adv on your next attack vs target)", "magicBonus": 0, "ability": "finesse", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Troll Club", "category": "Weapon", "weightKg": 4.5, "valueGp": 4, "rarity": "Common", "description": "Iron-bound timber trunk wielded only by great strength.", "slot": "weapon", "dmg": "1d10 bludgeoning", "damageType": "bludgeoning", "properties": "Heavy, Two-Handed", "mastery": "Topple (CON save or knocked prone)", "magicBonus": 0, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Longsword +1", "category": "Weapon", "weightKg": 1.4, "valueGp": 260, "rarity": "Uncommon", "description": "Enchanted blade that holds a razor edge forever.", "slot": "weapon", "dmg": "1d8+1 slashing", "damageType": "slashing", "properties": "Versatile", "mastery": "Sap (Disadv on foe’s next attack)", "magicBonus": 1, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": false},
+  {"name": "Shortsword +1", "category": "Weapon", "weightKg": 0.9, "valueGp": 250, "rarity": "Uncommon", "description": "Spell-tempered shortsword striking true in dim light.", "slot": "weapon", "dmg": "1d6+1 piercing", "damageType": "piercing", "properties": "Finesse, Light", "mastery": "Vex (Adv on your next attack vs target)", "magicBonus": 1, "ability": "finesse", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": false},
+  {"name": "Warhammer +1", "category": "Weapon", "weightKg": 1.0, "valueGp": 275, "rarity": "Uncommon", "description": "Rune-struck hammer ringing like a bell on impact.", "slot": "weapon", "dmg": "1d8+1 bludgeoning", "damageType": "bludgeoning", "properties": "Versatile", "mastery": "Push (Push Large or smaller foe 10 ft)", "magicBonus": 1, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": false, "versatile": true, "thrown": false},
+  {"name": "Longbow +1", "category": "Weapon", "weightKg": 0.9, "valueGp": 300, "rarity": "Uncommon", "description": "Enchanted bow whose string never dampens in rain.", "slot": "weapon", "dmg": "1d8+1 piercing", "damageType": "piercing", "properties": "Heavy, Ranged, Two-Handed", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "magicBonus": 1, "ability": "dex", "rangeType": "ranged", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Greatsword +2", "category": "Weapon", "weightKg": 2.6, "valueGp": 850, "rarity": "Rare", "description": "Masterpiece runeblade gleaming with inner fire.", "slot": "weapon", "dmg": "2d6+2 slashing", "damageType": "slashing", "properties": "Heavy, Two-Handed", "mastery": "Graze (Deal ability mod dmg on miss)", "magicBonus": 2, "ability": "str", "rangeType": "melee", "light": false, "twoHanded": true, "versatile": false, "thrown": false},
+  {"name": "Dagger +1", "category": "Weapon", "weightKg": 0.4, "valueGp": 200, "rarity": "Uncommon", "description": "Feather-light enchanted dagger returning true poise.", "slot": "weapon", "dmg": "1d4+1 piercing", "damageType": "piercing", "properties": "Finesse, Light, Thrown", "mastery": "Nick (Extra off-hand light attack)", "magicBonus": 1, "ability": "finesse", "rangeType": "melee", "light": true, "twoHanded": false, "versatile": false, "thrown": true},
+  {"name": "Padded Armor", "category": "Armor", "weightKg": 3.6, "valueGp": 5, "rarity": "Common", "description": "Quilted cloth layers offering basic cushion.", "slot": "armor", "baseAc": 11, "dexCap": 10},
+  {"name": "Leather Armor", "category": "Armor", "weightKg": 4.5, "valueGp": 10, "rarity": "Common", "description": "Supple boiled leather breastplate and shoulder guards.", "slot": "armor", "baseAc": 11, "dexCap": 10},
+  {"name": "Studded Leather", "category": "Armor", "weightKg": 5.9, "valueGp": 45, "rarity": "Common", "description": "Reinforced leather studded with closely spaced rivets.", "slot": "armor", "baseAc": 12, "dexCap": 10},
+  {"name": "Hide Armor", "category": "Armor", "weightKg": 5.4, "valueGp": 10, "rarity": "Common", "description": "Thick layered pelts favored by wildland scouts.", "slot": "armor", "baseAc": 12, "dexCap": 2},
+  {"name": "Chain Shirt", "category": "Armor", "weightKg": 9.1, "valueGp": 50, "rarity": "Common", "description": "Interlocking steel rings worn beneath tunic cloth.", "slot": "armor", "baseAc": 13, "dexCap": 2},
+  {"name": "Scale Mail", "category": "Armor", "weightKg": 20.4, "valueGp": 50, "rarity": "Common", "description": "Overlapping metal scales sewn onto tough leather.", "slot": "armor", "baseAc": 14, "dexCap": 2},
+  {"name": "Breastplate", "category": "Armor", "weightKg": 9.1, "valueGp": 400, "rarity": "Uncommon", "description": "Fitted steel cuirass leaving arms agile.", "slot": "armor", "baseAc": 14, "dexCap": 2},
+  {"name": "Half Plate", "category": "Armor", "weightKg": 18.0, "valueGp": 750, "rarity": "Rare", "description": "Shaped steel plates covering most vital areas.", "slot": "armor", "baseAc": 15, "dexCap": 2},
+  {"name": "Ring Mail", "category": "Armor", "weightKg": 18.1, "valueGp": 30, "rarity": "Common", "description": "Heavy leather sewn with broad iron rings.", "slot": "armor", "baseAc": 14, "dexCap": 0},
+  {"name": "Chain Mail", "category": "Armor", "weightKg": 25.0, "valueGp": 75, "rarity": "Common", "description": "Full hauberk of riveted steel rings.", "slot": "armor", "baseAc": 16, "dexCap": 0},
+  {"name": "Splint Armor", "category": "Armor", "weightKg": 27.2, "valueGp": 200, "rarity": "Uncommon", "description": "Vertical metal strips bound over padded leather.", "slot": "armor", "baseAc": 17, "dexCap": 0},
+  {"name": "Plate Armor", "category": "Armor", "weightKg": 29.5, "valueGp": 1500, "rarity": "Rare", "description": "Masterwork interlocking plates forged for peak defense.", "slot": "armor", "baseAc": 18, "dexCap": 0},
+  {"name": "Crested Plate", "category": "Armor", "weightKg": 28.0, "valueGp": 950, "rarity": "Rare", "description": "Heraldic steel plate trimmed in gilt edging.", "slot": "armor", "baseAc": 17, "dexCap": 0},
+  {"name": "Wooden Buckler", "category": "Shield", "weightKg": 1.4, "valueGp": 6, "rarity": "Common", "description": "Light round shield strapped to the forearm.", "slot": "shield", "acBonus": 1},
+  {"name": "Iron-Rimmed Shield", "category": "Shield", "weightKg": 2.7, "valueGp": 10, "rarity": "Common", "description": "Oak kite shield bound tightly in forged iron.", "slot": "shield", "acBonus": 2},
+  {"name": "Steel Shield", "category": "Shield", "weightKg": 2.7, "valueGp": 15, "rarity": "Common", "description": "Solid stamped steel shield bearing battle dents.", "slot": "shield", "acBonus": 2},
+  {"name": "Tower Shield", "category": "Shield", "weightKg": 5.0, "valueGp": 35, "rarity": "Uncommon", "description": "Massive wall-like shield offering stout cover.", "slot": "shield", "acBonus": 2, "effect": "Grants strong frontline cover against ranged volleys."},
+  {"name": "Shield +1", "category": "Shield", "weightKg": 2.5, "valueGp": 320, "rarity": "Uncommon", "description": "Enchanted shield humming softly when struck.", "slot": "shield", "acBonus": 3, "magicBonus": 1},
+  {"name": "Fur Mantle", "category": "Gear", "weightKg": 1.8, "valueGp": 12, "rarity": "Common", "description": "Thick wolf-and-bear pelt cloak providing warmth and light defense.", "slot": "cloak", "effect": "Shields against biting wind, frost, and rough travel."},
+  {"name": "Woolen Traveler Cloak", "category": "Gear", "weightKg": 0.9, "valueGp": 5, "rarity": "Common", "description": "Heavy hooded cloak woven to shed rain.", "slot": "cloak", "effect": "Keeps gear dry during wet marches."},
+  {"name": "Elven Cloak", "category": "Gear", "weightKg": 0.7, "valueGp": 220, "rarity": "Rare", "description": "Leaf-clasped grey mantle shifting with surrounding shadow.", "slot": "cloak", "effect": "Blends naturally into forest, rock, and twilight."},
+  {"name": "Cloak of Protection", "category": "Gear", "weightKg": 0.8, "valueGp": 450, "rarity": "Uncommon", "description": "Stitched with subtle warding thread.", "slot": "cloak", "acBonus": 1, "effect": "+1 AC and warding poise against danger."},
+  {"name": "Shadowweave Cape", "category": "Gear", "weightKg": 0.6, "valueGp": 180, "rarity": "Uncommon", "description": "Dark silk cape favoring quiet movement.", "slot": "cloak", "effect": "Muffles footsteps during nighttime scouting."},
+  {"name": "Leather Brigandine", "category": "Armor", "weightKg": 6.5, "valueGp": 65, "rarity": "Common", "description": "Riveted steel plates tucked inside supple leather.", "slot": "armor", "baseAc": 13, "dexCap": 2},
+  {"name": "Ranger Boots", "category": "Gear", "weightKg": 0.9, "valueGp": 15, "rarity": "Common", "description": "Well-greased high boots built for endless trails.", "slot": "boots", "effect": "Reliable traction across mud, scree, and roots."},
+  {"name": "Iron-Shod Greaves", "category": "Gear", "weightKg": 2.2, "valueGp": 22, "rarity": "Common", "description": "Riveted leg guards protecting shins and knees.", "slot": "boots", "effect": "Steady footing in tight melee."},
+  {"name": "Bracers of Defense", "category": "Gear", "weightKg": 0.8, "valueGp": 400, "rarity": "Rare", "description": "Engraved bronze cuffs pulsing with quiet wards.", "slot": "bracers", "acBonus": 2, "effect": "+2 AC while unarmored."},
+  {"name": "Archer Bracers", "category": "Gear", "weightKg": 0.4, "valueGp": 18, "rarity": "Common", "description": "Boiled leather arm guards for crisp bow draw.", "slot": "bracers", "effect": "Protects forearm from string snap."},
+  {"name": "Leather Gauntlets", "category": "Gear", "weightKg": 0.5, "valueGp": 8, "rarity": "Common", "description": "Reinforced gloves stitched for firm weapon grip.", "slot": "gloves", "effect": "Improved grip in wet or cold fights."},
+  {"name": "Black Gloves", "category": "Gear", "weightKg": 0.3, "valueGp": 12, "rarity": "Common", "description": "Supple dyed gloves favored by scouts and rogues.", "slot": "gloves", "effect": "Quiet handling of locks and gear."},
+  {"name": "Bronzed Helm", "category": "Gear", "weightKg": 1.5, "valueGp": 18, "rarity": "Common", "description": "Rounded bronze cap guarding brow and crown.", "slot": "helm", "effect": "Deflects glancing blows from above."},
+  {"name": "Dented Greathelm", "category": "Gear", "weightKg": 2.4, "valueGp": 24, "rarity": "Common", "description": "Full-faced knightly helm scarred by past wars.", "slot": "helm", "effect": "Heavy protection for frontline chargers."},
+  {"name": "Silver Circlet", "category": "Treasure", "weightKg": 0.2, "valueGp": 85, "rarity": "Uncommon", "description": "Delicate woven band set with a pale moonstone.", "slot": "helm", "effect": "Symbol of noble bearing or arcane focus."},
+  {"name": "Ring of Protection", "category": "Treasure", "weightKg": 0.05, "valueGp": 500, "rarity": "Rare", "description": "Plain gold band radiating steady warding warmth.", "slot": "ring", "acBonus": 1, "effect": "+1 AC against incoming attacks."},
+  {"name": "Amulet of Vitality", "category": "Treasure", "weightKg": 0.1, "valueGp": 280, "rarity": "Uncommon", "description": "Warm amber pendant soothing weary limbs.", "slot": "amulet", "effect": "Supports stamina during grueling marches."},
+  {"name": "Tarnished Silver Ring", "category": "Treasure", "weightKg": 0.05, "valueGp": 14, "rarity": "Common", "description": "Old band etched with faint geometric swirls.", "slot": "ring", "effect": "Wearable trinket or merchant trade piece."},
+  {"name": "Iron Signet Ring", "category": "Treasure", "weightKg": 0.05, "valueGp": 18, "rarity": "Common", "description": "Heavy seal ring stamped with a forgotten crest.", "slot": "ring", "effect": "Shows minor station or trade value."},
+  {"name": "Ruby Amulet", "category": "Treasure", "weightKg": 0.15, "valueGp": 95, "rarity": "Uncommon", "description": "Crimson gem cradled in slender filigree.", "slot": "amulet", "effect": "Prized by jewelers and nobles alike."},
+  {"name": "Sturdy Belt Pouch", "category": "Gear", "weightKg": 0.3, "valueGp": 4, "rarity": "Common", "description": "Buckled pouch keeping small items close at hand.", "slot": "belt", "effect": "Handy storage for coins, keys, or herbs."},
+  {"name": "Studded War Belt", "category": "Gear", "weightKg": 0.7, "valueGp": 15, "rarity": "Common", "description": "Wide leather belt fitted with brass buckles.", "slot": "belt", "effect": "Balances heavy scabbards on the hip."},
+  {"name": "Healing Potion", "category": "Consumable", "weightKg": 0.25, "valueGp": 50, "rarity": "Common", "description": "Crimson ruby draught that mends wounds in seconds.", "effect": "Heal 2d4+2 HP", "healing": "2d4+2"},
+  {"name": "Greater Healing Potion", "category": "Consumable", "weightKg": 0.25, "valueGp": 150, "rarity": "Uncommon", "description": "Bright scarlet elixir radiating soothing warmth.", "effect": "Heal 4d4+4 HP", "healing": "4d4+4"},
+  {"name": "Superior Healing Potion", "category": "Consumable", "weightKg": 0.3, "valueGp": 450, "rarity": "Rare", "description": "Glowing amber-red vial brewed by master apothecaries.", "effect": "Heal 8d4+8 HP", "healing": "8d4+8"},
+  {"name": "Crimson Vial", "category": "Consumable", "weightKg": 0.2, "valueGp": 40, "rarity": "Common", "description": "Small glass ampoule filled with restorative tonic.", "effect": "Heal 2d4+2 HP", "healing": "2d4+2"},
+  {"name": "Herbal Salve", "category": "Consumable", "weightKg": 0.2, "valueGp": 20, "rarity": "Common", "description": "Fragrant green balm soothing cuts and burns.", "effect": "Heal 1d6+2 HP", "healing": "1d6+2"},
+  {"name": "Field Bandages", "category": "Consumable", "weightKg": 0.15, "valueGp": 5, "rarity": "Common", "description": "Clean linen rolls packed for quick trail dressing.", "effect": "Heal 1d4+2 HP", "healing": "1d4+2"},
+  {"name": "Healer Poultice", "category": "Consumable", "weightKg": 0.2, "valueGp": 18, "rarity": "Common", "description": "Steeped moss-and-mint compress easing deep bruises.", "effect": "Heal 1d8+1 HP", "healing": "1d8+1"},
+  {"name": "Antitoxin Vial", "category": "Consumable", "weightKg": 0.2, "valueGp": 50, "rarity": "Common", "description": "Bitter clear draught neutralizing common venoms.", "effect": "Neutralizes poison & restores 1d4 HP", "healing": "1d4"},
+  {"name": "Troll-Blood Vial", "category": "Consumable", "weightKg": 0.25, "valueGp": 85, "rarity": "Uncommon", "description": "Dark regenerating serum prized by reckless sellswords.", "effect": "Heal 2d6+3 HP", "healing": "2d6+3"},
+  {"name": "Miruvor", "category": "Consumable", "weightKg": 0.3, "valueGp": 180, "rarity": "Rare", "description": "Fragrant golden cordial of Rivendell restoring vigor.", "effect": "Heal 3d4+4 HP & lift fatigue", "healing": "3d4+4", "world": "lotr"},
+  {"name": "Lembas Bread", "category": "Consumable", "weightKg": 0.2, "valueGp": 25, "rarity": "Uncommon", "description": "Crisp silver-wrapped waybread sustaining a traveler all day.", "effect": "Full nourishment & heal 2d4 HP", "healing": "2d4", "world": "lotr"},
+  {"name": "Athelas (Kingsfoil)", "category": "Consumable", "weightKg": 0.1, "valueGp": 45, "rarity": "Uncommon", "description": "Sweet-scented healing leaf easing dark wounds and dread.", "effect": "Heal 2d6+2 HP & purge dark chill", "healing": "2d6+2", "world": "lotr"},
+  {"name": "Ent-Draught Flask", "category": "Consumable", "weightKg": 0.4, "valueGp": 90, "rarity": "Rare", "description": "Fresh cool spring water brimming with deep forest life.", "effect": "Heal 3d4+3 HP", "healing": "3d4+3", "world": "lotr"},
+  {"name": "Orc-Draught", "category": "Consumable", "weightKg": 0.3, "valueGp": 20, "rarity": "Common", "description": "Harsh bitter liquor warming frozen bones on forced marches.", "effect": "Heal 1d6+1 HP (bitter taste)", "healing": "1d6+1", "world": "lotr"},
+  {"name": "Milk of the Poppy", "category": "Consumable", "weightKg": 0.2, "valueGp": 35, "rarity": "Common", "description": "Thick white anesthetic dulling fierce agony.", "effect": "Heal 2d4+1 HP & ease pain", "healing": "2d4+1", "world": "got"},
+  {"name": "Essence of Nightshade", "category": "Consumable", "weightKg": 0.15, "valueGp": 75, "rarity": "Uncommon", "description": "Dark bitter tincture feared by maesters and spies.", "effect": "Potent sleeping/poison draft (trade or intrigue)", "world": "got"},
+  {"name": "Maester Tonic", "category": "Consumable", "weightKg": 0.25, "valueGp": 45, "rarity": "Common", "description": "Carefully measured Citadel restorative mixture.", "effect": "Heal 2d4+2 HP", "healing": "2d4+2", "world": "got"},
+  {"name": "Arbor Gold Flask", "category": "Consumable", "weightKg": 0.4, "valueGp": 30, "rarity": "Common", "description": "Sweet golden vintage steadying frayed nerves.", "effect": "Restores morale & 1d4+1 HP", "healing": "1d4+1", "world": "got"},
+  {"name": "Skelegro", "category": "Consumable", "weightKg": 0.3, "valueGp": 110, "rarity": "Uncommon", "description": "Fiery wizarding potion famed for mending broken bone.", "effect": "Heal 3d4+3 HP", "healing": "3d4+3", "world": "hp"},
+  {"name": "Felix Felicis", "category": "Consumable", "weightKg": 0.15, "valueGp": 400, "rarity": "Very Rare", "description": "Molten-gold liquid luck bottled in tiny glass.", "effect": "Extraordinary luck & heal 2d4+4 HP", "healing": "2d4+4", "world": "hp"},
+  {"name": "Wiggenweld Potion", "category": "Consumable", "weightKg": 0.25, "valueGp": 55, "rarity": "Common", "description": "Classic green Hogwarts healing brew.", "effect": "Heal 2d4+2 HP", "healing": "2d4+2", "world": "hp"},
+  {"name": "Pepperup Potion", "category": "Consumable", "weightKg": 0.2, "valueGp": 40, "rarity": "Common", "description": "Steaming tonic banishing chills and sudden fatigue.", "effect": "Heal 1d8+2 HP", "healing": "1d8+2", "world": "hp"},
+  {"name": "Chocolate Frog", "category": "Consumable", "weightKg": 0.1, "valueGp": 8, "rarity": "Common", "description": "Enchanted confectionery boosting spirits after dark chills.", "effect": "Ease dread & heal 1d4+1 HP", "healing": "1d4+1", "world": "hp"},
+  {"name": "Bezoar", "category": "Consumable", "weightKg": 0.1, "valueGp": 140, "rarity": "Rare", "description": "Rugged stone neutralizing nearly every known poison.", "effect": "Antidote to toxins & +1d6 HP", "healing": "1d6", "world": "hp"},
+  {"name": "Tracker Jacker Antidote", "category": "Consumable", "weightKg": 0.15, "valueGp": 65, "rarity": "Uncommon", "description": "Capitol-distilled syringe soothing hallucinogenic stings.", "effect": "Cure venom & heal 2d4+2 HP", "healing": "2d4+2", "world": "hg"},
+  {"name": "Burn Ointment", "category": "Consumable", "weightKg": 0.2, "valueGp": 35, "rarity": "Common", "description": "Cool metallic cream sealing seared skin cleanly.", "effect": "Heal 2d4+1 HP", "healing": "2d4+1", "world": "hg"},
+  {"name": "Sponsor Water Flask", "category": "Consumable", "weightKg": 0.35, "valueGp": 30, "rarity": "Common", "description": "Sealed metallic canteen keeping water crisp.", "effect": "Hydration & heal 1d4+2 HP", "healing": "1d4+2", "world": "hg"},
+  {"name": "Dried Rations", "category": "Consumable", "weightKg": 0.9, "valueGp": 2, "rarity": "Common", "description": "Hardtack, salted jerky, and dried fruit for travel.", "effect": "Restores light stamina (+1d4 HP)", "healing": "1d4"},
+  {"name": "Hearty Stew Flask", "category": "Consumable", "weightKg": 0.6, "valueGp": 4, "rarity": "Common", "description": "Spiced broth keeping morale high around camp.", "effect": "Warm meal (+1d6 HP)", "healing": "1d6"},
+  {"name": "Honeyed Mead", "category": "Consumable", "weightKg": 0.5, "valueGp": 5, "rarity": "Common", "description": "Sweet tavern brew sharing easy warmth.", "effect": "Light comfort (+1d4 HP)", "healing": "1d4"},
+  {"name": "Alchemist’s Fire", "category": "Consumable", "weightKg": 0.5, "valueGp": 50, "rarity": "Uncommon", "description": "Volatile oil flask bursting into sticky flame when thrown.", "effect": "Throwable fire flask (1d4 ongoing burn flavor)"},
+  {"name": "Smoke Bomb", "category": "Consumable", "weightKg": 0.3, "valueGp": 35, "rarity": "Common", "description": "Fused clay sphere billowing dense grey concealment.", "effect": "Obscures sight to cover quick retreats"},
+  {"name": "Flash Powder", "category": "Consumable", "weightKg": 0.2, "valueGp": 40, "rarity": "Uncommon", "description": "Bright magnesium dust blinding unwary ambushers.", "effect": "Startles foes during chaotic escapes"},
+  {"name": "Flask of Oil", "category": "Consumable", "weightKg": 0.5, "valueGp": 1, "rarity": "Common", "description": "Lamp oil usable for lanterns or fiery traps.", "effect": "Fuel or slick surface hazard"},
+  {"name": "Weapon Whetstone", "category": "Consumable", "weightKg": 0.4, "valueGp": 2, "rarity": "Common", "description": "Fine-grained sharpening stone keeping steel keen.", "effect": "Maintains blades between fights"},
+  {"name": "Polishing Oil", "category": "Consumable", "weightKg": 0.2, "valueGp": 3, "rarity": "Common", "description": "Light linseed blend protecting blades from rust.", "effect": "Protects armor and steel in wet weather"},
+  {"name": "Vitality Tea", "category": "Consumable", "weightKg": 0.15, "valueGp": 15, "rarity": "Common", "description": "Bitter mountain leaf tea clearing tired eyes.", "effect": "Heal 1d6+1 HP", "healing": "1d6+1"},
+  {"name": "Silvered Salve", "category": "Consumable", "weightKg": 0.2, "valueGp": 45, "rarity": "Uncommon", "description": "Cooling moon-petal ointment soothing cursed scratches.", "effect": "Heal 2d4+2 HP", "healing": "2d4+2"},
+  {"name": "Smelling Salts", "category": "Consumable", "weightKg": 0.1, "valueGp": 15, "rarity": "Common", "description": "Sharp ammonia vial snapping dazed allies awake.", "effect": "Revives stunned allies (+1d4 HP)", "healing": "1d4"},
+  {"name": "Dwarven Ale", "category": "Consumable", "weightKg": 0.6, "valueGp": 8, "rarity": "Common", "description": "Rich malted stout brewed deep beneath granite halls.", "effect": "Hearty morale boost (+1d6 HP)", "healing": "1d6", "world": "lotr"},
+  {"name": "Honey Cakes", "category": "Consumable", "weightKg": 0.3, "valueGp": 6, "rarity": "Common", "description": "Dense twice-baked cakes keeping hunger at bay.", "effect": "Nourishment (+1d4+1 HP)", "healing": "1d4+1", "world": "lotr"},
+  {"name": "Energy Gel Pack", "category": "Consumable", "weightKg": 0.15, "valueGp": 22, "rarity": "Common", "description": "Sealed futuristic ration bar restoring quick stamina.", "effect": "Heal 1d6+2 HP", "healing": "1d6+2", "world": "kk"},
+  {"name": "Electrolyte Vial", "category": "Consumable", "weightKg": 0.2, "valueGp": 18, "rarity": "Common", "description": "Crisp chilled bottle boosting sprint endurance.", "effect": "Heal 1d4+2 HP", "healing": "1d4+2", "world": "kk"},
+  {"name": "Field Med-Patch", "category": "Consumable", "weightKg": 0.1, "valueGp": 45, "rarity": "Uncommon", "description": "Adhesive restorative pad sealing scrapes smoothly.", "effect": "Heal 2d4+2 HP", "healing": "2d4+2", "world": "kk"},
+  {"name": "Mint Compress", "category": "Consumable", "weightKg": 0.15, "valueGp": 12, "rarity": "Common", "description": "Cool herbal wrap easing sprains and sore joints.", "effect": "Heal 1d4+1 HP", "healing": "1d4+1"},
+  {"name": "Barrow-blade", "category": "Weapon", "weightKg": 0.9, "valueGp": 320, "rarity": "Rare", "description": "Ancient bronze-hilted blade forged against dark wraiths.", "world": "lotr", "slot": "weapon", "dmg": "1d6+1 piercing", "damageType": "piercing", "properties": "Finesse, Light", "mastery": "Vex (Adv on your next attack vs target)", "magicBonus": 1, "ability": "finesse", "light": true},
+  {"name": "Troll-cleaver", "category": "Weapon", "weightKg": 3.4, "valueGp": 140, "rarity": "Uncommon", "description": "Heavy broad blade scored by giant bone.", "world": "lotr", "slot": "weapon", "dmg": "1d12 slashing", "damageType": "slashing", "properties": "Heavy, Two-Handed", "mastery": "Cleave (Hit adjacent foe on hit)", "twoHanded": true},
+  {"name": "Mithril Chain", "category": "Armor", "weightKg": 2.0, "valueGp": 1200, "rarity": "Very Rare", "description": "Feather-light silvery mail shimmering like woven moonbeams.", "world": "lotr", "slot": "armor", "baseAc": 14, "dexCap": 10, "magicBonus": 1},
+  {"name": "Mirkwood Bow", "category": "Weapon", "weightKg": 0.9, "valueGp": 240, "rarity": "Rare", "description": "Dark supple recurve carved by woodland wardens.", "world": "lotr", "slot": "weapon", "dmg": "1d8+1 piercing", "damageType": "piercing", "properties": "Ranged, Two-Handed", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "magicBonus": 1, "ability": "dex", "rangeType": "ranged", "twoHanded": true},
+  {"name": "Gondor Tower Shield", "category": "Shield", "weightKg": 3.2, "valueGp": 55, "rarity": "Uncommon", "description": "White-tree emblazoned shield built to endure siege volleys.", "world": "lotr", "slot": "shield", "acBonus": 2},
+  {"name": "Dwarven War-Mask", "category": "Gear", "weightKg": 1.9, "valueGp": 110, "rarity": "Uncommon", "description": "Angular iron visage carved with mountain runes.", "world": "lotr", "slot": "helm", "effect": "Intimidating helm guarding face and brow."},
+  {"name": "Shire Pipe-Weed Tin", "category": "Treasure", "weightKg": 0.2, "valueGp": 12, "rarity": "Common", "description": "Brass tin fragrant with Old Toby leaf.", "world": "lotr", "effect": "Beloved comfort around peaceful campfires."},
+  {"name": "Elven Rope", "category": "Gear", "weightKg": 1.1, "valueGp": 45, "rarity": "Uncommon", "description": "Silvery braided cord remarkably light yet unbreakable.", "world": "lotr", "effect": "Holds great weight and unties cleanly when needed."},
+  {"name": "Starlight Phial", "category": "Treasure", "weightKg": 0.2, "valueGp": 350, "rarity": "Rare", "description": "Small crystal bottle gleaming with pale star-fire.", "world": "lotr", "slot": "amulet", "effect": "Sheds steady silver light against creeping shadow."},
+  {"name": "Wraith-Forged Cloak Clasp", "category": "Treasure", "weightKg": 0.1, "valueGp": 90, "rarity": "Rare", "description": "Cold blackened clasp humming with lingering dread.", "world": "lotr", "slot": "amulet"},
+  {"name": "Cursed Morgul Shard", "category": "Treasure", "weightKg": 0.15, "valueGp": 75, "rarity": "Rare", "description": "Jagged pale sliver icy to the bare skin.", "world": "lotr"},
+  {"name": "Iron War-Tusk", "category": "Treasure", "weightKg": 0.6, "valueGp": 18, "rarity": "Common", "description": "Heavy notched trophy strapped to orcish helms.", "world": "lotr"},
+  {"name": "Valyrian Dagger", "category": "Weapon", "weightKg": 0.5, "valueGp": 900, "rarity": "Very Rare", "description": "Rippled dark steel blade with dragonbone grip.", "world": "got", "slot": "weapon", "dmg": "1d4+2 piercing", "damageType": "piercing", "properties": "Finesse, Light", "mastery": "Nick (Extra off-hand light attack)", "magicBonus": 2, "ability": "finesse", "light": true},
+  {"name": "Dragonglass Blade", "category": "Weapon", "weightKg": 0.7, "valueGp": 160, "rarity": "Rare", "description": "Razor-sharp obsidian knife deadly against winter horrors.", "world": "got", "slot": "weapon", "dmg": "1d6 piercing", "damageType": "piercing", "properties": "Finesse, Light", "mastery": "Vex (Adv on your next attack vs target)", "ability": "finesse", "light": true},
+  {"name": "Wildling Axe", "category": "Weapon", "weightKg": 2.0, "valueGp": 14, "rarity": "Common", "description": "Rough-bound heavy axe forged beyond the Wall.", "world": "got", "slot": "weapon", "dmg": "1d8 slashing", "damageType": "slashing", "properties": "Versatile", "mastery": "Topple (CON save or knocked prone)", "versatile": true},
+  {"name": "Curved Arakh", "category": "Weapon", "weightKg": 1.4, "valueGp": 38, "rarity": "Common", "description": "Sweeping scythe-sword carried by steppe riders.", "world": "got", "slot": "weapon", "dmg": "1d8 slashing", "damageType": "slashing", "properties": "Finesse", "mastery": "Vex (Adv on your next attack vs target)", "ability": "finesse"},
+  {"name": "Lannister Signet", "category": "Treasure", "weightKg": 0.05, "valueGp": 85, "rarity": "Uncommon", "description": "Heavy golden lion seal stamped for noble correspondence.", "world": "got", "slot": "ring"},
+  {"name": "Stark Direwolf Pin", "category": "Treasure", "weightKg": 0.05, "valueGp": 50, "rarity": "Uncommon", "description": "Hammered silver brooch shaped in snarling profile.", "world": "got", "slot": "amulet"},
+  {"name": "Rime-Glass Spearhead", "category": "Weapon", "weightKg": 0.6, "valueGp": 120, "rarity": "Rare", "description": "Clear frozen point that never melts even near flame.", "world": "got", "slot": "weapon", "dmg": "1d6 piercing", "damageType": "piercing", "properties": "Thrown", "mastery": "Slow (Reduce foe’s speed by 10 ft)"},
+  {"name": "Kingsguard Cloak", "category": "Gear", "weightKg": 1.5, "valueGp": 160, "rarity": "Rare", "description": "Crisp white enameled cape worn by sworn shields.", "world": "got", "slot": "cloak", "acBonus": 1, "effect": "Commanding presence and fine protection."},
+  {"name": "Frostbound Amulet", "category": "Treasure", "weightKg": 0.1, "valueGp": 130, "rarity": "Rare", "description": "Pale stone pendant radiating bitter winter calm.", "world": "got", "slot": "amulet"},
+  {"name": "Sellsword Brigandine", "category": "Armor", "weightKg": 7.2, "valueGp": 55, "rarity": "Common", "description": "Road-worn studded armor patched with stout iron.", "world": "got", "slot": "armor", "baseAc": 13, "dexCap": 2},
+  {"name": "Ravensong Scroll", "category": "Treasure", "weightKg": 0.1, "valueGp": 15, "rarity": "Common", "description": "Tightly rolled wax-sealed dispatch bearing house marks.", "world": "got"},
+  {"name": "Golden Dragon Coin", "category": "Treasure", "weightKg": 0.05, "valueGp": 12, "rarity": "Common", "description": "Bright heavy gold stag-and-dragon trade piece.", "world": "got"},
+  {"name": "Holly Wand", "category": "Gear", "weightKg": 0.1, "valueGp": 80, "rarity": "Uncommon", "description": "Supple carved wand responsive to quick protective spells.", "world": "hp", "slot": "amulet", "effect": "Arcane spellcasting focus."},
+  {"name": "Blackthorn Wand", "category": "Gear", "weightKg": 0.1, "valueGp": 75, "rarity": "Uncommon", "description": "Dark gnarled wand suited for fierce duelists.", "world": "hp", "slot": "amulet", "effect": "Arcane spellcasting focus."},
+  {"name": "Dragon-Heartstring Core", "category": "Treasure", "weightKg": 0.1, "valueGp": 210, "rarity": "Rare", "description": "Warm pulsing cord prized by wandmakers.", "world": "hp"},
+  {"name": "Phoenix Feather Quill", "category": "Treasure", "weightKg": 0.05, "valueGp": 160, "rarity": "Rare", "description": "Crimson-gold feather glowing dimly at dusk.", "world": "hp"},
+  {"name": "Invisibility Cloak", "category": "Gear", "weightKg": 0.6, "valueGp": 850, "rarity": "Very Rare", "description": "Silvery fluid cloth shimmering gently over shoulders.", "world": "hp", "slot": "cloak", "effect": "Shields the wearer from prying eyes."},
+  {"name": "Time-Turner Charm", "category": "Treasure", "weightKg": 0.1, "valueGp": 450, "rarity": "Very Rare", "description": "Delicate hourglass pendant etched with spinning rings.", "world": "hp", "slot": "amulet"},
+  {"name": "Enchanted Brass Compass", "category": "Gear", "weightKg": 0.25, "valueGp": 45, "rarity": "Uncommon", "description": "Needle points steadily toward hidden magical currents.", "world": "hp"},
+  {"name": "Marauder Parchment", "category": "Treasure", "weightKg": 0.1, "valueGp": 60, "rarity": "Rare", "description": "Blank weathered sheet humming with faint ink.", "world": "hp"},
+  {"name": "Frozen Tear Gem", "category": "Treasure", "weightKg": 0.1, "valueGp": 95, "rarity": "Rare", "description": "Ice-blue crystal left behind by drifting dread.", "world": "hp"},
+  {"name": "House Scarf", "category": "Gear", "weightKg": 0.3, "valueGp": 10, "rarity": "Common", "description": "Warm knitted wool scarf in vibrant woven stripes.", "world": "hp", "slot": "cloak", "effect": "Keeps away castle drafts."},
+  {"name": "Silver Cauldron Spoon", "category": "Gear", "weightKg": 0.25, "valueGp": 14, "rarity": "Common", "description": "Long spotless stirring rod for brewing tonics.", "world": "hp"},
+  {"name": "Wizard Chocolate Card", "category": "Treasure", "weightKg": 0.05, "valueGp": 5, "rarity": "Common", "description": "Collectible animated portrait card tucked in foil.", "world": "hp"},
+  {"name": "Holo-Compass", "category": "Gear", "weightKg": 0.2, "valueGp": 110, "rarity": "Uncommon", "description": "Translucent map disk projecting floating landmarks.", "world": "kk", "effect": "Tracks hidden passages across park realms."},
+  {"name": "Cast Member Keycard", "category": "Treasure", "weightKg": 0.05, "valueGp": 40, "rarity": "Uncommon", "description": "Magnetic badge unlocking backstage maintenance doors.", "world": "kk"},
+  {"name": "Enchanted Token", "category": "Treasure", "weightKg": 0.05, "valueGp": 55, "rarity": "Uncommon", "description": "Warm brass coin vibrating near dormant illusions.", "world": "kk"},
+  {"name": "Carbon-Edge Blade", "category": "Weapon", "weightKg": 0.8, "valueGp": 120, "rarity": "Uncommon", "description": "Lightweight tactical blade gleaming with dark sheen.", "world": "kk", "slot": "weapon", "dmg": "1d6 slashing", "damageType": "slashing", "properties": "Finesse, Light", "mastery": "Nick (Extra off-hand light attack)", "ability": "finesse", "light": true},
+  {"name": "Cracked Optic Lens", "category": "Treasure", "weightKg": 0.1, "valueGp": 22, "rarity": "Common", "description": "Prism eyepiece salvaged from watchful patrols.", "world": "kk"},
+  {"name": "Diagnostic Pad", "category": "Gear", "weightKg": 0.4, "valueGp": 75, "rarity": "Uncommon", "description": "Sleek handheld slate displaying cryptic system readouts.", "world": "kk"},
+  {"name": "Signal Jammer", "category": "Gear", "weightKg": 0.35, "valueGp": 95, "rarity": "Rare", "description": "Pocket emitter scrambling nearby tracking beacons.", "world": "kk"},
+  {"name": "Park Utility Belt", "category": "Gear", "weightKg": 0.6, "valueGp": 25, "rarity": "Common", "description": "Zippered strap carrying tools, passes, and batteries.", "world": "kk", "slot": "belt"},
+  {"name": "Glow-Stick Baton", "category": "Weapon", "weightKg": 0.5, "valueGp": 12, "rarity": "Common", "description": "Compact glowing rod doubling as light and club.", "world": "kk", "slot": "weapon", "dmg": "1d4 bludgeoning", "damageType": "bludgeoning", "properties": "Light", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "light": true},
+  {"name": "Shadow-Circuit Chip", "category": "Treasure", "weightKg": 0.05, "valueGp": 65, "rarity": "Rare", "description": "Cold obsidian wafer pulsing with eerie violet code.", "world": "kk"},
+  {"name": "Night-Vision Goggles", "category": "Gear", "weightKg": 0.5, "valueGp": 130, "rarity": "Rare", "description": "Tinted visor lenses clarifying dim corridors.", "world": "kk", "slot": "helm"},
+  {"name": "Magnetic Grapple", "category": "Gear", "weightKg": 0.8, "valueGp": 50, "rarity": "Uncommon", "description": "Coiled line with silent motorized latch.", "world": "kk"},
+  {"name": "District 12 Bow", "category": "Weapon", "weightKg": 0.9, "valueGp": 65, "rarity": "Uncommon", "description": "Hand-oiled dark wooden bow tuned for quiet hunting.", "world": "hg", "slot": "weapon", "dmg": "1d8 piercing", "damageType": "piercing", "properties": "Ranged, Two-Handed", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "ability": "dex", "rangeType": "ranged", "twoHanded": true},
+  {"name": "Survival Knife", "category": "Weapon", "weightKg": 0.4, "valueGp": 15, "rarity": "Common", "description": "Hollow-handled serrated blade ideal for bushcraft.", "world": "hg", "slot": "weapon", "dmg": "1d4 piercing", "damageType": "piercing", "properties": "Finesse, Light, Thrown", "mastery": "Nick (Extra off-hand light attack)", "ability": "finesse", "light": true},
+  {"name": "Arena Survival Knife", "category": "Weapon", "weightKg": 0.45, "valueGp": 22, "rarity": "Common", "description": "Matte-black balanced throwing knife from supply cornucopia.", "world": "hg", "slot": "weapon", "dmg": "1d4 piercing", "damageType": "piercing", "properties": "Finesse, Light, Thrown", "mastery": "Nick (Extra off-hand light attack)", "ability": "finesse", "light": true},
+  {"name": "Sponsor Parachute Vial", "category": "Consumable", "weightKg": 0.2, "valueGp": 70, "rarity": "Uncommon", "description": "Silver-threaded capsule containing cooling healing gel.", "world": "hg", "healing": "2d4+3", "effect": "Heal 2d4+3 HP"},
+  {"name": "Nightlock Berries", "category": "Treasure", "weightKg": 0.1, "valueGp": 30, "rarity": "Uncommon", "description": "Glossy deadly indigo berries stored in sealed cloth.", "world": "hg"},
+  {"name": "Mockingjay Pin", "category": "Treasure", "weightKg": 0.05, "valueGp": 85, "rarity": "Rare", "description": "Delicate gold songbird badge inspiring quiet defiance.", "world": "hg", "slot": "amulet"},
+  {"name": "Coiled Snare Wire", "category": "Gear", "weightKg": 0.3, "valueGp": 8, "rarity": "Common", "description": "Thin steel wire spool for setting swift trail traps.", "world": "hg"},
+  {"name": "Water Purifier Bottle", "category": "Gear", "weightKg": 0.4, "valueGp": 30, "rarity": "Common", "description": "Spigot bottle filtering cloudy stream water.", "world": "hg"},
+  {"name": "Camouflage Tarpaulin", "category": "Gear", "weightKg": 1.1, "valueGp": 20, "rarity": "Common", "description": "Weatherproof matte sheet blending into pine needles.", "world": "hg", "slot": "cloak"},
+  {"name": "Arena Trident", "category": "Weapon", "weightKg": 1.8, "valueGp": 45, "rarity": "Uncommon", "description": "Gleaming alloy trident weighted for lethal throws.", "world": "hg", "slot": "weapon", "dmg": "1d8 piercing", "damageType": "piercing", "properties": "Thrown, Versatile", "mastery": "Topple (CON save or knocked prone)", "versatile": true},
+  {"name": "Thermal Sleeping Bag", "category": "Gear", "weightKg": 1.2, "valueGp": 28, "rarity": "Common", "description": "Compact reflective liner guarding against freezing nights.", "world": "hg"},
+  {"name": "Peacekeeper Helmet", "category": "Gear", "weightKg": 1.7, "valueGp": 35, "rarity": "Common", "description": "White glossy visor helm dampening heavy impact.", "world": "hg", "slot": "helm"},
+  {"name": "Leather Pouch", "category": "Treasure", "weightKg": 0.3, "valueGp": 4, "rarity": "Common", "description": "Stitched leather pouch holding spare odds, buttons, and small coins."},
+  {"name": "Coin Purse", "category": "Treasure", "weightKg": 0.25, "valueGp": 10, "rarity": "Common", "description": "Drawstring velvet purse smelling faintly of brass."},
+  {"name": "Goblin Coin Pouch", "category": "Treasure", "weightKg": 0.25, "valueGp": 6, "rarity": "Common", "description": "Greasy scrap pouch stuffed with chipped trade bits."},
+  {"name": "Roadside Purse", "category": "Treasure", "weightKg": 0.25, "valueGp": 12, "rarity": "Common", "description": "Cutpurse booty holding mixed silver fragments."},
+  {"name": "Raider Satchel", "category": "Gear", "weightKg": 0.8, "valueGp": 8, "rarity": "Common", "description": "Tattered canvas bag strapped with worn buckles."},
+  {"name": "Silver Signet", "category": "Treasure", "weightKg": 0.05, "valueGp": 25, "rarity": "Common", "description": "Polished silver ring bearing a merchant emblem.", "slot": "ring"},
+  {"name": "Ruby Brooch", "category": "Treasure", "weightKg": 0.1, "valueGp": 75, "rarity": "Uncommon", "description": "Bright scarlet stone framed in tarnished brass.", "slot": "amulet"},
+  {"name": "Amber Gem", "category": "Treasure", "weightKg": 0.1, "valueGp": 35, "rarity": "Common", "description": "Warm golden resin enclosing a tiny ancient leaf."},
+  {"name": "Gilded Brooch", "category": "Treasure", "weightKg": 0.1, "valueGp": 45, "rarity": "Uncommon", "description": "Fine leaf-shaped pin washed in gleaming gold.", "slot": "amulet"},
+  {"name": "Ruby Goblet", "category": "Treasure", "weightKg": 0.6, "valueGp": 120, "rarity": "Rare", "description": "Ornate wine cup studded with deep red cabochons."},
+  {"name": "Ancient Sovereign Crown", "category": "Treasure", "weightKg": 0.9, "valueGp": 450, "rarity": "Very Rare", "description": "Bent gold circlet etched with vanished kings.", "slot": "helm"},
+  {"name": "Crude Gold Torque", "category": "Treasure", "weightKg": 0.5, "valueGp": 55, "rarity": "Uncommon", "description": "Twisted heavy neckband beaten from raw ore.", "slot": "amulet"},
+  {"name": "Chipped Burial Ring", "category": "Treasure", "weightKg": 0.05, "valueGp": 16, "rarity": "Common", "description": "Tarnished funerary ring found in old stone tombs.", "slot": "ring"},
+  {"name": "Dark Silver Ring", "category": "Treasure", "weightKg": 0.05, "valueGp": 32, "rarity": "Uncommon", "description": "Dull smoky band cold against the knuckles.", "slot": "ring"},
+  {"name": "Velvet Noble Signet", "category": "Treasure", "weightKg": 0.05, "valueGp": 65, "rarity": "Uncommon", "description": "Fine silk-boxed crest ring worn by court insiders.", "slot": "ring"},
+  {"name": "Tattered Map", "category": "Treasure", "weightKg": 0.1, "valueGp": 15, "rarity": "Common", "description": "Weathered parchment inked with faded trail marks."},
+  {"name": "Merchant Ledger", "category": "Treasure", "weightKg": 0.4, "valueGp": 22, "rarity": "Common", "description": "Tightly bound book detailing shipments and debts."},
+  {"name": "Charred Scroll", "category": "Treasure", "weightKg": 0.1, "valueGp": 18, "rarity": "Common", "description": "Singed vellum bearing half-legible arcane notes."},
+  {"name": "Stained Prayer Scroll", "category": "Treasure", "weightKg": 0.1, "valueGp": 10, "rarity": "Common", "description": "Candle-waxed liturgical scroll carrying faint ink."},
+  {"name": "Thieves’ Tools", "category": "Gear", "weightKg": 0.5, "valueGp": 25, "rarity": "Common", "description": "Roll of delicate picks, files, and tiny mirrors.", "effect": "Essential kit for picking stubborn locks and disarming traps."},
+  {"name": "Healer’s Kit", "category": "Gear", "weightKg": 1.4, "valueGp": 5, "rarity": "Common", "description": "Satchel of salves, splints, and clean bandages.", "effect": "Stabilizes fallen allies cleanly on the trail."},
+  {"name": "Spyglass", "category": "Gear", "weightKg": 0.45, "valueGp": 80, "rarity": "Uncommon", "description": "Telescoping brass lens clarifying distant horizons.", "effect": "Spot ambushes and landmarks far down the road."},
+  {"name": "Lockpicks", "category": "Gear", "weightKg": 0.15, "valueGp": 12, "rarity": "Common", "description": "Slim steel tension wrenches and hooked probes.", "effect": "Opens simple chests and barred gates."},
+  {"name": "Rope (50 ft)", "category": "Gear", "weightKg": 4.5, "valueGp": 1, "rarity": "Common", "description": "Coiled hemp rope useful for cliffs and river crossings."},
+  {"name": "Lantern", "category": "Gear", "weightKg": 0.9, "valueGp": 5, "rarity": "Common", "description": "Hooded brass lantern casting steady warm light."},
+  {"name": "Cold Crypt Key", "category": "Treasure", "weightKg": 0.1, "valueGp": 10, "rarity": "Common", "description": "Heavy iron skeleton key chilled by old stone."},
+  {"name": "Troll Hide", "category": "Treasure", "weightKg": 4.2, "valueGp": 45, "rarity": "Uncommon", "description": "Thick leathery hide prized by armorers."},
+  {"name": "Warg Pelt", "category": "Treasure", "weightKg": 2.8, "valueGp": 28, "rarity": "Common", "description": "Coarse grey-black fur smelling of pine and iron."},
+  {"name": "Silvered Wolf Pelt", "category": "Treasure", "weightKg": 2.2, "valueGp": 32, "rarity": "Uncommon", "description": "Sleek winter pelt gleaming under moonlight."},
+  {"name": "Spider Venom Sac", "category": "Treasure", "weightKg": 0.25, "valueGp": 38, "rarity": "Uncommon", "description": "Sealed gland treasured by apothecaries."},
+  {"name": "Goblin Ears", "category": "Treasure", "weightKg": 0.1, "valueGp": 5, "rarity": "Common", "description": "Bounty proof paid out by nervous border captains."},
+  {"name": "Thick Dire Hide", "category": "Treasure", "weightKg": 3.5, "valueGp": 42, "rarity": "Uncommon", "description": "Heavy scarred hide suitable for winter mantles."},
+  {"name": "Crimson Dragon Scale", "category": "Treasure", "weightKg": 0.8, "valueGp": 250, "rarity": "Very Rare", "description": "Iridescent furnace-hard scale deflecting spark and steel."},
+  {"name": "Dragonfire Amber", "category": "Treasure", "weightKg": 0.2, "valueGp": 180, "rarity": "Rare", "description": "Glowing orange crystal radiating faint ember heat."},
+  {"name": "Cinder-Core Ember", "category": "Treasure", "weightKg": 0.2, "valueGp": 95, "rarity": "Rare", "description": "Warm pulsing coal that refuses to turn to ash."},
+];
+
+const ITEM_TEMPLATE_MAP = (() => {
+  const m = new Map();
+  ITEM_TEMPLATES.forEach(it => m.set(String(it.name || '').trim().toLowerCase(), it));
+  return m;
+})();
+
+const findItemTemplate = (rawName = '') => {
+  const low = String(rawName || '').trim().toLowerCase();
+  if (!low) return null;
+  if (ITEM_TEMPLATE_MAP.has(low)) return ITEM_TEMPLATE_MAP.get(low);
+  // Normalized match (strip parentheticals / punctuation / extra spaces)
+  const norm = low.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/[^a-z0-9+\s-]/g, '').replace(/\s+/g, ' ').trim();
+  for (const t of ITEM_TEMPLATES) {
+    const tn = t.name.toLowerCase().replace(/\s*\([^)]*\)\s*/g, ' ').replace(/[^a-z0-9+\s-]/g, '').replace(/\s+/g, ' ').trim();
+    if (tn === norm) return t;
+  }
+  // Partial longest-name match (min 4 chars)
+  const match = ITEM_TEMPLATES
+    .filter(t => {
+      const tn = t.name.toLowerCase().replace(/\s*\([^)]*\)\s*/g, '').trim();
+      return tn.length >= 4 && norm.includes(tn);
+    })
+    .sort((a, b) => b.name.length - a.name.length)[0];
+  return match || null;
+};
+
+const pickThematicDrops = ({ worldId = '', tier = 1, count = 1, exclude = [] } = {}) => {
+  const maxRarityByTier = tier >= 4
+    ? ['Common', 'Uncommon', 'Rare', 'Very Rare']
+    : tier === 3
+      ? ['Common', 'Uncommon', 'Rare']
+      : tier === 2
+        ? ['Common', 'Uncommon']
+        : ['Common', 'Uncommon'];
+  const exSet = new Set((exclude || []).map(x => String(x || '').toLowerCase()));
+  const pool = ITEM_TEMPLATES.filter(t =>
+    maxRarityByTier.includes(t.rarity) &&
+    !exSet.has(t.name.toLowerCase()) &&
+    (!t.world || t.world === worldId || Math.random() < 0.08)
+  );
+  if (pool.length === 0) return [];
+  const chosen = [];
+  const used = new Set();
+  for (let i = 0; i < count && i < pool.length; i++) {
+    // Prefer world-specific items slightly more often
+    const worldPool = worldId ? pool.filter(p => p.world === worldId && !used.has(p.name)) : [];
+    const pickFrom = (worldPool.length > 0 && Math.random() < 0.45)
+      ? worldPool
+      : pool.filter(p => !used.has(p.name));
+    if (pickFrom.length === 0) break;
+    const item = pickFrom[Math.floor(Math.random() * pickFrom.length)];
+    used.add(item.name);
+    chosen.push(item.name);
+  }
+  return chosen;
+};
+
+const hydrateLootItem = (rawItem) => {
+  const isObj = rawItem && typeof rawItem === 'object';
+  const rawName = String(isObj ? (rawItem.name || 'Salvaged Item') : (rawItem || 'Salvaged Item')).trim();
+  const lowName = rawName.toLowerCase();
+
+  // Preserve non-placeholder object fields
+  const orig = isObj ? rawItem : {};
+  const needsHydrate = !isObj || !orig.category || orig.category === 'Loot' || !orig.weightKg || (orig.category === 'Weapon' && !orig.dmg);
+
+  // 0) Match rich ITEM_TEMPLATES library first (exact -> normalized -> partial)
+  const tplMatch = findItemTemplate(rawName);
+  const tplObj = tplMatch ? { ...tplMatch, cost: tplMatch.valueGp, desc: tplMatch.description } : null;
+
+  // Match GEAR_CATALOG (exact or longest base-name substring)
+  const exactCat = GEAR_CATALOG.find(g =>
+    String(g.name || '').trim().toLowerCase() === lowName ||
+    String(g.id || '').trim().toLowerCase() === lowName
+  );
+  const partialCat = exactCat || GEAR_CATALOG
+    .filter(g => {
+      const gn = String(g.name || '').toLowerCase().replace(/\s*\([^)]*\)\s*/g, '').trim();
+      return gn.length >= 4 && lowName.includes(gn);
+    })
+    .sort((a, b) => b.name.length - a.name.length)[0] || null;
+
+  // Infer weapon profile (extends inferWeaponFromGearEntry with club/scimitar/cutlass/arakh/knife/handaxe/etc.)
+  let weaponInfo = inferWeaponFromGearEntry(rawName);
+  if (!weaponInfo && /handaxe|hatchet/.test(lowName)) {
+    weaponInfo = { name: rawName, category: 'Weapon', dmg: '1d6 slashing', damageType: 'slashing', ability: 'str', rangeType: 'melee', light: true, thrown: true, mastery: 'Vex (Adv on your next attack vs target)', weightKg: 0.9, cost: 5 };
+  } else if (!weaponInfo && /club|branch|cudgel/.test(lowName)) {
+    const isHeavy = /troll|giant|heavy|great/.test(lowName);
+    weaponInfo = { name: rawName, category: 'Weapon', dmg: isHeavy ? '1d8 bludgeoning' : '1d4 bludgeoning', damageType: 'bludgeoning', ability: 'str', rangeType: 'melee', twoHanded: isHeavy, light: !isHeavy, mastery: 'Slow (Reduce foe’s speed by 10 ft)', weightKg: isHeavy ? 4.5 : 0.9, cost: isHeavy ? 4 : 1 };
+  } else if (!weaponInfo && /arakh|cutlass|blade|sword|cleaver/.test(lowName)) {
+    weaponInfo = { name: rawName, category: 'Weapon', dmg: '1d6 slashing', damageType: 'slashing', ability: 'finesse', rangeType: 'melee', light: true, mastery: 'Nick (Extra off-hand light attack)', weightKg: 1.2, cost: 15 };
+  } else if (!weaponInfo && /fang|claw/.test(lowName)) {
+    weaponInfo = { name: rawName, category: 'Weapon', dmg: '1d4 piercing', damageType: 'piercing', ability: 'finesse', rangeType: 'melee', light: true, mastery: 'Nick (Extra off-hand light attack)', weightKg: 0.3, cost: 4 };
+  }
+
+  // Quality prefix flavor
+  const qualityMatch = rawName.match(/\b(notched|worn|rusty|crude|chipped|bent|dented|sturdy|fine|masterwork|silvered|elven|dwarven|orc|goblin|troll|valyrian|mithril)\b/i);
+  const qualityWord = qualityMatch ? qualityMatch[1].charAt(0).toUpperCase() + qualityMatch[1].slice(1).toLowerCase() : '';
+  const magicMatch = rawName.match(/(?:^|\s)\+([1-3])(?:\s|$)/);
+  const magicBonus = (isObj && getItemMagicBonus(orig)) || (magicMatch ? parseInt(magicMatch[1], 10) : (/valyrian|elven|mithril|glamdring|sting|anduril|andúril/.test(lowName) ? 1 : 0));
+
+  let category = (!needsHydrate && orig.category && orig.category !== 'Loot') ? orig.category : (tplObj?.category || partialCat?.category || weaponInfo?.category || '');
+  let weightKg = Number(orig.weightKg) || Number(tplObj?.weightKg) || Number(partialCat?.weightKg) || Number(weaponInfo?.weightKg) || 0;
+  let cost = Number(orig.cost || orig.valueGp) || Number(tplObj?.cost) || Number(partialCat?.cost) || Number(weaponInfo?.cost) || 0;
+  let rarity = orig.rarity || tplObj?.rarity || (magicBonus >= 2 ? 'Rare' : magicBonus === 1 ? 'Uncommon' : 'Common');
+  let world = orig.world || tplObj?.world || undefined;
+  let slot = orig.slot || tplObj?.slot || '';
+  let dmg = orig.dmg || tplObj?.dmg || partialCat?.dmg || weaponInfo?.dmg || '';
+  let properties = orig.properties || tplObj?.properties || '';
+  let mastery = orig.mastery || tplObj?.mastery || partialCat?.mastery || weaponInfo?.mastery || '';
+  let baseAc = typeof orig.baseAc === 'number' ? orig.baseAc : (typeof tplObj?.baseAc === 'number' ? tplObj.baseAc : (typeof partialCat?.baseAc === 'number' ? partialCat.baseAc : undefined));
+  let dexCap = typeof orig.dexCap === 'number' ? orig.dexCap : (typeof tplObj?.dexCap === 'number' ? tplObj.dexCap : (typeof partialCat?.dexCap === 'number' ? partialCat.dexCap : undefined));
+  let acBonus = typeof orig.acBonus === 'number' ? orig.acBonus : (typeof tplObj?.acBonus === 'number' ? tplObj.acBonus : (typeof partialCat?.acBonus === 'number' ? partialCat.acBonus : undefined));
+  let effect = orig.effect || tplObj?.effect || partialCat?.effect || '';
+  let healing = orig.healing || tplObj?.healing || '';
+  let desc = (orig.desc && orig.desc !== 'Claimed from defeated foes after battle.') ? orig.desc : (tplObj?.desc || '');
+
+  if (!category || category === 'Loot') {
+    if (weaponInfo || /blade|sword|arakh|cutlass|dagger|knife|bow|crossbow|spear|halberd|glaive|pike|lance|axe|mace|hammer|staff|club|claws|fang/.test(lowName)) {
+      category = 'Weapon';
+    } else if (/shield|buckler/.test(lowName)) {
+      category = 'Shield';
+    } else if (/armor|plate|chain|mail|helm|greathelm|cuirass|breastplate|hauberk|brigandine/.test(lowName)) {
+      category = 'Armor';
+    } else if (/potion|vial|elixir|tonic|bread|lembas|salve|poultice|draught|brew|ration|bandage|herb/.test(lowName)) {
+      category = 'Consumable';
+    } else if (/mantle|cloak|cape|pelt|robe/.test(lowName)) {
+      category = 'Gear';
+      slot = slot || 'cloak';
+    } else if (/ring|signet/.test(lowName)) {
+      category = 'Treasure';
+      slot = slot || 'ring';
+    } else if (/amulet|talisman|pendant|necklace|locket|wand/.test(lowName)) {
+      category = 'Treasure';
+      slot = slot || 'amulet';
+    } else if (/pouch|purse|gem|amber|jewel|crown|torque|chalice|brooch|coin/.test(lowName)) {
+      category = 'Treasure';
+    } else {
+      category = 'Gear';
+    }
+  }
+
+  // Fill realistic defaults for stats, weight, value, and description by category
+  if (category === 'Weapon') {
+    slot = slot || 'weapon';
+    if (!dmg) dmg = /dagger|knife|fang|claw/.test(lowName) ? '1d4 piercing' : /bow|crossbow/.test(lowName) ? '1d8 piercing' : /greatsword|maul/.test(lowName) ? '2d6 slashing' : '1d6 slashing';
+    if (!weightKg) weightKg = /dagger|knife/.test(lowName) ? 0.5 : /greatsword|halberd|glaive|maul/.test(lowName) ? 2.7 : /handaxe|hatchet|shortsword|rapier/.test(lowName) ? 0.9 : 1.4;
+    if (!cost) cost = /dagger|knife/.test(lowName) ? 2 : /handaxe|hatchet/.test(lowName) ? 5 : /greatsword/.test(lowName) ? 50 : 12;
+    if (!desc) desc = `${qualityWord ? `${qualityWord} ` : ''}Battle-ready weapon salvaged from a fallen foe. Equip it to use in combat.`;
+  } else if (category === 'Shield') {
+    slot = slot || 'shield';
+    if (typeof acBonus !== 'number') acBonus = /buckler/.test(lowName) ? 1 : 2;
+    if (!weightKg) weightKg = /buckler/.test(lowName) ? 1.5 : 2.7;
+    if (!cost) cost = /buckler/.test(lowName) ? 5 : 10;
+    if (!desc) desc = 'Protective shield worn on your off-hand to deflect incoming blows.';
+  } else if (category === 'Armor') {
+    slot = slot || 'armor';
+    if (typeof baseAc !== 'number' && typeof acBonus !== 'number') {
+      if (/plate|greathelm|crested/.test(lowName)) { baseAc = 15; dexCap = 2; }
+      else if (/chain|mail/.test(lowName)) { baseAc = 13; dexCap = 2; }
+      else { baseAc = 11; dexCap = 10; }
+    }
+    if (!weightKg) weightKg = /plate|mail/.test(lowName) ? 12.0 : 4.5;
+    if (!cost) cost = /plate/.test(lowName) ? 100 : 15;
+    if (!desc) desc = 'Protective armor salvaged from the battlefield.';
+  } else if (category === 'Consumable') {
+    if (!healing && /potion|vial|elixir|salve|poultice|bandage|herb/.test(lowName)) healing = '2d4+2';
+    if (!effect) effect = healing ? `Heal ${healing} HP` : 'Single-use provisions offering brief recovery.';
+    if (!weightKg) weightKg = 0.25;
+    if (!cost) cost = /potion|elixir/.test(lowName) ? 50 : 15;
+    if (!desc) desc = `Consumable supply (${effect}). Tap Use in your Bag to consume.`;
+  } else if (/mantle|cloak|cape|pelt/.test(lowName)) {
+    slot = slot || 'cloak';
+    if (!effect) effect = 'Warm weather cloak offering comfort against cold and rough travel.';
+    if (!weightKg) weightKg = /fur|pelt|heavy/.test(lowName) ? 1.8 : 0.9;
+    if (!cost) cost = /fur|wolf|warg|bear/.test(lowName) ? 12 : 6;
+    if (!desc) desc = `${qualityWord ? `${qualityWord} ` : ''}Heavy travel mantle worn in the Cloak / Back slot. ${effect}`;
+  } else if (category === 'Treasure') {
+    if (!weightKg) weightKg = /pouch|purse/.test(lowName) ? 0.3 : /crown|chalice|torque/.test(lowName) ? 0.8 : 0.1;
+    if (!cost) cost = /crown|chalice/.test(lowName) ? 60 : /gem|amber|jewel/.test(lowName) ? 25 : /ring|amulet|signet|torque/.test(lowName) ? 15 : /pouch|purse/.test(lowName) ? 4 : 8;
+    if (!desc) desc = /pouch|purse/.test(lowName) ? 'Stitched leather pouch carrying odds, ends, and spare trade trinkets. Sellable at a merchant.' : 'Valuable salvaged trinket that can be worn or sold at a merchant.';
+  } else {
+    if (!weightKg) weightKg = 0.5;
+    if (!cost) cost = 5;
+    if (!desc) desc = 'Useful salvaged gear recovered after battle.';
+  }
+
+  // Slight value discount for damaged prefixes (unless magical)
+  if (magicBonus === 0 && /notched|worn|rusty|crude|chipped|bent|dented/.test(lowName) && cost > 2 && !orig.cost) {
+    cost = Math.max(1, Math.round(cost * 0.7));
+  }
+
+  const dmgParts = dmg ? String(dmg).trim().split(/\s+/) : [];
+  const damageType = orig.damageType || (dmgParts.length > 1 ? dmgParts.slice(1).join(' ') : '');
+
+  return {
+    ...(isObj ? orig : {}),
+    id: orig.id || `item-${lowName.replace(/[^a-z0-9]+/g, '-')}-${Math.random().toString(36).slice(2, 6)}`,
+    name: rawName,
+    category,
+    qty: Number(orig.qty) > 0 ? Number(orig.qty) : 1,
+    equipped: Boolean(orig.equipped),
+    slot: slot || orig.slot || undefined,
+    weightKg: Number(weightKg.toFixed ? weightKg.toFixed(2) : weightKg),
+    cost,
+    valueGp: cost,
+    rarity,
+    ...(world ? { world } : {}),
+    ...(properties ? { properties } : {}),
+    magicBonus: magicBonus || orig.magicBonus || 0,
+    ...(dmg ? { dmg, damageType } : {}),
+    ...(weaponInfo?.ability ? { ability: orig.ability || weaponInfo.ability } : {}),
+    ...(weaponInfo?.rangeType ? { rangeType: orig.rangeType || weaponInfo.rangeType } : {}),
+    ...(weaponInfo?.light ? { light: true } : {}),
+    ...(weaponInfo?.thrown ? { thrown: true } : {}),
+    ...(weaponInfo?.twoHanded ? { twoHanded: true } : {}),
+    ...(weaponInfo?.versatile ? { versatile: true } : {}),
+    ...(mastery ? { mastery } : {}),
+    ...(typeof baseAc === 'number' ? { baseAc } : {}),
+    ...(typeof dexCap === 'number' ? { dexCap } : {}),
+    ...(typeof acBonus === 'number' ? { acBonus } : {}),
+    ...(effect ? { effect } : {}),
+    ...(healing ? { healing } : {}),
+    desc
+  };
+};
+
 const buildLootInspectorPayload = (rawItem, inventoryList = []) => {
   const isObj = rawItem && typeof rawItem === 'object';
   const rawName = String(isObj ? (rawItem.name || 'Mystery Loot') : (rawItem || 'Mystery Loot')).trim();
@@ -3277,7 +3742,8 @@ const buildLootInspectorPayload = (rawItem, inventoryList = []) => {
 
   // 3) Infer weapon stats if it looks like a weapon
   const inferredWeapon = inferWeaponFromGearEntry(rawName);
-  const baseObj = { ...(partialCat || {}), ...(inferredWeapon || {}), ...(invMatch || {}), ...(isObj ? rawItem : {}) };
+  const hydrated = hydrateLootItem(invMatch || rawItem);
+  const baseObj = { ...(partialCat || {}), ...(inferredWeapon || {}), ...hydrated, ...(isObj ? rawItem : {}), category: hydrated.category, weightKg: hydrated.weightKg, cost: hydrated.cost };
 
   const magicBonus = getItemMagicBonus(baseObj) || (() => {
     const m = rawName.match(/(?:^|\s)\+([1-3])(?:\s|$)/);
@@ -3374,7 +3840,7 @@ const buildLootInspectorPayload = (rawItem, inventoryList = []) => {
   }
 
   return {
-    badge: `Loot • ${category}`,
+    badge: `${hydrated.rarity || 'Common'} • ${category}`,
     title: rawName,
     accent: magicBonus > 0 ? 'text-cyan-300' : category === 'Weapon' ? 'text-amber-300' : category === 'Consumable' ? 'text-emerald-300' : 'text-amber-200',
     summary,
@@ -3676,14 +4142,17 @@ const resolveEnemyTemplate = (rawName, options = {}) => {
   };
 };
 
-const computeEncounterRewards = (allFoes = []) => {
+const computeEncounterRewards = (allFoes = [], opts = {}) => {
+  const { worldId = '', heroLevel = 1 } = opts || {};
   let xp = 0;
   let gold = 0;
+  let maxTier = heroLevel >= 11 ? 4 : heroLevel >= 6 ? 3 : heroLevel >= 3 ? 2 : 1;
   const lootPool = [];
   allFoes.forEach((foe, idx) => {
-    const entry = findBestiaryEntry(foe?.name) || resolveEnemyTemplate(foe?.name, { heroLevel: 1 });
+    const entry = findBestiaryEntry(foe?.name) || resolveEnemyTemplate(foe?.name, { heroLevel });
     if (entry) {
       xp += entry.xp || 50;
+      maxTier = Math.max(maxTier, entry.tier || 1);
       const [minG, maxG] = Array.isArray(entry.gold) ? entry.gold : [4, 12];
       gold += minG + Math.floor(Math.random() * Math.max(1, maxG - minG + 1));
       if (Array.isArray(entry.loot) && entry.loot.length > 0 && idx % 2 === 0) {
@@ -3694,7 +4163,12 @@ const computeEncounterRewards = (allFoes = []) => {
       gold += 8;
     }
   });
-  return { xp, gold, loot: lootPool.slice(0, 2) };
+  // Blend in thematic world-pack drops from ITEM_TEMPLATES so loot stays varied and exciting
+  if (typeof pickThematicDrops === 'function' && lootPool.length < 2) {
+    const extra = pickThematicDrops({ worldId, tier: maxTier, count: 2 - lootPool.length, exclude: lootPool });
+    lootPool.push(...extra);
+  }
+  return { xp, gold, loot: [...new Set(lootPool)].slice(0, 3) };
 };
 const FEATS_DB = [
   // Player's Handbook (PHB)
@@ -6783,7 +7257,7 @@ export default function App() {
       // Snapshot BEFORE victory payout mutates XP, gold, or inventory so Rewind rolls back cleanly (zero dupes!)
       preVictorySnap = buildTurnSnapshot(campaign);
       const defeatedFoes = (result.mapTokens || []).filter(t => t.type === 'enemy');
-      const rewards = computeEncounterRewards(defeatedFoes);
+      const rewards = computeEncounterRewards(defeatedFoes, { worldId: campaign?.worldId || '', heroLevel: char?.level || 1 });
       const pBonus = summarizePrestigeBonuses(prestige, char);
       const xpPct = pBonus.xpBonusPct || 0;
       const totalXp = Math.round((rewards.xp || 0) * (1 + xpPct / 100));
@@ -6793,14 +7267,14 @@ export default function App() {
         name: f.name || f.label || 'Fallen Foe',
         count: (f.unitType === 'mob' || f.unitType === 'swarm' || f.unitType === 'army') ? (f.maxCount || f.count || 1) : 1
       }));
-      const lootItemsToAdd = lootNames.map((nm, idx) => ({
-        id: `loot-${Date.now()}-${idx}`,
-        name: nm,
-        category: 'Loot',
-        qty: 1,
-        equipped: false,
-        desc: 'Claimed from defeated foes after battle.'
-      }));
+      const lootItemsToAdd = lootNames.map((nm, idx) =>
+        hydrateLootItem({
+          id: `loot-${Date.now()}-${idx}`,
+          name: nm,
+          qty: 1,
+          equipped: false
+        })
+      );
       let compLevelUps = [];
       setCampaign(prev => {
         const compXpRes = totalXp > 0
@@ -7163,14 +7637,14 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       }
 
       if (xpDelta > 0 || goldDelta > 0 || parsedActions.itemsAdded.length > 0) {
-        const items = parsedActions.itemsAdded.map((it, idx) => ({
-          id: `rew-${Date.now()}-${idx}`,
-          name: it.name,
-          category: it.category || 'Gear',
-          effect: it.desc || 'Discovered during the adventure.',
-          weightKg: 0.5,
-          cost: 0
-        }));
+        const items = parsedActions.itemsAdded.map((it, idx) =>
+          hydrateLootItem({
+            id: `rew-${Date.now()}-${idx}`,
+            name: it.name,
+            category: it.category && it.category !== 'Loot' ? it.category : undefined,
+            desc: it.desc || 'Discovered during the adventure.'
+          })
+        );
         setRewardPopup({ xp: xpDelta > 0 ? xpDelta : 0, gold: goldDelta > 0 ? goldDelta : 0, items });
         setSelectedRewardItem(items[0] || null);
       }
@@ -7417,6 +7891,37 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       ...prev,
       character: { ...prev.character, inventory: prev.character.inventory.filter(i => i.id !== id) }
     }));
+  };
+
+  const useConsumableItem = (id) => {
+    const raw = (char.inventory || []).find(i => i.id === id);
+    if (!raw) return;
+    const item = hydrateLootItem(raw);
+    const healExpr = item.healing || (/heal|potion|vial|elixir|salve|poultice|bandage|herb/i.test(item.name) ? '2d4+2' : '');
+    let healAmt = 0;
+    if (healExpr && typeof rollDiceExprCore === 'function') {
+      healAmt = Math.max(1, rollDiceExprCore(healExpr));
+    } else if (healExpr) {
+      healAmt = 7;
+    }
+    setCampaign(prev => {
+      const nextInv = (prev.character.inventory || [])
+        .map(i => (i.id === id ? { ...i, qty: (i.qty || 1) - 1 } : i))
+        .filter(i => (i.qty || 1) > 0);
+      return {
+        ...prev,
+        character: {
+          ...prev.character,
+          hp: healAmt > 0 ? Math.min(prev.character.maxHp, (prev.character.hp || 0) + healAmt) : prev.character.hp,
+          inventory: nextInv
+        },
+        history: [
+          healAmt > 0 ? `Used ${item.name} (+${healAmt} HP).` : `Used ${item.name}.`,
+          ...(prev.history || [])
+        ]
+      };
+    });
+    showToast(healAmt > 0 ? `Used ${item.name} — restored +${healAmt} HP!` : `Used ${item.name}!`);
   };
 
   const addItemToInventory = (item) => {
@@ -10524,11 +11029,11 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
         {/* ================= GEAR & EQUIPMENT TAB ================= */}
         {activeTab === 'gear' && (() => {
-          const inv = char.inventory || [];
+          const inv = (char.inventory || []).map(hydrateLootItem);
           const equippedArmor = inv.find(i => i.equipped && i.category === 'Armor');
           const equippedWeapon = inv.find(i => i.equipped && i.category === 'Weapon');
           const equippedShield = inv.find(i => i.equipped && i.category === 'Shield');
-          const equippedCloak = inv.find(i => i.equipped && (i.slot === 'cloak' || i.name?.toLowerCase().includes('cloak')));
+          const equippedCloak = inv.find(i => i.equipped && (i.slot === 'cloak' || /cloak|mantle|cape/i.test(i.name || '')));
           const equippedRing = inv.find(i => i.equipped && (i.slot === 'ring' || i.name?.toLowerCase().includes('ring')));
           const equippedAmulet = inv.find(i => i.equipped && (i.slot === 'amulet' || i.name?.toLowerCase().includes('amulet') || i.name?.toLowerCase().includes('wand')));
           const selectedItem = inv.find(i => i.id === selectedGearId) || GEAR_CATALOG.find(i => i.id === selectedGearId) || null;
@@ -10572,7 +11077,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             return (
               <button
                 type="button"
-                onClick={() => item ? setSelectedGearId(item.id) : setGearSubTab('inventory')}
+                onClick={() => { if (item) { setSelectedGearId(item.id); setSheetInspector(buildLootInspectorPayload(item, inv)); } else { setGearSubTab('inventory'); } }}
                 className={`w-full p-3 rounded-2xl border text-left transition flex items-center gap-3 ${
                   isSelected
                     ? 'bg-amber-500/20 border-amber-400 shadow-lg shadow-amber-500/10'
@@ -10643,8 +11148,11 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   ) : inv.map(item => (
                     <div
                       key={item.id}
-                      onClick={() => setSelectedGearId(item.id)}
-                      className={`p-3 rounded-2xl border flex items-center justify-between gap-2 cursor-pointer transition ${
+                      onClick={() => {
+                        setSelectedGearId(item.id);
+                        setSheetInspector(buildLootInspectorPayload(item, inv));
+                      }}
+                      className={`p-3 rounded-2xl border flex items-center justify-between gap-2 cursor-pointer transition hover:border-amber-400/50 ${
                         selectedGearId === item.id ? 'bg-amber-500/15 border-amber-400' : 'bg-slate-900 border-slate-800'
                       }`}
                     >
@@ -10653,16 +11161,31 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                           {item.equipped && <span className="text-emerald-400 mr-1">●</span>}
                           {item.name} {item.qty > 1 ? `×${item.qty}` : ''}
                         </div>
-                        <div className="text-[11px] text-slate-400">{item.category} • {item.weightKg || 0} kg</div>
+                        <div className="text-[11px] text-slate-400">
+                          {item.category} • {item.weightKg || 0} kg{item.dmg ? ` • ${item.dmg}` : item.baseAc ? ` • AC ${item.baseAc}` : item.acBonus ? ` • +${item.acBonus} AC` : ''}
+                        </div>
                       </div>
                       <div className="flex gap-1.5 shrink-0">
+                        {item.category === 'Consumable' && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); useConsumableItem(item.id); }}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-500/20 text-sky-200 border border-sky-500/40 hover:bg-sky-500/30"
+                          >
+                            Use
+                          </button>
+                        )}
+                        {item.category !== 'Consumable' && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); toggleEquip(item.id); }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${item.equipped ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-800 text-slate-200'}`}
+                          >
+                            {item.equipped ? 'Unequip' : 'Equip'}
+                          </button>
+                        )}
                         <button
-                          onClick={(e) => { e.stopPropagation(); toggleEquip(item.id); }}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${item.equipped ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-800 text-slate-200'}`}
-                        >
-                          {item.equipped ? 'Unequip' : 'Equip'}
-                        </button>
-                        <button
+                          type="button"
                           onClick={(e) => { e.stopPropagation(); removeItem(item.id); }}
                           className="p-1.5 rounded-lg bg-slate-950 border border-slate-800 text-rose-400"
                         >
@@ -10721,6 +11244,47 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         </div>
                       );
                     })}
+
+                    {/* Sell Items from Bag using real ITEM_TEMPLATES valueGp */}
+                    {inv.filter(it => !it.equipped).length > 0 && (
+                      <div className="pt-2 space-y-1.5">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-emerald-300 px-1">Sell From Your Bag (50% Value)</div>
+                        {inv.filter(it => !it.equipped).slice(0, 8).map(item => {
+                          const sellPrice = Math.max(1, Math.floor((item.valueGp || item.cost || 2) * 0.5));
+                          return (
+                            <div key={`sell-${item.id}`} className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-bold text-slate-100 truncate">{item.name}{item.qty > 1 ? ` ×${item.qty}` : ''}</div>
+                                <div className="text-[10px] text-slate-400">{item.category} • {item.rarity || 'Common'} • {item.weightKg || 0} kg</div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCampaign(prev => {
+                                    const nextInv = (prev.character.inventory || [])
+                                      .map(i => (i.id === item.id ? { ...i, qty: (i.qty || 1) - 1 } : i))
+                                      .filter(i => (i.qty || 1) > 0);
+                                    return {
+                                      ...prev,
+                                      character: {
+                                        ...prev.character,
+                                        gold: (prev.character.gold || 0) + sellPrice,
+                                        inventory: nextInv
+                                      },
+                                      history: [`Sold ${item.name} for ${sellPrice} gp.`, ...(prev.history || [])]
+                                    };
+                                  });
+                                  showToast(`Sold ${item.name} for +${sellPrice} gp!`);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 text-[11px] font-bold hover:bg-emerald-500/30 shrink-0"
+                              >
+                                Sell +{sellPrice} gp
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )
               )}
