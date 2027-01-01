@@ -377,7 +377,8 @@ const calculateActorAC = (actor, coverBonus = 0) => {
     ac += 1;
   }
 
-  return ac + (coverBonus || 0);
+  const pAc = Number(actor?.prestigeAcBonus) || 0;
+  return ac + pAc + (coverBonus || 0);
 };
 
 /**
@@ -706,8 +707,10 @@ const resolveAttackRoll = ({
 
   const abilityInfo = getWeaponAbilityInfo(weapon, attacker);
   let abilityMod = abilityInfo.mod;
-  let hitBonus = attackerHitBonusOverride !== null ? attackerHitBonusOverride : abilityMod + pb + wBonusAtk;
-  let dmgBonus = attackerHitBonusOverride !== null ? 0 : abilityMod + wBonusDmg;
+  const pAtk = Number(attacker?.prestigeAtkBonus) || 0;
+  const pDmg = Number(attacker?.prestigeDmgBonus) || 0;
+  let hitBonus = (attackerHitBonusOverride !== null ? attackerHitBonusOverride : abilityMod + pb + wBonusAtk) + pAtk;
+  let dmgBonus = (attackerHitBonusOverride !== null ? 0 : abilityMod + wBonusDmg) + pDmg;
   const dmgExpr = attackerDmgExprOverride || props.dmg;
 
   // Bless (+1d4 to hit) / Bane (-1d4 to hit) / Bardic Inspiration
@@ -1354,7 +1357,9 @@ const resolveCombatRound = ({
     wildShapeForm: resources.wildShapeForm || null,
     wildShapeHp: resources.wildShapeHp || 0,
     luckUsed: resources.luckUsed || 0,
-    companionHealingUses: { ...(resources.companionHealingUses || {}) }
+    companionHealingUses: { ...(resources.companionHealingUses || {}) },
+    companionSpellSlotsUsed: { ...(resources.companionSpellSlotsUsed || {}) },
+    companionSigUses: { ...(resources.companionSigUses || {}) }
   };
 
   const enemies = nextTokens
@@ -1836,7 +1841,7 @@ const resolveCombatRound = ({
   }
 
   // =========================================================================
-  // PHASE 2: AI COMPANION TURNS (Autonomous by archetype + stance)
+  // PHASE 2: AI COMPANION TURNS (Book-accurate kits + Protect/Aggressive/Save)
   // =========================================================================
   for (const comp of nextCompanions) {
     if ((comp.hp ?? 0) <= 0) continue;
@@ -1845,30 +1850,157 @@ const resolveCombatRound = ({
     const livingEnemies = enemies.filter((e) => e.hp > 0);
     if (livingEnemies.length === 0) break;
 
-    const healUses = nextResources.companionHealingUses[comp.id] || 0;
-    const maxHealUses = comp.archetype === 'Healer' ? 3 : 0;
-    const heroHurt = nextHero.hp > 0 && nextHero.hp / Math.max(1, nextHero.maxHp) < 0.6;
+    const kit = COMPANION_KITS[comp.name] || {};
+    const compLvl = comp.level || 1;
+    const cantrips = (comp.cantrips || kit.cantrips || []).filter(c => compLvl >= (c.unlockLevel || 1));
+    const spells = (comp.spells || kit.spells || []).filter(s => compLvl >= (s.unlockLevel || 1));
+    const rawSig = comp.signatureSkill || kit.signatureSkill || null;
+    const sig = rawSig && compLvl >= (rawSig.unlockLevel || 1) ? rawSig : null;
+    const maxSlots = comp.maxSpellSlots ?? kit.maxSpellSlots ?? 0;
+    const slotsUsed = nextResources.companionSpellSlotsUsed[comp.id] || 0;
+    const slotsLeft = Math.max(0, maxSlots - slotsUsed);
+    const sigUsed = nextResources.companionSigUses[comp.id] || 0;
+    const sigLeft = sig ? Math.max(0, (sig.maxUses || 1) - sigUsed) : 0;
 
-    // Healer stance logic
-    if (
-      comp.archetype === 'Healer' &&
-      healUses < maxHealUses &&
-      ((comp.stance === 'Protect Hero' && heroHurt) || (comp.stance === 'Save Resources' && nextHero.hp / Math.max(1, nextHero.maxHp) < 0.35))
-    ) {
-      const heal = Math.max(2, rollDie(8, rng) + Math.max(1, calcMod(comp.stats?.wis ?? 12)));
-      nextHero.hp = Math.min(nextHero.maxHp, nextHero.hp + heal);
-      nextResources.companionHealingUses[comp.id] = healUses + 1;
-      state.outcomes.push(
-        makeOutcome(comp, 'heal', `${comp.name} rushes in with restorative aid, healing ${nextHero.name} for ${heal} HP.`, { heal })
-      );
-      continue;
+    // Helper: pick most injured living party member (Hero OR companion)
+    const partyPool = [
+      ...(nextHero.hp > 0 ? [{ isHero: true, ref: nextHero, name: nextHero.name, id: nextHero.id || 'hero' }] : []),
+      ...nextCompanions.filter(c => (c.hp ?? 0) > 0).map(c => ({ isHero: false, ref: c, name: c.name, id: c.id }))
+    ];
+    const findMostInjured = (threshold) => {
+      const hurt = partyPool
+        .filter(m => (m.ref.hp / Math.max(1, m.ref.maxHp || 1)) < threshold)
+        .sort((a, b) => (a.ref.hp / Math.max(1, a.ref.maxHp || 1)) - (b.ref.hp / Math.max(1, b.ref.maxHp || 1)));
+      return hurt[0] || null;
+    };
+
+    const healSpell = spells.find(s => s.kind === 'heal');
+    const wardSpell = spells.find(s => s.kind === 'ward');
+    const aoeSpell = spells.find(s => s.kind === 'aoe');
+    const isSaveMode = comp.stance === 'Save Resources';
+    const isProtectMode = comp.stance === 'Protect Hero';
+    const isAggroMode = comp.stance === 'Aggressive';
+
+    const applyPartyHeal = (targetEntry, amount, label, proseLine, cleanse = false) => {
+      targetEntry.ref.hp = Math.min(targetEntry.ref.maxHp || 10, (targetEntry.ref.hp || 0) + amount);
+      if (cleanse) {
+        state.conditions = (state.conditions || []).filter(c => !(c.targetId === targetEntry.id && c.name === 'poisoned'));
+      }
+      state.outcomes.push(makeOutcome(comp, 'heal', proseLine, { heal: amount, targetId: targetEntry.id, label }));
+    };
+
+    // 1) PROTECT MODE: Heal injured party member (<60%), then defensive ward / party rally
+    if (isProtectMode) {
+      const hurtTarget = findMostInjured(0.60);
+      if (hurtTarget) {
+        if (sig && (sig.kind === 'heal' || sig.kind === 'heal_cleanse') && sigLeft > 0) {
+          const heal = Math.max(3, rollDiceExprCore(sig.healExpr || '2d6', { rng }).total + (sig.healBonus || 2));
+          nextResources.companionSigUses[comp.id] = sigUsed + 1;
+          const proseLine = sig.prose
+            ? sig.prose(comp, hurtTarget)
+            : `${comp.name} uses ${sig.name}, tending ${hurtTarget.name}’s wounds!`;
+          applyPartyHeal(hurtTarget, heal, sig.name, proseLine, sig.kind === 'heal_cleanse');
+          continue;
+        }
+        if (healSpell && slotsLeft > 0) {
+          const heal = Math.max(2, rollDiceExprCore(healSpell.healExpr || '1d8', { rng }).total + (healSpell.healBonus || 2));
+          nextResources.companionSpellSlotsUsed[comp.id] = slotsUsed + 1;
+          applyPartyHeal(
+            hurtTarget, heal, healSpell.name,
+            `${comp.name} weaves ${healSpell.name}, sending warm restorative light to ${hurtTarget.name}!`
+          );
+          continue;
+        }
+      }
+      // Generic Healer archetype fallback if no kit heal available
+      const healUses = nextResources.companionHealingUses[comp.id] || 0;
+      if (comp.archetype === 'Healer' && healUses < 3 && hurtTarget) {
+        const heal = Math.max(2, rollDie(8, rng) + Math.max(1, calcMod(comp.stats?.wis ?? 12)));
+        nextResources.companionHealingUses[comp.id] = healUses + 1;
+        applyPartyHeal(hurtTarget, heal, 'Restorative Aid', `${comp.name} rushes in with restorative aid, steadying ${hurtTarget.name}.`);
+        continue;
+      }
+      // Party rally / buff signature skill
+      if (sig && sig.kind === 'buff_party' && sigLeft > 0) {
+        nextResources.companionSigUses[comp.id] = sigUsed + 1;
+        partyPool.forEach(m => {
+          state.conditions = addCondition(state.conditions, { targetId: m.id, name: 'blessed', rounds: 2 });
+        });
+        const proseLine = sig.prose ? sig.prose(comp) : `${comp.name} triggers ${sig.name}, steeling the company!`;
+        state.outcomes.push(makeOutcome(comp, 'status', proseLine, { label: sig.name }));
+        continue;
+      }
+      // Defensive ward spell when hero is threatened
+      if (wardSpell && slotsLeft > 0 && findMostInjured(0.85)) {
+        nextResources.companionSpellSlotsUsed[comp.id] = slotsUsed + 1;
+        state.conditions = addCondition(state.conditions, { targetId: comp.id, name: 'dodge', rounds: 1 });
+        if (nextHero.hp > 0) state.conditions = addCondition(state.conditions, { targetId: nextHero.id || 'hero', name: 'dodge', rounds: 1 });
+        state.outcomes.push(makeOutcome(comp, 'status', `${comp.name} raises ${wardSpell.name}, veiling the party in shimmering protection!`, { label: wardSpell.name }));
+        continue;
+      }
     }
 
-    // Tank guarding hero when stance is Protect Hero or Save Resources
-    if (comp.archetype === 'Tank' && comp.stance === 'Save Resources') {
-      state.conditions = addCondition(state.conditions, { targetId: comp.id, name: 'dodge', rounds: 1 });
-      state.outcomes.push(makeOutcome(comp, 'status', `${comp.name} braces behind a guard stance, holding the line.`));
-      continue;
+    // 2) AGGRESSIVE MODE: Emergency heal only (<25%), else spend signature bursts & leveled offensive spells!
+    if (isAggroMode) {
+      const critHurt = findMostInjured(0.25);
+      if (critHurt && sig && (sig.kind === 'heal' || sig.kind === 'heal_cleanse') && sigLeft > 0) {
+        const heal = Math.max(3, rollDiceExprCore(sig.healExpr || '2d6', { rng }).total + (sig.healBonus || 2));
+        nextResources.companionSigUses[comp.id] = sigUsed + 1;
+        applyPartyHeal(critHurt, heal, sig.name, sig.prose ? sig.prose(comp, critHurt) : `${comp.name} rushes ${sig.name} to ${critHurt.name}!`, sig.kind === 'heal_cleanse');
+        continue;
+      }
+      if (sig && sig.kind === 'aoe_ward' && sigLeft > 0) {
+        nextResources.companionSigUses[comp.id] = sigUsed + 1;
+        let total = 0;
+        livingEnemies.forEach(e => {
+          const dmg = Math.max(3, rollDiceExprCore(sig.dmgExpr || '2d8', { rng }).total);
+          e.hp = Math.max(0, e.hp - dmg);
+          total += dmg;
+        });
+        partyPool.forEach(m => {
+          state.conditions = addCondition(state.conditions, { targetId: m.id, name: 'dodge', rounds: 1 });
+        });
+        const proseLine = sig.prose ? sig.prose(comp) : `${comp.name} unleashes ${sig.name} across the enemy line!`;
+        state.outcomes.push(makeOutcome(comp, 'spell', proseLine, { dmg: total, label: sig.name }));
+        continue;
+      }
+      if (sig && sig.kind === 'burst_single' && sigLeft > 0) {
+        const focus = [...livingEnemies].sort((a, b) => a.hp - b.hp)[0];
+        const dmg = Math.max(4, rollDiceExprCore(sig.dmgExpr || '3d6', { rng }).total + 3);
+        focus.hp = Math.max(0, focus.hp - dmg);
+        nextResources.companionSigUses[comp.id] = sigUsed + 1;
+        const proseLine = sig.prose ? sig.prose(comp, focus) : `${comp.name} lands ${sig.name} on ${focus.name}!`;
+        state.outcomes.push(makeOutcome(comp, 'spell', proseLine, { dmg, targetId: focus.id, label: sig.name }));
+        continue;
+      }
+      if (aoeSpell && slotsLeft > 0) {
+        nextResources.companionSpellSlotsUsed[comp.id] = slotsUsed + 1;
+        let total = 0;
+        livingEnemies.forEach(e => {
+          const dmg = Math.max(2, rollDiceExprCore(aoeSpell.dmgExpr || '2d6', { rng }).total);
+          e.hp = Math.max(0, e.hp - dmg);
+          total += dmg;
+        });
+        state.outcomes.push(makeOutcome(comp, 'spell', `${comp.name} unleashes ${aoeSpell.name}, engulfing the foes in roaring force!`, { dmg: total, label: aoeSpell.name }));
+        continue;
+      }
+    }
+
+    // 3) SAVE MODE: Strictly conserve leveled slots & signature skills — use free cantrips or guard/weapons!
+    if (isSaveMode) {
+      if (comp.archetype === 'Tank') {
+        state.conditions = addCondition(state.conditions, { targetId: comp.id, name: 'dodge', rounds: 1 });
+        state.outcomes.push(makeOutcome(comp, 'status', `${comp.name} braces behind a tight guard, conserving strength and holding the line.`));
+        continue;
+      }
+      if (cantrips.length > 0) {
+        const cantrip = cantrips[0];
+        const target = livingEnemies.find((e) => e.row === 'front') || livingEnemies[0];
+        const dmg = Math.max(1, rollDiceExprCore(cantrip.dmgExpr || '1d6', { rng }).total);
+        target.hp = Math.max(0, target.hp - dmg);
+        state.outcomes.push(makeOutcome(comp, 'spell', `${comp.name} conserves power, casting ${cantrip.name} toward ${target.name}!`, { dmg, targetId: target.id, label: cantrip.name }));
+        continue;
+      }
     }
 
     // Select target: Aggressive picks lowest HP enemy to finish off; Protect Hero picks front-line threat
@@ -2173,6 +2305,9 @@ const parseStoryTags = (reply = '', options = {}) => {
   const actions = {
     battleStart: false,
     battleEnd: false,
+    bookEnd: false,
+    shortRest: false,
+    longRest: false,
     shopOpen: false,
     shopClose: false,
     hpDelta: 0,
@@ -2202,6 +2337,19 @@ const parseStoryTags = (reply = '', options = {}) => {
         break;
       case 'BATTLE_END':
         actions.battleEnd = true;
+        break;
+      case 'BOOK_END':
+      case 'STORY_END':
+      case 'CAMPAIGN_END':
+        actions.bookEnd = true;
+        break;
+      case 'SHORT_REST':
+        if (inBattle) warnings.push('Ignored [SHORT_REST] mid-battle.');
+        else actions.shortRest = true;
+        break;
+      case 'LONG_REST':
+        if (inBattle) warnings.push('Ignored [LONG_REST] mid-battle.');
+        else actions.longRest = true;
         break;
       case 'SHOP_OPEN':
         actions.shopOpen = true;
@@ -2333,7 +2481,7 @@ const parseStoryTags = (reply = '', options = {}) => {
 
 const stripStoryTags = (text = '') =>
   String(text || '')
-    .replace(/\[(?:BATTLE_START|BATTLE_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
+    .replace(/\[(?:BATTLE_START|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
     .replace(/\[(?:HP|XP|GOLD|MOVE|ITEM_ADD|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
@@ -3456,7 +3604,7 @@ const DEFAULT_PRESTIGE = {
   upgrades: {}
 };
 
-const PRESTIGE_CATEGORIES = ['All', 'Stats', 'Vitality', 'Fortune', 'Combat', 'Lore', 'Relics', 'Class', 'Subclass', 'Race'];
+const PRESTIGE_CATEGORIES = ['All', 'Infinite', 'Stats', 'Vitality', 'Fortune', 'Combat', 'Lore', 'Relics', 'Class', 'Subclass', 'Race'];
 
 const BASE_PRESTIGE_SHOP = [
   { id: 'stat_str', category: 'Stats', name: 'Brawn of the Ox', desc: '+1 starting STR per rank', baseCost: 12, max: 4 },
@@ -3617,12 +3765,191 @@ const RACE_PRESTIGE_UPGRADES = ANCESTRIES.flatMap((anc) => [
   }
 ]);
 
+const INFINITE_PRESTIGE_UPGRADES = [
+  {
+    id: 'inf_vitality', category: 'Infinite', infinite: true, max: Infinity,
+    name: 'Endless Vitality',
+    desc: '+1 starting Max HP per rank (infinite scaling)',
+    baseCost: 5, costGrowth: 1.42, hpGain: 1
+  },
+  {
+    id: 'inf_xp', category: 'Infinite', infinite: true, max: Infinity,
+    name: 'Scholar’s Ember',
+    desc: '+3% XP gained per rank (infinite scaling)',
+    baseCost: 6, costGrowth: 1.45, xpPctGain: 3
+  },
+  {
+    id: 'inf_rest', category: 'Infinite', infinite: true, max: Infinity,
+    name: 'Ash-Forged Grit',
+    desc: '+1 Short Rest healing bonus per rank (infinite scaling)',
+    baseCost: 5, costGrowth: 1.45, restHealGain: 1
+  },
+  {
+    id: 'inf_gold', category: 'Infinite', infinite: true, max: Infinity,
+    name: 'Gilded Pouch',
+    desc: '+8 starting Gold per rank (infinite scaling)',
+    baseCost: 4, costGrowth: 1.40, goldGain: 8
+  },
+  {
+    id: 'inf_temper', category: 'Infinite', infinite: true, max: Infinity,
+    name: 'Veteran’s Temper',
+    desc: '+1 Weapon Damage every 3 ranks & +1 Attack every 5 ranks (infinite)',
+    baseCost: 9, costGrowth: 1.50, dmgEvery: 3, atkEvery: 5
+  },
+  {
+    id: 'inf_ward', category: 'Infinite', infinite: true, max: Infinity,
+    name: 'Phoenix Ward',
+    desc: '+1 AC every 8 ranks (infinite)',
+    baseCost: 14, costGrowth: 1.55, acEvery: 8
+  }
+];
+
+const getPrestigeUpgradeCost = (upg, currentRank = 0) => {
+  const rank = Math.max(0, Number(currentRank) || 0);
+  if (upg?.infinite || upg?.max === Infinity) {
+    return Math.round((upg.baseCost || 5) * Math.pow(upg.costGrowth || 1.45, rank));
+  }
+  return (upg?.baseCost || 1) * (rank + 1);
+};
+
+const getInfiniteNextMilestone = (upg, currentRank = 0) => {
+  if (!upg?.infinite) return null;
+  const r = Math.max(0, Number(currentRank) || 0);
+  if (upg.id === 'inf_temper') {
+    const nextDmg = Math.ceil((r + 0.01) / 3) * 3;
+    const nextAtk = Math.ceil((r + 0.01) / 5) * 5;
+    return `Next: +1 Dmg at Rank ${nextDmg} • +1 Atk at Rank ${nextAtk}`;
+  }
+  if (upg.id === 'inf_ward') {
+    const nextAc = Math.ceil((r + 0.01) / 8) * 8;
+    return `Next: +1 AC at Rank ${nextAc}`;
+  }
+  if (upg.hpGain) return `Next: +${upg.hpGain} Max HP`;
+  if (upg.xpPctGain) return `Next: +${upg.xpPctGain}% XP`;
+  if (upg.restHealGain) return `Next: +${upg.restHealGain} Rest Heal`;
+  if (upg.goldGain) return `Next: +${upg.goldGain} Starting gp`;
+  return null;
+};
+
 const PRESTIGE_SHOP = [
+  ...INFINITE_PRESTIGE_UPGRADES,
   ...BASE_PRESTIGE_SHOP,
   ...CLASS_PRESTIGE_UPGRADES,
   ...SUBCLASS_PRESTIGE_UPGRADES,
   ...RACE_PRESTIGE_UPGRADES
 ];
+
+const PRESTIGE_MAX_LEVEL = XP_TABLE.length;
+
+const getPrestigeRankInfo = (runsCompleted = 0) => {
+  const runs = Math.max(0, Number(runsCompleted) || 0);
+  if (runs >= 10) return { tier: 5, title: 'Eternal Flame', badge: 'Rank V' };
+  if (runs >= 5) return { tier: 4, title: 'Phoenix Herald', badge: 'Rank IV' };
+  if (runs >= 3) return { tier: 3, title: 'Cinder Knight', badge: 'Rank III' };
+  if (runs >= 2) return { tier: 2, title: 'Emberborn', badge: 'Rank II' };
+  if (runs >= 1) return { tier: 1, title: 'Spark of Ash', badge: 'Rank I' };
+  return { tier: 0, title: 'Unascended', badge: 'Rank 0' };
+};
+
+const summarizePrestigeBonuses = (prestigeObj, heroMeta = null) => {
+  const upgrades = prestigeObj?.upgrades || {};
+  const statBonuses = {
+    str: upgrades.stat_str || 0,
+    dex: upgrades.stat_dex || 0,
+    con: upgrades.stat_con || 0,
+    int: upgrades.stat_int || 0,
+    wis: upgrades.stat_wis || 0,
+    cha: upgrades.stat_cha || 0
+  };
+  let hpBonus = 0;
+  let goldBonus = 0;
+  let combatRanks = 0;
+  let loreRanks = 0;
+  let relicRanks = 0;
+  let classRanks = 0;
+  let subclassRanks = 0;
+  let raceRanks = 0;
+  let infiniteRanks = 0;
+  let xpBonusPct = 0;
+  let restHealBonus = 0;
+  let atkBonus = 0;
+  let dmgBonus = 0;
+  let acBonus = 0;
+  let initBonus = 0;
+  let totalRanksSpent = 0;
+  const relicItems = [];
+  const ownedUpgrades = [];
+  const activeTagNotes = [];
+
+  PRESTIGE_SHOP.forEach(u => {
+    const rank = upgrades[u.id] || 0;
+    if (rank <= 0) return;
+    totalRanksSpent += rank;
+    if (u.hpGain) hpBonus += u.hpGain * rank;
+    if (u.goldGain) goldBonus += u.goldGain * rank;
+    if (u.xpPctGain) xpBonusPct += u.xpPctGain * rank;
+    if (u.restHealGain) restHealBonus += u.restHealGain * rank;
+    if (u.dmgEvery) dmgBonus += Math.floor(rank / u.dmgEvery);
+    if (u.atkEvery) atkBonus += Math.floor(rank / u.atkEvery);
+    if (u.acEvery) acBonus += Math.floor(rank / u.acEvery);
+    if (u.infinite) infiniteRanks += rank;
+
+    if (u.category === 'Combat') combatRanks += rank;
+    if (u.category === 'Lore') {
+      loreRanks += rank;
+      xpBonusPct += 5 * rank;
+    }
+    if (u.category === 'Relics') {
+      relicRanks += rank;
+      relicItems.push({
+        id: `prestige_${u.id}`,
+        name: u.name,
+        category: u.name.toLowerCase().includes('dagger') ? 'Weapon' : u.name.toLowerCase().includes('buckler') ? 'Shield' : 'Gear',
+        qty: 1,
+        equipped: false,
+        rarity: u.baseCost >= 18 ? 'Rare' : 'Uncommon',
+        damage: u.name.toLowerCase().includes('dagger') ? '1d4 piercing' : undefined,
+        acBonus: u.name.toLowerCase().includes('buckler') ? 1 : undefined,
+        desc: `Prestige heirloom: ${u.desc}`
+      });
+    }
+    if (u.category === 'Class') {
+      classRanks += rank;
+      if (!heroMeta?.charClass || u.targetClass === heroMeta.charClass) {
+        if (u.name.endsWith('Discipline') || u.name.endsWith('Saving Grace') || u.name.endsWith('Signature Edge')) {
+          activeTagNotes.push(`${u.name} (+${rank})`);
+        }
+      }
+    }
+    if (u.category === 'Subclass') {
+      subclassRanks += rank;
+      if (!heroMeta?.subclass || u.targetSubclass === heroMeta.subclass) {
+        activeTagNotes.push(`${u.name} (+${rank})`);
+      }
+    }
+    if (u.category === 'Race') {
+      raceRanks += rank;
+      if (!heroMeta?.ancestry || u.targetRace === heroMeta.ancestry) {
+        if (u.name.endsWith('Stride')) initBonus += Math.ceil(rank / 2);
+        activeTagNotes.push(`${u.name} (+${rank})`);
+      }
+    }
+    ownedUpgrades.push({
+      id: u.id, name: u.name, category: u.category, rank,
+      max: u.infinite ? Infinity : u.max, infinite: Boolean(u.infinite), desc: u.desc
+    });
+  });
+
+  // Combat ranks grant real gentle Initiative scaling (+1 per 3 Combat ranks)
+  initBonus += Math.floor(combatRanks / 3);
+  return {
+    statBonuses, hpBonus, goldBonus, combatRanks, loreRanks, relicRanks,
+    classRanks, subclassRanks, raceRanks, infiniteRanks,
+    xpBonusPct, restHealBonus, atkBonus, dmgBonus, acBonus, initBonus,
+    relicItems, totalRanksSpent, ownedUpgrades, activeTagNotes
+  };
+};
+
 
 // ============================================================
 // HELPERS
@@ -4107,6 +4434,211 @@ const COMPANION_PROFILES = {
   }
 };
 
+
+const COMPANION_KITS = {
+  Gandalf: {
+    maxSpellSlots: 4,
+    cantrips: [
+      { name: 'Fire Bolt', unlockLevel: 1, dmgExpr: '1d10', dmgType: 'fire', desc: 'Free bolt of crackling flame that spends no spell slots.' },
+      { name: 'Light of Valinor', unlockLevel: 1, dmgExpr: '1d6', dmgType: 'radiant', desc: 'A piercing shaft of starlight that sears dark foes.' }
+    ],
+    spells: [
+      { name: 'Healing Word', unlockLevel: 1, kind: 'heal', healExpr: '1d8', healBonus: 3, spellLevel: 1, desc: 'Quiet Istari word that mends an injured ally from afar.' },
+      { name: 'Shield of Narya', unlockLevel: 3, kind: 'ward', spellLevel: 1, desc: 'Warm protective aura granting a guarded stance against incoming blows.' },
+      { name: 'Fireball', unlockLevel: 5, kind: 'aoe', dmgExpr: '3d6', dmgType: 'fire', spellLevel: 3, desc: 'Roaring sphere of fire that scorches every foe in view.' }
+    ],
+    signatureSkill: {
+      name: 'Flame of Anor', unlockLevel: 1, upgradeLevel: 5, kind: 'aoe_ward', maxUses: 1, resetOn: 'long',
+      dmgExpr: '2d8', dmgType: 'radiant',
+      desc: 'Unleashes the Secret Fire across all enemies while veiling allies in protective resolve.',
+      prose: (comp) => `${comp.name} raises staff and ring, crying out as the Flame of Anor breaks across the field in white-gold light—searing the foe and steadying every ally!`
+    }
+  },
+  'Thorin Oakenshield': {
+    maxSpellSlots: 0,
+    cantrips: [],
+    spells: [],
+    signatureSkill: {
+      name: 'Rally the Line', unlockLevel: 1, upgradeLevel: 5, kind: 'buff_party', maxUses: 2, resetOn: 'short',
+      desc: 'Steadies the company with royal Dwarf courage, sharpening ally strikes and bolstering their guard.',
+      prose: (comp) => `${comp.name} slams Orcrist against his oak shield with a fierce war-cry, rallying the company to hold the line!`
+    }
+  },
+  'Bilbo Baggins': {
+    maxSpellSlots: 0,
+    cantrips: [
+      { name: 'Stone Toss', unlockLevel: 1, dmgExpr: '1d4', dmgType: 'bludgeoning', desc: 'A quick, unerringly aimed Shire stone thrown from cover.' }
+    ],
+    spells: [],
+    signatureSkill: {
+      name: 'Second Breakfast', unlockLevel: 1, upgradeLevel: 5, kind: 'heal', maxUses: 2, resetOn: 'short',
+      healExpr: '2d6', healBonus: 2,
+      desc: 'Shares warm bread, cheese, and calm Shire cheer to restore an injured ally’s vitality.',
+      prose: (comp, target) => `${comp.name} darts behind cover and presses warm bread, cheese, and a flask into ${target.name}’s hands—a proper Second Breakfast that puts fresh heart back into them!`
+    }
+  },
+  Aragorn: {
+    maxSpellSlots: 3,
+    cantrips: [],
+    spells: [
+      { name: 'Cure Wounds', unlockLevel: 3, kind: 'heal', healExpr: '1d8', healBonus: 3, spellLevel: 1, desc: 'Steady hands and Ranger’s grace mend wounds on an injured ally.' },
+      { name: 'Hunter’s Mark', unlockLevel: 2, kind: 'buff_self', spellLevel: 1, desc: 'Marks a quarry with relentless tracking focus for sharper strikes.' }
+    ],
+    signatureSkill: {
+      name: 'Kingsfoil Poultice', unlockLevel: 1, upgradeLevel: 5, kind: 'heal_cleanse', maxUses: 2, resetOn: 'short',
+      healExpr: '2d6', healBonus: 3,
+      desc: 'Crushed Athelas leaves restore vitality and draw venom or sickness out of an ally.',
+      prose: (comp, target) => `${comp.name} crushes a sprig of Athelas between his palms, filling the air with sweet, sharp fragrance as ${target.name}’s wounds knit closed and shadow lifts from their breath.`
+    }
+  },
+  'Eddard Stark': {
+    maxSpellSlots: 0,
+    cantrips: [],
+    spells: [],
+    signatureSkill: {
+      name: 'Northern Resolve', unlockLevel: 1, upgradeLevel: 5, kind: 'buff_party', maxUses: 2, resetOn: 'short',
+      desc: 'Stern Winterfell discipline bolsters allies’ morale and steadies every shield.',
+      prose: (comp) => `${comp.name} lifts Ice in a grim, unwavering guard, steadying every ally with the quiet resolve of the North.`
+    }
+  },
+  'Tyrion Lannister': {
+    maxSpellSlots: 1,
+    cantrips: [
+      { name: 'Clever Taunt', unlockLevel: 1, dmgExpr: '1d4', dmgType: 'psychic', desc: 'A razor-sharp remark that rattles an enemy’s composure.' }
+    ],
+    spells: [
+      { name: 'Wildfire Flask', unlockLevel: 3, kind: 'aoe', dmgExpr: '2d6', dmgType: 'fire', spellLevel: 2, desc: 'A volatile green flask lobbed cleanly into the enemy ranks.' }
+    ],
+    signatureSkill: {
+      name: 'Masterstroke Plan', unlockLevel: 1, upgradeLevel: 5, kind: 'buff_party', maxUses: 2, resetOn: 'short',
+      desc: 'Calls out the flaw in the enemy formation, granting allies sharper openings.',
+      prose: (comp) => `${comp.name} snaps his fingers with a wry grin, calling the exact opening his allies need to turn the tide.`
+    }
+  },
+  'Rubeus Hagrid': {
+    maxSpellSlots: 1,
+    cantrips: [],
+    spells: [
+      { name: 'Rock Cake Toss', unlockLevel: 2, dmgExpr: '1d8', dmgType: 'bludgeoning', spellLevel: 1, desc: 'Hurls one of his notoriously granite-hard rock cakes.' }
+    ],
+    signatureSkill: {
+      name: 'Giant’s Shield', unlockLevel: 1, upgradeLevel: 5, kind: 'heal', maxUses: 2, resetOn: 'short',
+      healExpr: '1d8', healBonus: 3,
+      desc: 'Steps between danger and an injured friend while sharing a bracing flask from his overcoat.',
+      prose: (comp, target) => `${comp.name} steps squarely in front of ${target.name}, slipping them a hearty restorative from his enormous moleskin pocket.`
+    }
+  },
+  'Albus Dumbledore': {
+    maxSpellSlots: 5,
+    cantrips: [
+      { name: 'Stupefy', unlockLevel: 1, dmgExpr: '1d8', dmgType: 'force', desc: 'Crisp scarlet stunning jet cast without spending a slot.' },
+      { name: 'Lumos Maxima', unlockLevel: 1, dmgExpr: '1d6', dmgType: 'radiant', desc: 'Brilliant flare of wand-light driving back shadows.' }
+    ],
+    spells: [
+      { name: 'Episkey', unlockLevel: 1, kind: 'heal', healExpr: '1d8', healBonus: 4, spellLevel: 1, desc: 'Swift mending charm that closes cuts and eases bruising.' },
+      { name: 'Protego', unlockLevel: 3, kind: 'ward', spellLevel: 1, desc: 'Shimmering shield charm deflecting incoming danger.' },
+      { name: 'Fiendfyre Lance', unlockLevel: 5, kind: 'aoe', dmgExpr: '3d6', dmgType: 'fire', spellLevel: 3, desc: 'Masterful sweep of controlled flame across all foes.' }
+    ],
+    signatureSkill: {
+      name: 'Fawkes’ Tear', unlockLevel: 1, upgradeLevel: 7, kind: 'heal_cleanse', maxUses: 1, resetOn: 'long',
+      healExpr: '3d6', healBonus: 4,
+      desc: 'A single pearly phoenix tear restores deep wounds and purges poison.',
+      prose: (comp, target) => `${comp.name} holds a shimmering phoenix tear over ${target.name}; golden warmth rushes through their veins as wounds vanish cleanly.`
+    }
+  },
+  'Finn Whitman': {
+    maxSpellSlots: 0,
+    cantrips: [
+      { name: 'Flashlight Blind', unlockLevel: 1, dmgExpr: '1d4', dmgType: 'radiant', desc: 'Quick high-beam flash that throws an attacker off balance.' }
+    ],
+    spells: [],
+    signatureSkill: {
+      name: 'DHI Signal', unlockLevel: 1, upgradeLevel: 5, kind: 'buff_party', maxUses: 2, resetOn: 'short',
+      desc: 'Coordinates the party over comms to exploit the shadows and move as one.',
+      prose: (comp) => `${comp.name} taps his DHI wristband, signaling the exact flank so every ally moves in sharp sync.`
+    }
+  },
+  'Wayne Kresky': {
+    maxSpellSlots: 2,
+    cantrips: [
+      { name: 'Blueprint Spark', unlockLevel: 1, dmgExpr: '1d6', dmgType: 'lightning', desc: 'Clever electrical arc triggered from improvised park gear.' }
+    ],
+    spells: [
+      { name: 'Quick Patch', unlockLevel: 2, kind: 'heal', healExpr: '1d6', healBonus: 2, spellLevel: 1, desc: 'Practical field patch-up that gets an ally back on their feet.' },
+      { name: 'Lockdown Ward', unlockLevel: 3, kind: 'ward', spellLevel: 1, desc: 'Triggers a protective barrier buying breathing room.' }
+    ],
+    signatureSkill: {
+      name: 'Imagineer’s Gambit', unlockLevel: 1, upgradeLevel: 5, kind: 'aoe_ward', maxUses: 1, resetOn: 'short',
+      dmgExpr: '2d6', dmgType: 'lightning',
+      desc: 'Springs a hidden park mechanism that jolts foes and shields allies.',
+      prose: (comp) => `${comp.name} flips a concealed service latch—lights flash, sparks snap across the enemy line, and a metal partition buys the party cover!`
+    }
+  },
+  'Haymitch Abernathy': {
+    maxSpellSlots: 1,
+    cantrips: [],
+    spells: [
+      { name: 'Sponsor Vial', unlockLevel: 2, kind: 'heal', healExpr: '1d8', healBonus: 2, spellLevel: 1, desc: 'Fast-acting Capitol medicine kept for desperate moments.' }
+    ],
+    signatureSkill: {
+      name: 'Sponsor Parachute', unlockLevel: 1, upgradeLevel: 5, kind: 'heal_cleanse', maxUses: 1, resetOn: 'long',
+      healExpr: '2d8', healBonus: 2,
+      desc: 'Emergency silver parachute delivering healing salve and antidote.',
+      prose: (comp, target) => `A tiny silver chute drifts down at ${comp.name}’s call—${target.name} applies the cool salve inside and breathes easier as poison and pain fade.`
+    }
+  },
+  'Katniss Everdeen': {
+    maxSpellSlots: 2,
+    cantrips: [
+      { name: 'Quick Shaft', unlockLevel: 1, dmgExpr: '1d6', dmgType: 'piercing', desc: 'Fast hunting arrow loosed without hesitation.' }
+    ],
+    spells: [
+      { name: 'Herbal Compress', unlockLevel: 2, kind: 'heal', healExpr: '1d6', healBonus: 2, spellLevel: 1, desc: 'Forest-foraged poultice soothing battered limbs.' },
+      { name: 'Pinning Volley', unlockLevel: 5, kind: 'aoe', dmgExpr: '2d6', dmgType: 'piercing', spellLevel: 2, desc: 'Rapid pair of arrows driving enemies back into cover.' }
+    ],
+    signatureSkill: {
+      name: 'Tracker’s True Shot', unlockLevel: 3, upgradeLevel: 7, kind: 'burst_single', maxUses: 2, resetOn: 'short',
+      dmgExpr: '3d6', dmgType: 'piercing',
+      desc: 'Draws to the cheek in dead silence and looses an arrow straight into a lethal opening.',
+      prose: (comp, target) => `${comp.name} exhales softly, draws her recurve to full tension, and looses a true arrow straight into ${target.name}’s weak point!`
+    }
+  }
+};
+
+
+const applyCompanionXpToList = (companions = [], amount = 0) => {
+  if (!amount || amount <= 0) return { nextCompanions: companions, levelUps: [] };
+  const levelUps = [];
+  const nextCompanions = companions.map(raw => {
+    const rich = getRichCompanion(raw);
+    const startLvl = rich.level || 1;
+    const baseXp = typeof raw.xp === 'number' ? raw.xp : (XP_TABLE[Math.max(0, startLvl - 1)] || 0);
+    let nextXp = baseXp + amount;
+    let nextLvl = startLvl;
+    let bonusHp = 0;
+    const hd = CLASSES_DB[rich.charClass]?.hitDie || 8;
+    const avgDie = Math.floor(hd / 2) + 1;
+    const conMod = Math.max(0, calcMod(rich.stats?.con ?? 12));
+    while (nextLvl < XP_TABLE.length && nextXp >= XP_TABLE[nextLvl]) {
+      nextLvl += 1;
+      bonusHp += avgDie + conMod;
+    }
+    if (nextLvl > startLvl) {
+      levelUps.push({ name: rich.name, from: startLvl, to: nextLvl, hpGain: bonusHp });
+    }
+    const nextMaxHp = (rich.maxHp || 28) + bonusHp;
+    const nextHp = nextLvl > startLvl ? Math.min(nextMaxHp, (rich.hp ?? rich.maxHp ?? 28) + bonusHp) : (rich.hp ?? rich.maxHp ?? 28);
+    return {
+      ...raw,
+      level: nextLvl,
+      xp: nextXp,
+      maxHp: nextMaxHp,
+      hp: nextHp
+    };
+  });
+  return { nextCompanions, levelUps };
+};
+
 const getRichCompanion = (c) => {
   const base = typeof c === 'string' ? { id: `comp-${c}`, name: c } : c;
   const profile = COMPANION_PROFILES[base.name];
@@ -4115,6 +4647,7 @@ const getRichCompanion = (c) => {
       ...base,
       role: base.role || 'Canonical Companion',
       level: base.level || 1,
+      xp: typeof base.xp === 'number' ? base.xp : (XP_TABLE[Math.max(0, (base.level || 1) - 1)] || 0),
       charClass: base.charClass || '',
       fightingStyle: base.fightingStyle || '',
       hp: base.hp ?? 28,
@@ -4126,7 +4659,11 @@ const getRichCompanion = (c) => {
       feats: base.feats || ['Alert'],
       appearance: base.appearance || 'Travel-worn ally whose details are revealed as the story unfolds.',
       background: base.background || 'A trusted companion traveling at your side.',
-      gear: base.gear || []
+      gear: base.gear || [],
+      cantrips: base.cantrips || [],
+      spells: base.spells || [],
+      maxSpellSlots: base.maxSpellSlots ?? 0,
+      signatureSkill: base.signatureSkill || null
     };
   }
   return {
@@ -4134,6 +4671,7 @@ const getRichCompanion = (c) => {
     ...base,
     role: base.role || profile.role,
     level: base.level ?? profile.level ?? 1,
+    xp: typeof base.xp === 'number' ? base.xp : (XP_TABLE[Math.max(0, (base.level ?? profile.level ?? 1) - 1)] || 0),
     charClass: base.charClass ?? profile.charClass ?? '',
     fightingStyle: base.fightingStyle ?? profile.fightingStyle ?? '',
     hp: base.hp === 28 && profile.hp !== 28 ? profile.hp : (base.hp ?? profile.hp),
@@ -4145,7 +4683,11 @@ const getRichCompanion = (c) => {
     feats: base.feats || profile.feats,
     appearance: base.appearance || profile.appearance,
     background: base.background || profile.background,
-    gear: (base.gear && base.gear.length > 0) ? base.gear : profile.gear
+    gear: (base.gear && base.gear.length > 0) ? base.gear : profile.gear,
+    cantrips: base.cantrips || COMPANION_KITS[base.name]?.cantrips || [],
+    spells: base.spells || COMPANION_KITS[base.name]?.spells || [],
+    maxSpellSlots: base.maxSpellSlots ?? COMPANION_KITS[base.name]?.maxSpellSlots ?? 0,
+    signatureSkill: base.signatureSkill || COMPANION_KITS[base.name]?.signatureSkill || null
   };
 };
 
@@ -4523,6 +5065,8 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showPrestigeModal, setShowPrestigeModal] = useState(false);
   const [prestigeCat, setPrestigeCat] = useState('All');
+  const [confirmPrestige, setConfirmPrestige] = useState(false);
+  const [bookRewardBanner, setBookRewardBanner] = useState(null);
   const [showLevelUpModal, setShowLevelUpModal] = useState(false);
   const [levelUpHpMode, setLevelUpHpMode] = useState('avg');
   const [levelUpClass, setLevelUpClass] = useState('');
@@ -4704,7 +5248,8 @@ export default function App() {
     const dieVal = allF.some(f => f.includes('durable')) ? Math.max(rawDie, Math.max(2, conMod * 2)) : rawDie;
     const healerBonus = allF.some(f => f.includes('healer')) ? (rollDie(6) + 4 + (char.level || 1)) : 0;
     const chefBonus = allF.some(f => f.includes('chef')) ? rollDie(8) : 0;
-    const heal = Math.max(1, dieVal + conMod + healerBonus + chefBonus);
+    const pRestBonus = summarizePrestigeBonuses(prestige, char).restHealBonus;
+    const heal = Math.max(1, dieVal + conMod + healerBonus + chefBonus + pRestBonus);
     adjustHp(heal);
     if (allF.some(f => f.includes('inspiring_leader') || f.includes('inspiring leader'))) {
       const gainedTemp = (char.level || 1) + Math.max(0, chaMod);
@@ -4713,7 +5258,17 @@ export default function App() {
     const extraNotes = [healerBonus ? 'Healer' : '', chefBonus ? 'Chef' : '', allF.some(f => f.includes('durable')) ? 'Durable' : ''].filter(Boolean).join(', ');
     setCampaign(prev => ({
       ...prev,
-      history: [`Took a short rest (+${heal} HP${extraNotes ? ` • ${extraNotes}` : ''}).`, ...(prev.history || [])]
+      companions: (prev.companions || []).map(cmp => {
+        const rich = getRichCompanion(cmp);
+        const hd = CLASSES_DB[rich.charClass]?.hitDie || 8;
+        const avgDie = Math.floor(hd / 2) + 1;
+        const cCon = Math.max(0, calcMod(rich.stats?.con ?? 12));
+        const cHeal = Math.max(1, avgDie + cCon);
+        const maxH = rich.maxHp || 28;
+        const curH = rich.hp ?? maxH;
+        return { ...cmp, maxHp: maxH, hp: Math.min(maxH, curH + cHeal) };
+      }),
+      history: [`Took a short rest (+${heal} HP${extraNotes ? ` • ${extraNotes}` : ''}; allies tended wounds).`, ...(prev.history || [])]
     }));
     setCombatResources(prev => ({
       ...prev,
@@ -4722,7 +5277,14 @@ export default function App() {
       superiorityUsed: 0,
       channelUsed: 0,
       wildShapeUsed: 0,
-      bardicUsed: (char.level || 1) >= 5 ? 0 : (prev.bardicUsed || 0)
+      bardicUsed: (char.level || 1) >= 5 ? 0 : (prev.bardicUsed || 0),
+      companionSigUses: Object.fromEntries(
+        Object.entries(prev.companionSigUses || {}).filter(([cid]) => {
+          const cmp = (campaign.companions || []).find(x => x.id === cid);
+          const k = cmp ? (cmp.signatureSkill || COMPANION_KITS[cmp.name]?.signatureSkill) : null;
+          return k?.resetOn === 'long';
+        })
+      )
     }));
     showToast(`Short Rest: recovered +${heal} HP!`);
   };
@@ -4731,7 +5293,12 @@ export default function App() {
     setCampaign(prev => ({
       ...prev,
       character: { ...prev.character, hp: prev.character.maxHp },
-      history: ['Took a long rest (full HP restored).', ...(prev.history || [])]
+      companions: (prev.companions || []).map(cmp => {
+        const rich = getRichCompanion(cmp);
+        const maxH = rich.maxHp || 28;
+        return { ...cmp, maxHp: maxH, hp: maxH };
+      }),
+      history: ['Took a long rest (party HP, resources & spells restored).', ...(prev.history || [])]
     }));
     setSpellSlots(prev => {
       const next = {};
@@ -4744,7 +5311,9 @@ export default function App() {
       superiorityUsed: 0, bardicUsed: 0, channelUsed: 0,
       wildShapeUsed: 0, wildShapeForm: null, wildShapeHp: 0,
       luckUsed: 0,
-      companionHealingUses: {}
+      companionHealingUses: {},
+      companionSpellSlotsUsed: {},
+      companionSigUses: {}
     });
     const allFL = [...(char.feats || []), ...(selectedFeats || [])].map(f => String(f || '').toLowerCase());
     const longTemp = Math.max(
@@ -4758,15 +5327,30 @@ export default function App() {
   };
 
   const addXp = (amount) => {
-    setCampaign(prev => ({
-      ...prev,
-      character: { ...prev.character, xp: prev.character.xp + amount }
-    }));
-    showToast(`+${amount} XP gained!`);
+    let leveledMsgs = [];
+    setCampaign(prev => {
+      const { nextCompanions, levelUps } = applyCompanionXpToList(prev.companions || [], amount);
+      leveledMsgs = levelUps.map(u => `${u.name} reaches Level ${u.to}!`);
+      return {
+        ...prev,
+        character: { ...prev.character, xp: (prev.character.xp || 0) + amount },
+        companions: nextCompanions,
+        history: leveledMsgs.length > 0 ? [...leveledMsgs, ...(prev.history || [])] : prev.history
+      };
+    });
+    showToast(leveledMsgs.length > 0 ? `+${amount} XP! ${leveledMsgs.join(' ')}` : `+${amount} XP gained!`);
   };
 
   const advanceChapter = () => {
     const maxIdx = Math.max(0, chapters.length - 1);
+    if ((campaign.chapterIndex || 0) >= maxIdx) {
+      if (!campaign.bookRewardClaimed) {
+        claimBookCompletionReward(`Completed ${campaign.title || 'the book'}`);
+      } else {
+        showToast('Book already completed & Phoenix Points claimed!');
+      }
+      return;
+    }
     const nextIdx = Math.min((campaign.chapterIndex || 0) + 1, maxIdx);
     const nextCh = chapters[nextIdx];
     setCampaign(prev => ({
@@ -4997,14 +5581,15 @@ export default function App() {
     const bonusGold = PRESTIGE_SHOP.reduce((sum, u) => sum + (u.goldGain || 0) * (prestige.upgrades?.[u.id] || 0), 0);
     const maxHp = Math.max(1, draftClass.hitDie + calcMod(stats.con) + bonusHp + toughBonus);
 
-    const starterInventory = builder.starterItemIds
+    const prestigeRelics = summarizePrestigeBonuses(prestige, { charClass: builder.charClass, ancestry: builder.ancestry }).relicItems;
+    const starterInventory = [...builder.starterItemIds
       .map(id => GEAR_CATALOG.find(item => item.id === id))
       .filter(Boolean)
       .map(item => ({
         ...item,
         qty: 1,
         equipped: item.category === 'Weapon' || item.category === 'Armor' || item.category === 'Shield'
-      }));
+      })), ...prestigeRelics];
 
     const fullAppearance = [
       `${builder.hairColor} hair (${builder.hairStyle})`,
@@ -5511,12 +6096,13 @@ export default function App() {
   };
 
   const calcPrestigeReward = () =>
-    Math.max(1, (char.level - 1) * 5 + Math.floor(char.xp / 200) + Math.floor(char.gold / 50));
+    Math.max(1, ((char.level || 1) - 1) * 4 + Math.min(25, Math.floor(Math.sqrt(Math.max(0, char.xp || 0)) / 15)) + Math.min(15, Math.floor((char.gold || 0) / 100)));
 
   const buyPrestigeUpgrade = (upg) => {
     const rank = prestige.upgrades[upg.id] || 0;
-    const cost = upg.baseCost * (rank + 1);
-    if (rank >= upg.max || prestige.points < cost) return;
+    const isMaxed = !upg.infinite && rank >= upg.max;
+    const cost = getPrestigeUpgradeCost(upg, rank);
+    if (isMaxed || prestige.points < cost) return;
     setPrestige(prev => ({
       ...prev,
       points: prev.points - cost,
@@ -5525,16 +6111,53 @@ export default function App() {
     showToast(`Upgraded ${upg.name}!`);
   };
 
-  const triggerPrestige = (openBuilder = false) => {
-    const reward = calcPrestigeReward();
+  const canPrestige = (char.level || 1) >= PRESTIGE_MAX_LEVEL || Boolean(campaign.bookCompleted);
+
+  const calcBookCompletionReward = () =>
+    Math.max(5, (char.level || 1) * 3 + Math.floor(((campaign.chapterIndex || 0) + 1) * 2) + Math.min(25, Math.floor(Math.sqrt(Math.max(0, char.xp || 0)) / 15)) + Math.min(15, Math.floor((char.gold || 0) / 100)));
+
+  const claimBookCompletionReward = (reason = 'Book Completed') => {
+    if (campaign.bookRewardClaimed) return 0;
+    const reward = calcBookCompletionReward();
     setPrestige(prev => ({
       ...prev,
-      points: prev.points + reward,
-      totalEarned: prev.totalEarned + reward,
-      runsCompleted: prev.runsCompleted + 1
+      points: (prev.points || 0) + reward,
+      totalEarned: (prev.totalEarned || 0) + reward,
+      runsCompleted: (prev.runsCompleted || 0) + 1
     }));
+    setCampaign(prev => ({
+      ...prev,
+      bookCompleted: true,
+      bookRewardClaimed: true,
+      bookRewardAmount: reward,
+      history: [`${reason}! Earned +${reward} Phoenix Points.`, ...(prev.history || [])]
+    }));
+    setBookRewardBanner({ title: campaign.title || 'Story Complete', reward, reason });
+    showToast(`Book Complete! Earned +${reward} Phoenix Points.`);
+    return reward;
+  };
+
+  const triggerPrestige = (openBuilder = false) => {
+    if (!canPrestige) {
+      showToast(`Reach Level ${PRESTIGE_MAX_LEVEL} or complete this book to Prestige (currently Lv.${char.level || 1}).`);
+      setConfirmPrestige(false);
+      return;
+    }
+    const alreadyRewarded = Boolean(campaign.bookRewardClaimed);
+    const reward = alreadyRewarded ? 0 : calcPrestigeReward();
+    if (reward > 0) {
+      setPrestige(prev => ({
+        ...prev,
+        points: (prev.points || 0) + reward,
+        totalEarned: (prev.totalEarned || 0) + reward,
+        runsCompleted: (prev.runsCompleted || 0) + 1
+      }));
+    }
+    setCampaign(prev => ({ ...prev, bookCompleted: true, bookRewardClaimed: true }));
+    setConfirmPrestige(false);
     setShowPrestigeModal(false);
-    showToast(`Ascended! Earned +${reward} Phoenix Points.`);
+    setBookRewardBanner(null);
+    showToast(reward > 0 ? `Ascended! Earned +${reward} Phoenix Points.` : 'Prestige confirmed! Launching your next book.');
     if (openBuilder) setScreen('builder');
   };
 
@@ -5813,7 +6436,12 @@ LOCKED PLAYER STATE:
 - Background: ${char.background || 'Adventurer'} (${BACKGROUND_PERKS[char.background] || 'Custom perk'}) | Alignment: ${char.alignment || 'Neutral'}
 - Fighting Style: ${char.fightingStyle ? `${char.fightingStyle} (${FIGHTING_STYLES.find(f => f.name === char.fightingStyle)?.desc || ''})` : 'None'}
 - Active Perks/Feats: ${activeFeatNames || 'None'}
-${buildActivePerksContext(char, FEATS_DB, selectedFeats)}
+${buildActivePerksContext(char, FEATS_DB, selectedFeats)}${(() => {
+  const ps = summarizePrestigeBonuses(prestige);
+  const pr = getPrestigeRankInfo(prestige.runsCompleted);
+  if ((prestige.runsCompleted || 0) === 0 && ps.totalRanksSpent === 0) return '';
+  return `\nPRESTIGE LEGACY: ${pr.title} (${pr.badge}, ${prestige.runsCompleted || 0} ascensions, ${ps.totalRanksSpent} Shrine ranks; +${ps.hpBonus} starting HP, +${ps.goldBonus} starting gp, ${ps.combatRanks} Combat ranks, ${ps.loreRanks} Lore ranks). Honor veteran poise and relic lore subtly in prose without mentioning dice, rolls, or AC.`;
+})()}
 - SECRET HIDDEN ORIGIN: ${char.hiddenOrigin || 'Story Traveler'} (Keep this strictly SECRET from NPCs and characters in the story! They do not know the hero came from outside the book.)
 ${char.appearance ? `- Appearance: ${char.appearance}\n` : ''}${char.backstory ? `- Backstory/Origin: ${char.backstory}\n` : ''}- HP: ${char.hp}/${char.maxHp}${tempHp > 0 ? ` (+${tempHp} Temp HP)` : ''} | AC: ${calculateAC()} | Gold: ${char.gold} gp | XP: ${char.xp}
 - Equipped & Carried Gear: ${gearNames || 'None'}
@@ -5835,6 +6463,12 @@ COMPANION BALANCE & TRADE RULES:
 - LOCATION TRACKING: Whenever the party arrives at a new town, building, landmark, or area, emit [LOCATION: LocationName | Short 1-2 sentence description] so the World Map updates automatically.
 AUTO-SHEET SYNC RULES:
 - Whenever the player takes damage, heals, earns XP, gains/spends gold, or receives a real item, emit concrete values only: [HP: -6] (or +6), [XP: +50], [GOLD: +12] (or -10), [ITEM_ADD: Iron Dagger]. NEVER emit placeholder letters like N, X, or ? inside any tag.
+- Only when the final chapter/climax of the book truly concludes and the story ends, emit [BOOK_END] so the player automatically earns their Phoenix Points.
+- When the party takes a safe ~1-hour breather to bandage up and catch their breath outside battle, emit [SHORT_REST]. When the party camps overnight, sleeps at an inn, or rests until dawn, emit [LONG_REST]. Do NOT also emit a positive [HP: +5] tag alongside [SHORT_REST] or [LONG_REST] (the client automatically restores HP, spell slots, and abilities).
+
+STRICT BOOK CANON & POV SHIFTING:
+- Keep the plot, chapter events, locations, timeline, and character voices as faithful to the selected book's canon as possible. Do not veer into unrelated generic fantasy detours or kill off/sideline canon characters early unless the player's direct actions force a major turning point.
+- Whenever the book naturally switches POV (between characters, factions, or distant locations), smoothly trigger a reality-shift narrative bridge that pulls the player's hero straight into the new POV scene (e.g., a flash of shadow, dream-walk, banner horn, or turning page) so the hero always experiences the canonical story firsthand with zero timeline drift.
 - PETS, FAMILIARS & CLASS COMPANIONS: If the player buys, tames, or summons a pet/familiar/animal companion (e.g., Find Familiar, Ranger Beast Master, Warlock Pact of the Chain), emit [PET_ADD: Name | Type] (e.g., [PET_ADD: Fang | Wolf] or [PET_ADD: Pip | Imp]). To damage/heal it emit [PET_HP: -4] or [PET_HP: +4]. To dismiss/lose it emit [PET_REMOVE].
 UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${char.name}'s class (${char.charClass}), ancestry (${char.ancestry}), backstory, and past choices—introduce fresh encounters, personal dialogue, and dynamic side-moments while still keeping the novel's core canonical plot, locations, and major outcomes faithful.`;
   };
@@ -5978,19 +6612,42 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         setShopOpen(false);
       }
 
-      const hpDelta = parsedActions.hpDelta;
-      const xpDelta = parsedActions.xpDelta;
+      const aiRestType = !inBattle
+        ? (parsedActions.longRest ? 'long' : (parsedActions.shortRest ? 'short' : null))
+        : null;
+      if (aiRestType === 'long') longRest();
+      else if (aiRestType === 'short') shortRest();
+      const hpDelta = (aiRestType && parsedActions.hpDelta > 0) ? 0 : parsedActions.hpDelta;
+      const pBonusForXp = summarizePrestigeBonuses(prestige, char);
+      const xpDelta = parsedActions.xpDelta > 0
+        ? Math.round(parsedActions.xpDelta * (1 + (pBonusForXp.xpBonusPct || 0) / 100))
+        : parsedActions.xpDelta;
+      if (parsedActions.bookEnd && !campaign.bookRewardClaimed) {
+        claimBookCompletionReward(`Completed ${campaign.title || 'the story'}`);
+      }
       const goldDelta = parsedActions.goldDelta;
       if (hpDelta || xpDelta || goldDelta) {
-        setCampaign(prev => ({
-          ...prev,
-          character: {
-            ...prev.character,
-            hp: Math.max(0, Math.min(prev.character.maxHp, (prev.character.hp || 0) + hpDelta)),
-            xp: Math.max(0, (prev.character.xp || 0) + xpDelta),
-            gold: Math.max(0, (prev.character.gold || 0) + goldDelta)
+        setCampaign(prev => {
+          const compXpRes = xpDelta > 0
+            ? applyCompanionXpToList(prev.companions || [], xpDelta)
+            : { nextCompanions: prev.companions || [], levelUps: [] };
+          if (compXpRes.levelUps.length > 0) {
+            setTimeout(() => showToast(compXpRes.levelUps.map(u => `${u.name} reaches Level ${u.to}!`).join(' ')), 350);
           }
-        }));
+          return {
+            ...prev,
+            character: {
+              ...prev.character,
+              hp: Math.max(0, Math.min(prev.character.maxHp, (prev.character.hp || 0) + hpDelta)),
+              xp: Math.max(0, (prev.character.xp || 0) + xpDelta),
+              gold: Math.max(0, (prev.character.gold || 0) + goldDelta)
+            },
+            companions: compXpRes.nextCompanions,
+            history: compXpRes.levelUps.length > 0
+              ? [...compXpRes.levelUps.map(u => `${u.name} reaches Level ${u.to}!`), ...(prev.history || [])]
+              : prev.history
+          };
+        });
         const parts = [];
         if (hpDelta) parts.push(`HP ${hpDelta > 0 ? '+' : ''}${hpDelta}`);
         if (xpDelta) parts.push(`XP ${xpDelta > 0 ? '+' : ''}${xpDelta}`);
@@ -7621,7 +8278,19 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   onClick={() => setSheetSubTab('achievements')}
                   className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition ${sheetSubTab === 'achievements' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'}`}
                 >
-                  History &amp; Notes
+                  History
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSheetSubTab('prestige')}
+                  className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1 ${sheetSubTab === 'prestige' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'}`}
+                >
+                  <span>Prestige</span>
+                  {(prestige.points > 0 || prestige.runsCompleted > 0 || canPrestige) && (
+                    <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-black ${sheetSubTab === 'prestige' ? 'bg-slate-950/20 text-slate-950' : canPrestige ? 'bg-emerald-500/25 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+                      {prestige.points || 0}
+                    </span>
+                  )}
                 </button>
               </div>
 
@@ -7641,6 +8310,18 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                           <Coins className="w-3.5 h-3.5" /> {char.gold ?? 0} gp
                         </div>
                         <div className="text-[10px] text-slate-400">Proficiency {formatMod(profBonus)}</div>
+                        <button
+                          type="button"
+                          onClick={() => setSheetSubTab('prestige')}
+                          className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-bold transition ${
+                            canPrestige
+                              ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300 hover:bg-emerald-500/30'
+                              : 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
+                          }`}
+                        >
+                          <Sparkles className="w-2.5 h-2.5" />
+                          {canPrestige ? 'Prestige Ready' : `${getPrestigeRankInfo(prestige.runsCompleted).badge} • ${prestige.points || 0} PP`}
+                        </button>
                       </div>
                     </div>
 
@@ -8151,7 +8832,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     </div>
                   </div>
                 </>
-              ) : (
+              ) : sheetSubTab === 'achievements' ? (
                 <div className="space-y-3">
                   {/* Character Notes */}
                   <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
@@ -8178,81 +8859,177 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     )}
                   </div>
                 </div>
-              )}
-
-              {/* Clickable Character Sheet Detail Inspector Modal (matches Companions tab style) */}
-              {sheetInspector && (
-                <div
-                  data-testid="sheet-inspector-modal"
-                  className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-                  onClick={() => setSheetInspector(null)}
-                >
-                  <div
-                    className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-4 space-y-3"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                          {sheetInspector.badge}
+              ) : (() => {
+                const rankInfo = getPrestigeRankInfo(prestige.runsCompleted);
+                const bonusSummary = summarizePrestigeBonuses(prestige);
+                const rewardPreview = calcPrestigeReward();
+                const levelPct = Math.min(100, Math.round(((char.level || 1) / PRESTIGE_MAX_LEVEL) * 100));
+                const statEntries = Object.entries(bonusSummary.statBonuses).filter(([, v]) => v > 0);
+                return (
+                  <div className="space-y-3 text-xs">
+                    {/* Prestige Header & Rank */}
+                    <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-500/15 via-slate-900 to-slate-900 border border-amber-500/40 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-[10px] font-black uppercase tracking-widest text-amber-400">
+                            Phoenix Prestige
+                          </div>
+                          <h3 className="text-lg font-black text-amber-200 leading-tight">
+                            {rankInfo.title} <span className="text-xs font-bold text-amber-400/80">({rankInfo.badge})</span>
+                          </h3>
+                          <div className="text-[11px] text-slate-300 mt-0.5">
+                            {prestige.runsCompleted || 0} ascension{(prestige.runsCompleted || 0) === 1 ? '' : 's'} completed • {prestige.totalEarned || 0} total PP earned
+                          </div>
                         </div>
-                        <h3 className={`text-lg font-black ${sheetInspector.accent || 'text-amber-300'}`}>
-                          {sheetInspector.title}
-                        </h3>
+                        <div className="text-right shrink-0">
+                          <div className="text-xl font-black text-amber-300">{prestige.points || 0}</div>
+                          <div className="text-[10px] uppercase tracking-wider text-slate-400">PP Available</div>
+                        </div>
                       </div>
+
                       <button
                         type="button"
-                        onClick={() => setSheetInspector(null)}
-                        className="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-300 hover:text-white"
+                        onClick={() => setShowPrestigeModal(true)}
+                        className="w-full py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-200 font-bold text-xs transition"
                       >
-                        Close
+                        Open Prestige Shrine ({PRESTIGE_SHOP.length} Permanent Upgrades)
                       </button>
                     </div>
 
-                    <p className="text-xs text-slate-300 leading-relaxed">{sheetInspector.summary}</p>
-
-                    {Array.isArray(sheetInspector.stats) && sheetInspector.stats.length > 0 && (
-                      <div className="space-y-1 p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                        {sheetInspector.stats.map((row, idx) => (
-                          <div key={idx} className="flex items-center justify-between text-xs">
-                            <span className="text-slate-400">{row.label}</span>
-                            <span className="font-bold text-slate-100">{row.value}</span>
-                          </div>
-                        ))}
+                    {/* Eligibility Progress Card */}
+                    <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-300">
+                          Ascension Eligibility
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${canPrestige ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
+                          {canPrestige ? 'Eligible Now' : `Lv. ${char.level || 1} / ${PRESTIGE_MAX_LEVEL}`}
+                        </span>
                       </div>
-                    )}
+                      <div className="w-full h-2.5 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-300 ${canPrestige ? 'bg-emerald-400' : 'bg-amber-500'}`}
+                          style={{ width: `${levelPct}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>
+                          {canPrestige
+                            ? 'Maximum level reached! Ready to ascend.'
+                            : `Reach Level ${PRESTIGE_MAX_LEVEL} (${PRESTIGE_MAX_LEVEL - (char.level || 1)} left) or complete this book`}
+                        </span>
+                        <span className="text-amber-300 font-bold">+{rewardPreview} PP</span>
+                      </div>
 
-                    {Array.isArray(sheetInspector.details) && sheetInspector.details.length > 0 && (
-                      <ul className="space-y-1 text-[11px] text-slate-300">
-                        {sheetInspector.details.map((d, idx) => (
-                          <li key={idx} className="flex items-start gap-1.5">
-                            <span className="text-amber-400 shrink-0">•</span>
-                            <span>{d}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                      {!confirmPrestige ? (
+                        <button
+                          type="button"
+                          disabled={!canPrestige}
+                          onClick={() => setConfirmPrestige(true)}
+                          className="w-full py-2.5 rounded-xl bg-amber-500 disabled:bg-slate-800 disabled:text-slate-500 disabled:border disabled:border-slate-700 text-slate-950 font-black text-xs transition"
+                        >
+                          {canPrestige
+                            ? `Prestige & Ascend (+${rewardPreview} PP)`
+                            : `Reach Lv.${PRESTIGE_MAX_LEVEL} or Finish Book`}
+                        </button>
+                      ) : (
+                        <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/50 space-y-2">
+                          <div className="text-[11px] font-bold text-amber-200">
+                            Confirm Ascension? You will earn <strong>+{rewardPreview} Phoenix Points</strong> and launch the hero builder for your next book.
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => triggerPrestige(true)}
+                              className="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs"
+                            >
+                              Confirm Prestige
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmPrestige(false)}
+                              className="flex-1 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-300 font-bold text-xs"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
 
-                    {sheetInspector.skillToggle && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const sk = sheetInspector.skillToggle;
-                          setSkillRanks(prev => {
-                            const cur = prev[sk] || 0;
-                            const next = (cur + 1) % 3;
-                            return { ...prev, [sk]: next };
-                          });
-                          setSheetInspector(null);
-                        }}
-                        className="w-full py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30"
-                      >
-                        Cycle Training (Untrained → Trained → Expert)
-                      </button>
-                    )}
+                    {/* Permanent Bonuses Earned */}
+                    <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2.5">
+                      <div className="text-[10px] font-black uppercase tracking-wider text-amber-400">
+                        Permanent Bonuses Earned ({bonusSummary.totalRanksSpent} Ranks)
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-[11px]">
+                        <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                          <div className="text-[10px] text-slate-500 uppercase">Starting Max HP</div>
+                          <div className="font-black text-emerald-300">+{bonusSummary.hpBonus} HP</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                          <div className="text-[10px] text-slate-500 uppercase">Starting Gold</div>
+                          <div className="font-black text-amber-300">+{bonusSummary.goldBonus} gp</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                          <div className="text-[10px] text-slate-500 uppercase">Combat Ranks</div>
+                          <div className="font-black text-rose-300">{bonusSummary.combatRanks}</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                          <div className="text-[10px] text-slate-500 uppercase">Lore / XP Bonus</div>
+                          <div className="font-black text-sky-300">+{bonusSummary.xpBonusPct}% XP</div>
+                        </div>
+                      </div>
+                      {statEntries.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {statEntries.map(([k, v]) => (
+                            <span key={k} className="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-[10px] font-bold text-amber-200 uppercase">
+                              +{v} {k}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {bonusSummary.ownedUpgrades.length > 0 ? (
+                        <div className="space-y-1 max-h-40 overflow-y-auto pt-1">
+                          {bonusSummary.ownedUpgrades.map(u => (
+                            <div key={u.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800/80 text-[11px]">
+                              <span className="text-slate-200 font-semibold truncate">{u.name}</span>
+                              <span className="text-amber-300 font-bold shrink-0">{u.rank}/{u.max}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-slate-500 italic">
+                          No permanent Shrine upgrades purchased yet. Ascend at Level {PRESTIGE_MAX_LEVEL} to earn Phoenix Points.
+                        </div>
+                      )}
+                    </div>
+
+                    {/* What You Keep vs What Resets */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="p-3.5 rounded-2xl bg-emerald-500/5 border border-emerald-500/30 space-y-1.5">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-emerald-300">What You Keep</div>
+                        <ul className="space-y-1 text-[11px] text-slate-300 list-disc pl-4">
+                          <li>All Phoenix Points (PP) &amp; Shrine upgrades</li>
+                          <li>Prestige Rank &amp; total runs completed</li>
+                          <li>Hero Roster &amp; saved campaigns</li>
+                          <li>Achievements &amp; unlocked custom books</li>
+                        </ul>
+                      </div>
+                      <div className="p-3.5 rounded-2xl bg-rose-500/5 border border-rose-500/30 space-y-1.5">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-rose-300">What Resets</div>
+                        <ul className="space-y-1 text-[11px] text-slate-300 list-disc pl-4">
+                          <li>Hero level resets to 1 &amp; XP to 0</li>
+                          <li>Current campaign story &amp; chapter progress</li>
+                          <li>Run-specific gold &amp; non-heirloom gear</li>
+                          <li>Active companions &amp; battle state</li>
+                        </ul>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
+
             </div>
           );
         })()}
@@ -9293,14 +10070,77 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <div className="text-base font-black text-amber-300">{activeComp.name}</div>
-                            <div className="text-[11px] text-slate-400">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cls = CLASSES_DB[activeComp.charClass];
+                                const arch = activeComp.archetype || 'Skirmisher';
+                                setSheetInspector({
+                                  badge: 'Companion Class & Role',
+                                  title: `${activeComp.name} — Lv.${activeComp.level || 1} ${activeComp.charClass || activeComp.role}`,
+                                  accent: 'text-amber-300',
+                                  summary: `Role: ${activeComp.role}. Archetype: ${arch}. Proficiency Bonus: ${formatMod(getProfBonus(activeComp.level || 1))}.`,
+                                  stats: [
+                                    ...(cls ? [{ label: 'Hit Die', value: `d${cls.hitDie}` }, { label: 'Primary', value: cls.primary }] : []),
+                                    { label: 'HP / AC', value: `${activeComp.hp}/${activeComp.maxHp} • AC ${activeComp.ac}` },
+                                    { label: 'Archetype', value: arch },
+                                    { label: 'Stance', value: activeComp.stance || 'Protect Hero' }
+                                  ],
+                                  details: [
+                                    'Protect: Prioritizes healing any injured party member (<60% HP) & raising wards/buffs.',
+                                    'Aggressive: Spends signature bursts & leveled offensive spells; heals only in emergencies (<25%).',
+                                    'Save: Conserves leveled slots & signature skills — uses free cantrips & weapon attacks only.'
+                                  ]
+                                });
+                              }}
+                              className="text-left text-[11px] text-slate-400 hover:text-amber-200 underline decoration-dotted underline-offset-2 cursor-pointer"
+                            >
                               Lv.{activeComp.level || 1}{activeComp.charClass ? ` ${activeComp.charClass}` : ''} • {activeComp.role}
-                            </div>
+                            </button>
                             {activeComp.fightingStyle && (
-                              <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/35 text-[10px] font-bold text-indigo-300">
+                              <button
+                                type="button"
+                                onClick={() => setSheetInspector({
+                                  badge: 'Fighting Style • Perk',
+                                  title: activeComp.fightingStyle,
+                                  accent: 'text-indigo-300',
+                                  summary: activeComp.fightingStyle === 'Dueling'
+                                    ? '+2 damage bonus when wielding a single one-handed melee weapon with no other weapon in the off hand.'
+                                    : activeComp.fightingStyle === 'Archery'
+                                    ? '+2 bonus to attack rolls made with ranged weapons.'
+                                    : activeComp.fightingStyle === 'Defense'
+                                    ? '+1 AC bonus while wearing armor.'
+                                    : activeComp.fightingStyle === 'Two-Weapon Fighting'
+                                    ? 'Adds ability modifier to off-hand melee weapon damage.'
+                                    : activeComp.fightingStyle === 'Great Weapon Fighting'
+                                    ? 'Rerolls 1s and 2s on two-handed melee damage dice.'
+                                    : 'Specialized combat discipline applied automatically during battle.',
+                                  stats: [{ label: 'Status', value: 'Combat Wired' }, { label: 'Companion', value: activeComp.name }],
+                                  details: ['Calculated live inside weapon attacks and the Combat Engine.']
+                                })}
+                                className="inline-block mt-1 px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/35 hover:border-indigo-300 text-[10px] font-bold text-indigo-300 cursor-pointer"
+                              >
                                 Style: {activeComp.fightingStyle}
-                              </span>
+                              </button>
                             )}
+                            {(() => {
+                              const cLvl = activeComp.level || 1;
+                              const cXp = activeComp.xp ?? (XP_TABLE[Math.max(0, cLvl - 1)] || 0);
+                              const prevReq = XP_TABLE[Math.max(0, cLvl - 1)] || 0;
+                              const nextReq = XP_TABLE[cLvl] ?? XP_TABLE[XP_TABLE.length - 1];
+                              const pct = cLvl >= XP_TABLE.length ? 100 : Math.min(100, Math.max(0, Math.round(((cXp - prevReq) / Math.max(1, nextReq - prevReq)) * 100)));
+                              return (
+                                <div className="mt-1.5 w-44 space-y-0.5">
+                                  <div className="flex justify-between text-[9px] text-slate-400 font-semibold">
+                                    <span>XP</span>
+                                    <span>{cLvl >= XP_TABLE.length ? 'MAX' : `${cXp.toLocaleString()}/${nextReq.toLocaleString()}`}</span>
+                                  </div>
+                                  <div className="h-1.5 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+                                    <div className="h-full bg-amber-400 transition-all duration-300" style={{ width: `${pct}%` }} />
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </div>
                           <div className="flex flex-wrap justify-end gap-1 text-[11px] font-bold">
                             <span className="px-2 py-0.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300">
@@ -9331,11 +10171,35 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                             {ABILITY_META.map(ab => {
                               const sc = activeComp.stats?.[ab.key] || 10;
                               return (
-                                <div key={ab.key} className="p-1.5 rounded-lg bg-slate-900 border border-slate-800">
+                                <button
+                                  key={ab.key}
+                                  type="button"
+                                  onClick={() => {
+                                    const m = calcMod(sc);
+                                    setSheetInspector({
+                                      badge: `${activeComp.name} • Ability Score`,
+                                      title: `${ab.name} (${ab.label}) — ${sc}`,
+                                      accent: 'text-amber-300',
+                                      summary: ab.key === 'str' ? 'Governs melee weapon strikes, athletics, and carrying power.'
+                                        : ab.key === 'dex' ? 'Governs ranged & finesse weapons, initiative, AC, and stealth.'
+                                        : ab.key === 'con' ? 'Governs maximum Hit Points and physical endurance.'
+                                        : ab.key === 'int' ? 'Governs arcane lore, investigation, and memory.'
+                                        : ab.key === 'wis' ? 'Governs perception, healing aid, insight, and survival.'
+                                        : 'Governs persuasion, leadership, intimidation, and presence.',
+                                      stats: [
+                                        { label: 'Score', value: `${sc}` },
+                                        { label: 'Modifier', value: formatMod(m) },
+                                        { label: 'Save Bonus', value: formatMod(m) }
+                                      ],
+                                      details: ['Used live for companion attacks, saves, and healing power.']
+                                    });
+                                  }}
+                                  className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-amber-500/50 transition cursor-pointer"
+                                >
                                   <div className="text-[9px] text-slate-400 font-bold">{ab.label}</div>
                                   <div className="text-xs font-black text-amber-300">{sc}</div>
                                   <div className="text-[9px] text-slate-400">{formatMod(calcMod(sc))}</div>
-                                </div>
+                                </button>
                               );
                             })}
                           </div>
@@ -9351,7 +10215,21 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                                   <button
                                     key={sk}
                                     type="button"
-                                    onClick={() => setSelectedCompTrait(isSel ? null : { type: 'skill', name: sk })}
+                                    onClick={() => {
+                                      setSelectedCompTrait({ type: 'skill', name: sk });
+                                      const pb = getProfBonus(activeComp.level || 1);
+                                      setSheetInspector({
+                                        badge: `${activeComp.name} • Companion Skill`,
+                                        title: sk,
+                                        accent: 'text-emerald-300',
+                                        summary: SKILL_DESCS[sk] || 'Specialized companion proficiency used for checks in the story.',
+                                        stats: [
+                                          { label: 'Proficiency', value: `Proficient (${formatMod(pb)})` },
+                                          { label: 'Companion Level', value: `Lv.${activeComp.level || 1}` }
+                                        ],
+                                        details: ['Applied when this companion assists with narrative checks and tactical actions.']
+                                      });
+                                    }}
                                     className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition ${
                                       isSel
                                         ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
@@ -9373,7 +10251,27 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                                   <button
                                     key={ft}
                                     type="button"
-                                    onClick={() => setSelectedCompTrait(isSel ? null : { type: 'feat', name: ft })}
+                                    onClick={() => {
+                                      setSelectedCompTrait({ type: 'feat', name: ft });
+                                      const featObj = FEATS_DB.find(f => f.name.toLowerCase() === ft.toLowerCase());
+                                      const low = ft.toLowerCase();
+                                      const status = /tough|heavy armor|great weapon|sharpshooter|sentinel|alert|lucky|savage|piercer|crusher|slasher|dual wielder|elven accuracy|war caster/.test(low)
+                                        ? 'Combat Wired'
+                                        : /durable|healer|chef|inspiring leader|observant/.test(low)
+                                        ? 'Rest / Sheet Wired'
+                                        : 'Story / DM Guided';
+                                      setSheetInspector({
+                                        badge: `${activeComp.name} • Feat • ${status}`,
+                                        title: ft,
+                                        accent: 'text-amber-300',
+                                        summary: featObj?.bonus || 'Signature companion talent granting a special combat or story edge.',
+                                        stats: [
+                                          { label: 'Wiring Status', value: status },
+                                          ...(featObj?.origin ? [{ label: 'Tier', value: 'Origin Feat' }] : [])
+                                        ],
+                                        details: [status === 'Combat Wired' ? 'Actively read by the combat engine during attacks, defense, or initiative.' : status === 'Rest / Sheet Wired' ? 'Applied automatically on rests and passive sheet stats.' : 'Honored narratively by the AI DM during scenes and skill checks.']
+                                      });
+                                    }}
                                     className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition ${
                                       isSel
                                         ? 'bg-amber-500/25 border-amber-400 text-amber-200'
@@ -9406,7 +10304,129 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         )}
 
                         <div className="space-y-1.5">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Equipment &amp; Carrying (Tap to inspect)</div>
+                          {/* Book-Accurate Signature Skill, Cantrips & Spells */}
+            {(() => {
+              const kit = COMPANION_KITS[activeComp.name] || {};
+              const sig = activeComp.signatureSkill || kit.signatureSkill;
+              const cantrips = activeComp.cantrips || kit.cantrips || [];
+              const spells = activeComp.spells || kit.spells || [];
+              const maxSlots = activeComp.maxSpellSlots ?? kit.maxSpellSlots ?? 0;
+              const slotsUsed = combatResources?.companionSpellSlotsUsed?.[activeComp.id] || 0;
+              const slotsLeft = Math.max(0, maxSlots - slotsUsed);
+              const sigUsed = combatResources?.companionSigUses?.[activeComp.id] || 0;
+              const sigLeft = sig ? Math.max(0, (sig.maxUses || 1) - sigUsed) : 0;
+              if (!sig && cantrips.length === 0 && spells.length === 0) return null;
+              return (
+                <div className="space-y-2 pt-1 pb-1 border-b border-slate-800/80">
+                  {sig && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const upgraded = sig.upgradeLevel && (activeComp.level || 1) >= sig.upgradeLevel;
+                        setSheetInspector({
+                          badge: `${activeComp.name} • Signature Skill`,
+                          title: sig.name,
+                          accent: 'text-amber-300',
+                          summary: sig.desc,
+                          stats: [
+                            { label: 'Uses Remaining', value: `${sigLeft} / ${sig.maxUses || 1}` },
+                            { label: 'Resets On', value: sig.resetOn === 'long' ? 'Long Rest' : 'Short Rest' },
+                            ...(sig.healExpr ? [{ label: 'Healing', value: `${sig.healExpr}${sig.healBonus ? ` + ${sig.healBonus}` : ''} HP` }] : []),
+                            ...(sig.dmgExpr ? [{ label: 'Damage', value: `${sig.dmgExpr} ${sig.dmgType || ''}`.trim() }] : []),
+                            ...(sig.upgradeLevel ? [{ label: 'Upgrade Tier', value: upgraded ? `Upgraded (Lv.${sig.upgradeLevel}+)` : `Upgrades at Lv.${sig.upgradeLevel}` }] : [])
+                          ],
+                          details: [
+                            `Unlocks at Lv.${sig.unlockLevel || 1} (currently Lv.${activeComp.level || 1}).`,
+                            'Conserved automatically when stance is set to Save Resources.'
+                          ]
+                        });
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/35 hover:border-amber-300 space-y-1 transition cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">Signature: {sig.name}</span>
+                        <span className="text-[10px] font-bold text-amber-200">{sigLeft}/{sig.maxUses || 1} ({sig.resetOn === 'long' ? 'Long' : 'Short'} Rest)</span>
+                      </div>
+                      <p className="text-[11px] text-slate-300 leading-snug">{sig.desc}</p>
+                    </button>
+                  )}
+                  {cantrips.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Cantrips (Free • Used in Save Mode)</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {cantrips.map(c => (
+                          <button
+                            key={c.name}
+                            type="button"
+                            onClick={() => setSheetInspector({
+                              badge: `${activeComp.name} • Cantrip`,
+                              title: c.name,
+                              accent: 'text-sky-300',
+                              summary: c.desc,
+                              stats: [
+                                { label: 'Slot Cost', value: 'Free (0 slots)' },
+                                ...(c.dmgExpr ? [{ label: 'Damage', value: `${c.dmgExpr} ${c.dmgType || ''}`.trim() }] : []),
+                                { label: 'Unlocks', value: `Lv.${c.unlockLevel || 1}` }
+                              ],
+                              details: ['Always available — cast freely during Save mode to conserve leveled spell slots.']
+                            })}
+                            className="px-2 py-0.5 rounded-lg bg-slate-950 border border-sky-500/35 hover:border-sky-300 text-[10px] font-semibold text-sky-300 transition cursor-pointer"
+                          >
+                            {c.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {spells.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Spells</span>
+                        <span className="text-[10px] font-bold text-indigo-300">{slotsLeft}/{maxSlots} slots</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {spells.map(sp => {
+                          const locked = (activeComp.level || 1) < (sp.unlockLevel || 1);
+                          return (
+                            <button
+                              key={sp.name}
+                              type="button"
+                              onClick={() => setSheetInspector({
+                                badge: `${activeComp.name} • ${sp.spellLevel ? `Level ${sp.spellLevel} Spell` : 'Spell'}${locked ? ' • Locked' : ''}`,
+                                title: sp.name,
+                                accent: locked ? 'text-slate-300' : 'text-indigo-200',
+                                summary: sp.desc,
+                                stats: [
+                                  { label: 'Slot Cost', value: '1 Companion Spell Slot' },
+                                  { label: 'Slots Left', value: `${slotsLeft} / ${maxSlots}` },
+                                  ...(sp.healExpr ? [{ label: 'Healing', value: `${sp.healExpr}${sp.healBonus ? ` + ${sp.healBonus}` : ''} HP` }] : []),
+                                  ...(sp.dmgExpr ? [{ label: 'Damage', value: `${sp.dmgExpr} ${sp.dmgType || ''}`.trim() }] : []),
+                                  { label: 'Status', value: locked ? `Locked (Unlocks Lv.${sp.unlockLevel})` : `Unlocked (Lv.${sp.unlockLevel || 1}+)` }
+                                ],
+                                details: [
+                                  sp.kind === 'heal' ? 'Prioritized in Protect stance when an ally drops below 60% HP.'
+                                    : sp.kind === 'aoe' ? 'Cast automatically in Aggressive stance to damage all foes.'
+                                    : sp.kind === 'ward' ? 'Cast in Protect stance to guard the party against incoming attacks.'
+                                    : 'Used strategically based on companion stance.',
+                                  'Conserved strictly when stance is set to Save Resources.'
+                                ]
+                              })}
+                              className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold transition cursor-pointer ${locked ? 'bg-slate-950/50 border-slate-800 text-slate-500 opacity-75 hover:opacity-100 hover:border-slate-600' : 'bg-slate-950 border-indigo-500/35 hover:border-indigo-300 text-indigo-200'}`}
+                            >
+                              {sp.name}{locked ? ` (Unlocks Lv.${sp.unlockLevel})` : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  <div className="text-[10px] text-slate-500 leading-snug">
+                    <strong className="text-slate-400">Protect:</strong> heals injured allies &amp; wards • <strong className="text-slate-400">Aggressive:</strong> bursts &amp; leveled spells • <strong className="text-slate-400">Save:</strong> free cantrips &amp; weapons only.
+                  </div>
+                </div>
+              );
+            })()}
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Equipment &amp; Carrying (Tap to inspect)</div>
                           {(activeComp.gear || []).length === 0 ? (
                             <p className="text-slate-500 italic">No notable gear listed yet.</p>
                           ) : (
@@ -10000,6 +11020,110 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         </div>
       )}
 
+      {/* Book Complete Reward Modal */}
+      {bookRewardBanner && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-amber-400/60 rounded-2xl p-5 w-full max-w-sm space-y-4 text-center shadow-2xl">
+            <div className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400">Book Complete!</div>
+            <h3 className="text-xl font-black text-amber-200">{bookRewardBanner.title}</h3>
+            <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/40">
+              <div className="text-2xl font-black text-emerald-300">+{bookRewardBanner.reward} Phoenix Points</div>
+              <div className="text-[11px] text-slate-300 mt-0.5">{bookRewardBanner.reason}</div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => { setBookRewardBanner(null); setShowPrestigeModal(true); }}
+                className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-black text-xs"
+              >
+                Open Shrine
+              </button>
+              <button
+                type="button"
+                onClick={() => { setBookRewardBanner(null); setScreen('builder'); }}
+                className="flex-1 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold text-xs"
+              >
+                Next Book
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clickable Character Sheet Detail Inspector Modal (matches Companions tab style) */}
+      {sheetInspector && (
+        <div
+          data-testid="sheet-inspector-modal"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setSheetInspector(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                  {sheetInspector.badge}
+                </div>
+                <h3 className={`text-lg font-black ${sheetInspector.accent || 'text-amber-300'}`}>
+                  {sheetInspector.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSheetInspector(null)}
+                className="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-300 hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">{sheetInspector.summary}</p>
+
+            {Array.isArray(sheetInspector.stats) && sheetInspector.stats.length > 0 && (
+              <div className="space-y-1 p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                {sheetInspector.stats.map((row, idx) => (
+                  <div key={idx} className="flex items-center justify-between text-xs">
+                    <span className="text-slate-400">{row.label}</span>
+                    <span className="font-bold text-slate-100">{row.value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {Array.isArray(sheetInspector.details) && sheetInspector.details.length > 0 && (
+              <ul className="space-y-1 text-[11px] text-slate-300">
+                {sheetInspector.details.map((d, idx) => (
+                  <li key={idx} className="flex items-start gap-1.5">
+                    <span className="text-amber-400 shrink-0">•</span>
+                    <span>{d}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {sheetInspector.skillToggle && (
+              <button
+                type="button"
+                onClick={() => {
+                  const sk = sheetInspector.skillToggle;
+                  setSkillRanks(prev => {
+                    const cur = prev[sk] || 0;
+                    const next = (cur + 1) % 3;
+                    return { ...prev, [sk]: next };
+                  });
+                  setSheetInspector(null);
+                }}
+                className="w-full py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30"
+              >
+                Cycle Training (Untrained → Trained → Expert)
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Prestige Modal */}
       {showPrestigeModal && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
@@ -10011,9 +11135,25 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               </div>
               <button onClick={() => setShowPrestigeModal(false)}><X className="w-5 h-5" /></button>
             </div>
-            <button onClick={() => triggerPrestige(true)} className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-black text-xs">
-              Ascend &amp; Start Next Book (+{calcPrestigeReward()} PP)
-            </button>
+            {!confirmPrestige ? (
+              <button
+                type="button"
+                disabled={!canPrestige}
+                onClick={() => setConfirmPrestige(true)}
+                className="w-full py-2.5 rounded-xl bg-amber-500 disabled:bg-slate-800 disabled:text-slate-500 disabled:border disabled:border-slate-700 text-slate-950 font-black text-xs"
+              >
+                {canPrestige ? `Ascend & Start Next Book (+${calcPrestigeReward()} PP)` : `Requires Level ${PRESTIGE_MAX_LEVEL} (Currently Lv.${char.level || 1})`}
+              </button>
+            ) : (
+              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 flex items-center gap-2">
+                <button type="button" onClick={() => triggerPrestige(true)} className="flex-1 py-2 rounded-lg bg-emerald-500 text-slate-950 font-black text-xs">
+                  Confirm (+${calcPrestigeReward()} PP)
+                </button>
+                <button type="button" onClick={() => setConfirmPrestige(false)} className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-300 font-bold text-xs">
+                  Cancel
+                </button>
+              </div>
+            )}
             <div className="flex gap-1 overflow-x-auto pb-1">
               {PRESTIGE_CATEGORIES.map(cat => (
                 <button
@@ -10026,21 +11166,27 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               ))}
             </div>
             <div className="flex-1 overflow-y-auto space-y-1.5">
-              {filteredPrestige.slice(0, 60).map(upg => {
+              {filteredPrestige.slice(0, 80).map(upg => {
                 const rank = prestige.upgrades[upg.id] || 0;
-                const cost = upg.baseCost * (rank + 1);
+                const isMaxed = !upg.infinite && rank >= upg.max;
+                const cost = getPrestigeUpgradeCost(upg, rank);
+                const nextNote = getInfiniteNextMilestone(upg, rank);
                 return (
-                  <div key={upg.id} className="p-2 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between text-xs gap-2">
+                  <div key={upg.id} className={`p-2 rounded-xl bg-slate-950 border flex items-center justify-between text-xs gap-2 ${upg.infinite ? 'border-amber-500/40' : 'border-slate-800'}`}>
                     <div className="min-w-0">
-                      <div className="font-bold truncate">{upg.name} ({rank}/{upg.max})</div>
-                      <div className="text-[11px] text-slate-500 truncate">{upg.desc}</div>
+                      <div className="font-bold truncate flex items-center gap-1.5">
+                        <span>{upg.name}</span>
+                        <span className="text-amber-300 text-[10px]">({rank}/{upg.infinite ? '∞' : upg.max})</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate">{upg.desc}</div>
+                      {nextNote && <div className="text-[10px] text-emerald-300/90 truncate">{nextNote}</div>}
                     </div>
                     <button
-                      disabled={rank >= upg.max || prestige.points < cost}
+                      disabled={isMaxed || prestige.points < cost}
                       onClick={() => buyPrestigeUpgrade(upg)}
                       className="px-2.5 py-1 rounded-lg bg-amber-500 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-bold shrink-0"
                     >
-                      {rank >= upg.max ? 'MAX' : `${cost} PP`}
+                      {isMaxed ? 'MAX' : `${cost} PP`}
                     </button>
                   </div>
                 );
