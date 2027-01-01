@@ -2108,12 +2108,39 @@ const finalizeResult = ({ state, nextHero, nextCompanions, nextTokens, nextRows,
  * Builds a strict, hidden-roll narration prompt for the AI DM.
  * Contains ONLY semantic outcomes (never dice, d20s, modifiers, or AC numbers).
  */
-const buildNarrationPrompt = ({ summaryLines = [], roundNumber = 1, battleEnded = false, victory = false }) => {
+const shouldHideEnemyHp = (enemy) => {
+  if (!enemy) return false;
+  if (enemy.hideHp === true) return true;
+  if (enemy.hideHp === false) return false;
+  const blob = `${enemy.name || ''} ${enemy.type || ''} ${Array.isArray(enemy.traits) ? enemy.traits.join(' ') : (enemy.traits || '')}`.toLowerCase();
+  return /mystery|unknown|shrouded|masked|hidden|unseen|\bboss\b|legendary/.test(blob);
+};
+
+const formatCombatRoundBubble = (rawText) => {
+  const s = String(rawText || '');
+  if (!/^\[Combat Round \d+ — Narrate Outcomes Only\]/i.test(s)) return null;
+  const roundMatch = s.match(/\[Combat Round (\d+)/i);
+  const roundLabel = roundMatch ? `Round ${roundMatch[1]}` : 'Combat Round';
+  const afterHeader = s.split(/Verified round outcomes:\s*/i)[1] || '';
+  const outcomeLines = afterHeader
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('- '))
+    .map((l) => l.slice(2).trim())
+    .filter(Boolean);
+  if (outcomeLines.length === 0) return `${roundLabel}: The combatants clash.`;
+  return `${roundLabel}: ${outcomeLines.join(' ')}`;
+};
+
+const buildNarrationPrompt = ({ summaryLines = [], roundNumber = 1, battleEnded = false, victory = false, rewardXp = 0, rewardGold = 0 }) => {
   const lines = summaryLines.length ? summaryLines.map((l) => `- ${l}`).join('\n') : '- The combatants circle warily.';
+  const rewardLine = rewardXp > 0 || rewardGold > 0
+    ? ` The party earned ${rewardXp} XP and ${rewardGold} gold (already awarded on the client).`
+    : '';
   const endingNote = battleEnded
     ? victory
-      ? '\nAll foes are defeated. Close the clash cleanly and include [BATTLE_END] plus appropriate [XP: +N] and [GOLD: +N] tags if warranted.'
-      : '\nThe hero has fallen. Narrate the dramatic turn and include [BATTLE_END].'
+      ? `\nAll foes are defeated.${rewardLine} Narrate the victory cleanly. Do NOT emit [XP:], [GOLD:], or [ITEM_ADD:] tags — just close the scene.`
+      : '\nThe hero has fallen. Narrate the dramatic turn cleanly. Do NOT emit [XP:], [GOLD:], or [ITEM_ADD:] tags.'
     : '';
 
   return [
@@ -2230,11 +2257,13 @@ const parseStoryTags = (reply = '', options = {}) => {
 
       case 'ITEM_ADD': {
         const parts = payload.split('|').map((s) => s.trim());
-        if (!parts[0]) {
-          warnings.push(`Malformed ITEM_ADD tag ignored (missing name): ${full}`);
+        const itemName = parts[0] || '';
+        const isPlaceholder = !itemName || /^(n|x|item|tbd|none|placeholder|\?+)$/i.test(itemName);
+        if (isPlaceholder) {
+          warnings.push(`Malformed or placeholder ITEM_ADD tag ignored: ${full}`);
         } else {
           actions.itemsAdded.push({
-            name: parts[0],
+            name: itemName,
             category: parts[1] || 'Gear',
             desc: parts[2] || ''
           });
@@ -5606,7 +5635,7 @@ COMPANION BALANCE & TRADE RULES:
 - If the player gives or trades an item/gold with a companion, include [COMP_GEAR_ADD: CompanionName | ItemName], [COMP_GEAR_REMOVE: CompanionName | ItemName], or [COMP_GOLD: CompanionName | +/-amount].
 - LOCATION TRACKING: Whenever the party arrives at a new town, building, landmark, or area, emit [LOCATION: LocationName | Short 1-2 sentence description] so the World Map updates automatically.
 AUTO-SHEET SYNC RULES:
-- Whenever the player takes damage, heals, earns XP, or gains/spends gold, include the exact tags: [HP: -6] (or +6), [XP: +100], [GOLD: +25] (or -10) so the app updates their character sheet automatically.
+- Whenever the player takes damage, heals, earns XP, gains/spends gold, or receives a real item, emit concrete values only: [HP: -6] (or +6), [XP: +50], [GOLD: +12] (or -10), [ITEM_ADD: Iron Dagger]. NEVER emit placeholder letters like N, X, or ? inside any tag.
 - PETS, FAMILIARS & CLASS COMPANIONS: If the player buys, tames, or summons a pet/familiar/animal companion (e.g., Find Familiar, Ranger Beast Master, Warlock Pact of the Chain), emit [PET_ADD: Name | Type] (e.g., [PET_ADD: Fang | Wolf] or [PET_ADD: Pip | Imp]). To damage/heal it emit [PET_HP: -4] or [PET_HP: +4]. To dismiss/lose it emit [PET_REMOVE].
 UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${char.name}'s class (${char.charClass}), ancestry (${char.ancestry}), backstory, and past choices—introduce fresh encounters, personal dialogue, and dynamic side-moments while still keeping the novel's core canonical plot, locations, and major outcomes faithful.`;
   };
@@ -8204,7 +8233,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       </div>
                     </div>
                   ) : (
-                    <div>{renderStoryText(stripHiddenTags(m.text))}</div>
+                    <div>{renderStoryText(formatCombatRoundBubble(m.text) || stripHiddenTags(m.text))}</div>
                   )}
                   <div className="mt-2 pt-1.5 border-t border-slate-800/80 flex flex-wrap justify-end gap-1.5">
                     <button
@@ -10609,8 +10638,23 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       </div>
                       <div className="flex items-center justify-between gap-1 text-[9px] leading-none">
                         <span className={`italic ${st.tone}`}>{st.label}</span>
-                        {hasCond && <span className="w-1.5 h-1.5 rounded-full bg-violet-400" title="Afflicted" />}
+                        <span className="flex items-center gap-1">
+                          {foe.maxHp > 0 && (
+                            <span className="text-stone-400 font-medium">
+                              {shouldHideEnemyHp(foe) ? '???' : `${Math.max(0, foe.hp ?? 0)}/${foe.maxHp}`}
+                            </span>
+                          )}
+                          {hasCond && <span className="w-1.5 h-1.5 rounded-full bg-violet-400" title="Afflicted" />}
+                        </span>
                       </div>
+                      {isAlive && foe.maxHp > 0 && !shouldHideEnemyHp(foe) && (
+                        <div className="w-full h-1 rounded-full bg-stone-800/90 overflow-hidden mt-0.5">
+                          <div
+                            className={`h-full transition-all ${foe.hp / foe.maxHp > 0.5 ? 'bg-rose-500/80' : foe.hp / foe.maxHp > 0.25 ? 'bg-amber-500/90' : 'bg-rose-400'}`}
+                            style={{ width: `${Math.max(0, Math.min(100, Math.round(((foe.hp ?? 0) / foe.maxHp) * 100)))}%` }}
+                          />
+                        </div>
+                      )}
                     </button>
                   );
                 };
@@ -10718,7 +10762,13 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         </div>
                         <div className="flex items-center justify-between gap-1.5 text-[9px] leading-none">
                           <span className={`italic ${st.tone}`}>{st.label}</span>
-                          <span className="text-stone-400">{char.hp}/{char.maxHp}</span>
+                          <span className="text-stone-300 font-medium">{char.hp}/{char.maxHp}</span>
+                        </div>
+                        <div className="w-full h-1 rounded-full bg-stone-800/90 overflow-hidden mt-0.5">
+                          <div
+                            className={`h-full transition-all ${char.hp / Math.max(1, char.maxHp) > 0.5 ? 'bg-emerald-500/85' : char.hp / Math.max(1, char.maxHp) > 0.25 ? 'bg-amber-500/90' : 'bg-rose-500'}`}
+                            style={{ width: `${Math.max(0, Math.min(100, Math.round((char.hp / Math.max(1, char.maxHp)) * 100)))}%` }}
+                          />
                         </div>
                       </div>
                     );
@@ -10765,6 +10815,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       </div>
                       <div className="flex items-center justify-between gap-1 text-[9px] leading-none">
                         <span className={`italic ${st.tone}`}>{isSquad && squadCount <= 0 ? 'Broken' : st.label}</span>
+                        <span className="text-stone-300 font-medium">{Math.max(0, u.hp ?? 0)}/{u.maxHp || 1}</span>
                         <div className="flex items-center gap-1.5">
                           {isSquad && Array.isArray(u.comp?.members) && u.comp.members.length > 0 && (
                             <button
@@ -10788,6 +10839,14 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                           </button>
                         </div>
                       </div>
+                      {(u.maxHp || 0) > 0 && (
+                        <div className="w-full h-1 rounded-full bg-stone-800/90 overflow-hidden mt-0.5">
+                          <div
+                            className={`h-full transition-all ${(u.hp ?? 0) / u.maxHp > 0.5 ? (isSquad ? 'bg-sky-400/85' : 'bg-emerald-500/80') : (u.hp ?? 0) / u.maxHp > 0.25 ? 'bg-amber-500/90' : 'bg-rose-500'}`}
+                            style={{ width: `${Math.max(0, Math.min(100, Math.round(((u.hp ?? 0) / u.maxHp) * 100)))}%` }}
+                          />
+                        </div>
+                      )}
                     </div>
                   );
                 };
