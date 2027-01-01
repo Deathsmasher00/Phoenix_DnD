@@ -3135,6 +3135,136 @@ const GEAR_CATALOG = [
   { id: 'wand', name: 'Holly & Phoenix Wand (HP)', category: 'Gear', weightKg: 0.1, cost: 50, effect: 'Arcane spellcasting focus' }
 ];
 
+const buildLootInspectorPayload = (rawItem, inventoryList = []) => {
+  const isObj = rawItem && typeof rawItem === 'object';
+  const rawName = String(isObj ? (rawItem.name || 'Mystery Loot') : (rawItem || 'Mystery Loot')).trim();
+  const lowName = rawName.toLowerCase();
+
+  // 1) Look up matching entry in inventory (exact case-insensitive name)
+  const invMatch = Array.isArray(inventoryList)
+    ? inventoryList.find(i => i && typeof i === 'object' && String(i.name || '').trim().toLowerCase() === lowName)
+    : null;
+
+  // 2) Look up matching entry in GEAR_CATALOG (exact name/id, or catalog base name contained inside loot name)
+  const exactCat = GEAR_CATALOG.find(g =>
+    String(g.name || '').trim().toLowerCase() === lowName ||
+    String(g.id || '').trim().toLowerCase() === lowName
+  );
+  const partialCat = exactCat || GEAR_CATALOG
+    .filter(g => {
+      const gn = String(g.name || '').toLowerCase().replace(/\s*\([^)]*\)\s*/g, '').trim();
+      return gn.length >= 4 && lowName.includes(gn);
+    })
+    .sort((a, b) => b.name.length - a.name.length)[0] || null;
+
+  // 3) Infer weapon stats if it looks like a weapon
+  const inferredWeapon = inferWeaponFromGearEntry(rawName);
+  const baseObj = { ...(partialCat || {}), ...(inferredWeapon || {}), ...(invMatch || {}), ...(isObj ? rawItem : {}) };
+
+  const magicBonus = getItemMagicBonus(baseObj) || (() => {
+    const m = rawName.match(/(?:^|\s)\+([1-3])(?:\s|$)/);
+    return m ? parseInt(m[1], 10) : 0;
+  })();
+
+  // Determine category
+  let category = baseObj.category && baseObj.category !== 'Loot' ? baseObj.category : '';
+  if (!category) {
+    if (inferredWeapon || /blade|sword|arakh|cutlass|dagger|knife|bow|crossbow|spear|halberd|glaive|pike|lance|axe|mace|hammer|staff|claws|fang/.test(lowName)) {
+      category = 'Weapon';
+    } else if (/shield|buckler/.test(lowName)) {
+      category = 'Shield';
+    } else if (/armor|plate|chain|mail|helm|greathelm|leather|cuirass|breastplate|hauberk|brigandine/.test(lowName)) {
+      category = 'Armor';
+    } else if (/potion|vial|elixir|tonic|bread|lembas|salve|poultice|draught|brew/.test(lowName)) {
+      category = 'Consumable';
+    } else if (/scroll|tome|journal|book|map|notes|ledger|parchment|contract/.test(lowName)) {
+      category = 'Scroll / Lore';
+    } else if (/ring|amulet|talisman|sigil|crown|torque|signet|gem|amber|jewel|coin|chalice|pendant|brooch|key/.test(lowName)) {
+      category = 'Trinket / Relic';
+    } else if (/scale|pelt|hide|tusk|horn|heartwood|feather|ember|shard|bone|dust|essence/.test(lowName)) {
+      category = 'Trophy / Material';
+    } else {
+      category = 'Loot';
+    }
+  }
+
+  // Build stats rows
+  const stats = [];
+  stats.push({ label: 'Category', value: category });
+
+  if (magicBonus > 0) {
+    stats.push({ label: 'Magic Bonus', value: `+${magicBonus}` });
+  }
+
+  if (category === 'Weapon' || baseObj.dmg) {
+    const wProps = inferredWeapon ? getWeaponProperties(inferredWeapon) : getWeaponProperties(baseObj);
+    const dmgVal = baseObj.dmg || wProps?.dmg || '';
+    if (dmgVal) stats.push({ label: 'Damage', value: dmgVal });
+    const propTags = [];
+    if (wProps?.rangeType === 'ranged') propTags.push('Ranged');
+    else if (wProps?.rangeType === 'melee') propTags.push('Melee');
+    if (wProps?.twoHanded || baseObj.twoHanded) propTags.push('Two-Handed');
+    if (wProps?.versatile || baseObj.versatile) propTags.push('Versatile');
+    if (wProps?.ability === 'finesse' || baseObj.ability === 'finesse') propTags.push('Finesse');
+    if (wProps?.light || baseObj.light) propTags.push('Light');
+    if (propTags.length > 0) stats.push({ label: 'Properties', value: propTags.join(', ') });
+    if (baseObj.mastery) stats.push({ label: '5.5e Mastery', value: baseObj.mastery });
+  }
+
+  if (typeof baseObj.baseAc === 'number' && baseObj.baseAc > 0) {
+    const dexLabel = typeof baseObj.dexCap === 'number'
+      ? (baseObj.dexCap === 0 ? ' (no DEX)' : baseObj.dexCap >= 10 ? ' + DEX' : ` + DEX (max +${baseObj.dexCap})`)
+      : '';
+    stats.push({ label: 'Armor Class', value: `AC ${baseObj.baseAc + magicBonus}${dexLabel}` });
+  } else if (typeof baseObj.acBonus === 'number' && baseObj.acBonus > 0) {
+    stats.push({ label: 'AC Bonus', value: `+${baseObj.acBonus + magicBonus}` });
+  } else if (category === 'Shield') {
+    stats.push({ label: 'AC Bonus', value: `+${2 + magicBonus}` });
+  }
+
+  const effectText = baseObj.effect || (
+    category === 'Consumable'
+      ? (/heal|potion|vial|elixir|salve|poultice/.test(lowName) ? 'Restores HP when consumed (check Gear tab to use).' : 'Single-use consumable item.')
+      : ''
+  );
+  if (effectText) stats.push({ label: 'Effect', value: effectText });
+
+  if (typeof baseObj.weightKg === 'number' && baseObj.weightKg > 0) {
+    stats.push({ label: 'Weight', value: `${baseObj.weightKg} kg` });
+  }
+  if (typeof baseObj.cost === 'number' && baseObj.cost > 0) {
+    stats.push({ label: 'Value', value: `${baseObj.cost} gp` });
+  }
+
+  const summary =
+    (invMatch?.desc && invMatch.desc !== 'Claimed from defeated foes after battle.' ? invMatch.desc : '') ||
+    baseObj.description ||
+    (effectText ? `${rawName} — ${effectText}` : '') ||
+    (partialCat ? `Matched to ${partialCat.name}. Added to your pack from the fallen.` : `A ${category.toLowerCase()} piece claimed from defeated foes and added to your pack.`);
+
+  const details = [];
+  if (partialCat && partialCat.name.toLowerCase() !== lowName) {
+    details.push(`Uses base profile from ${partialCat.name}.`);
+  }
+  if (magicBonus > 0) {
+    details.push(`Enchanted (+${magicBonus}) craftsmanship.`);
+  }
+  if (category === 'Weapon' && !baseObj.mastery) {
+    details.push('Check the Gear tab to equip this weapon into your active loadout.');
+  } else {
+    details.push('Added automatically to your inventory — view or manage it anytime in the Gear tab.');
+  }
+
+  return {
+    badge: `Loot • ${category}`,
+    title: rawName,
+    accent: magicBonus > 0 ? 'text-cyan-300' : category === 'Weapon' ? 'text-amber-300' : category === 'Consumable' ? 'text-emerald-300' : 'text-amber-200',
+    summary,
+    stats,
+    details
+  };
+};
+
 const CLASS_STARTER_PACKS = {
   fighter: { label: 'Fighter Kit', ids: ['longsword', 'chain', 'shield', 'potion', 'pack'] },
   rogue: { label: 'Rogue Kit', ids: ['rapier', 'dagger', 'leather', 'potion', 'pack'] },
@@ -11552,13 +11682,23 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             <div className="p-3 rounded-2xl bg-slate-950/90 border border-stone-800 space-y-1.5 text-left">
               <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90 text-center">Items &amp; Loot Claimed</div>
               {Array.isArray(victoryModal.loot) && victoryModal.loot.length > 0 ? (
-                <div className="flex flex-wrap justify-center gap-1.5">
-                  {victoryModal.loot.map((item, idx) => (
-                    <span key={idx} className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 text-[11px] font-semibold text-amber-100">
-                      {item}
-                    </span>
-                  ))}
-                </div>
+                <>
+                  <div className="text-[10px] text-slate-400 text-center">Tap any item to inspect its stats</div>
+                  <div className="flex flex-wrap justify-center gap-1.5">
+                    {victoryModal.loot.map((item, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        data-testid={`victory-loot-item-${idx}`}
+                        onClick={() => setSheetInspector(buildLootInspectorPayload(item, char?.inventory || []))}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 active:scale-[0.98] border border-amber-500/40 hover:border-amber-300/70 text-[11px] font-semibold text-amber-100 transition cursor-pointer"
+                      >
+                        <span>{typeof item === 'object' ? (item.name || 'Mystery Loot') : item}</span>
+                        <span className="text-amber-300/80 text-xs leading-none" aria-hidden="true">›</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
               ) : (
                 <div className="text-[11px] text-slate-500 italic text-center">No items found</div>
               )}
@@ -11616,7 +11756,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       {sheetInspector && (
         <div
           data-testid="sheet-inspector-modal"
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setSheetInspector(null)}
         >
           <div
