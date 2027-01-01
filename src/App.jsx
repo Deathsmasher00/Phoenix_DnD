@@ -5139,7 +5139,7 @@ export default function App() {
   const [audioCtxRef, setAudioCtxRef] = useState(null);
   const [initName, setInitName] = useState('');
   const [initRoll, setInitRoll] = useState('');
-  const [spellSlots, setSpellSlots] = useState({ 1: { used: 0, max: 4 }, 2: { used: 0, max: 3 }, 3: { used: 0, max: 2 } });
+  const [spellSlots, setSpellSlots] = useState(() => getSpellSlotsForLevel(campaign?.character?.charClass, campaign?.character?.level));
   const [deathSaves, setDeathSaves] = useState({ success: 0, fail: 0 });
   const [conditions, setConditions] = useState([]);
   const [readTheme, setReadTheme] = useState('dark');
@@ -5898,6 +5898,8 @@ export default function App() {
       setRoster(prev => [rosterEntry, ...prev]);
     }
     setCampaign(newCamp);
+    setSpellSlots(getSpellSlotsForLevel(newCamp.character.charClass, newCamp.character.level));
+    setVictoryModal(null);
     setSelectedFeats(builder.selectedFeats || []);
     setScreen('game');
     setActiveTab('story');
@@ -6203,6 +6205,8 @@ export default function App() {
     const targetMsg = msgs[idx];
     const snap = targetMsg?.snapshot || null;
     setConfirmRewindMsgId(null);
+    setVictoryModal(null);
+    setShowLevelUpModal(false);
 
     if (snap) {
       setCampaign(prev => ({
@@ -6656,7 +6660,10 @@ export default function App() {
     // Build optional Chapter Victory closing passage and play turns sequentially in initiative order
     let victoryEntry = null;
     let pendingVictoryModal = null;
+    let preVictorySnap = null;
     if (result.battleEnded && result.victory) {
+      // Snapshot BEFORE victory payout mutates XP, gold, or inventory so Rewind rolls back cleanly (zero dupes!)
+      preVictorySnap = buildTurnSnapshot(campaign);
       const defeatedFoes = (result.mapTokens || []).filter(t => t.type === 'enemy');
       const rewards = computeEncounterRewards(defeatedFoes);
       const pBonus = summarizePrestigeBonuses(prestige, char);
@@ -6744,7 +6751,7 @@ export default function App() {
     }
 
     // Send ONLY semantic outcomes (zero dice, d20s, modifiers, or AC numbers) to AI DM
-    await sendStoryMessage(result.dmPrompt);
+    await sendStoryMessage(result.dmPrompt, preVictorySnap ? { preTurnSnapOverride: preVictorySnap } : undefined);
   };
 
   // ============================================================
@@ -6834,7 +6841,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
   };
 
   const sendStoryMessage = async (overrideText, options = {}) => {
-    const { baseMessagesOverride = null, rawUserMessage = false } = options || {};
+    const { baseMessagesOverride = null, rawUserMessage = false, preTurnSnapOverride = null } = options || {};
     const rawText = (overrideText ?? inputText).trim();
     if (!rawText || isSending) return;
     autoMoveHeroFromText(rawText);
@@ -6847,7 +6854,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           ? `[Story] ${rawText}`
           : rawText;
     const text = (rawUserMessage || rawText.startsWith('[Dice Roll')) ? rawText : `${speakerPrefix}${modeFormatted}`;
-    const preTurnSnap = buildTurnSnapshot(campaign);
+    const preTurnSnap = preTurnSnapOverride || buildTurnSnapshot(campaign);
     const userMsg = { id: `u-${Date.now()}`, role: 'user', text, snapshot: preTurnSnap };
     const baseMsgs = Array.isArray(baseMessagesOverride) ? baseMessagesOverride : (campaign.messages || []);
     const updatedMsgs = pruneMessageSnapshots([...baseMsgs, userMsg]);
@@ -6941,7 +6948,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         ...prev,
         messages: pruneMessageSnapshots([
           ...prev.messages,
-          { id: `a-${Date.now()}`, role: 'assistant', text: reply, snapshot: buildTurnSnapshot(prev) }
+          { id: `a-${Date.now()}`, role: 'assistant', text: reply, snapshot: preTurnSnapOverride || buildTurnSnapshot(prev) }
         ]),
         updatedAt: new Date().toISOString()
       }));
@@ -7247,7 +7254,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
       setCampaign(prev => ({
         ...prev,
-        messages: [{ id: `a-${Date.now()}`, role: 'assistant', text: reply }],
+        messages: [{ id: `a-${Date.now()}`, role: 'assistant', text: reply, snapshot: buildTurnSnapshot(prev) }],
         updatedAt: new Date().toISOString()
       }));
       speakText(reply);
@@ -8959,14 +8966,24 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     </div>
 
                     {/* XP Bar */}
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[10px] text-slate-400">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
                         <span>XP: {char.xp || 0} / {nextLevelXp}</span>
                         <span>{xpPct}% to Level {curLevel + 1}</span>
                       </div>
                       <div className="w-full h-1.5 rounded-full bg-slate-950 overflow-hidden">
                         <div className="h-full bg-amber-400 transition-all" style={{ width: `${xpPct}%` }} />
                       </div>
+                      {curLevel < 20 && (char.xp || 0) >= nextLevelXp && (
+                        <button
+                          type="button"
+                          data-testid="sheet-level-up-btn"
+                          onClick={openLevelUpScreen}
+                          className="w-full py-1.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-orange-500 text-[#1a1109] font-black text-xs shadow-[0_0_18px_rgba(245,158,11,0.45)] hover:brightness-105 transition cursor-pointer"
+                        >
+                          ✦ Level Up to Level {curLevel + 1}! ✦
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -9238,7 +9255,13 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                           Wild Shape: {Math.max(0, getMaxWildShapeUses(char) - (combatResources.wildShapeUsed || 0))}/{getMaxWildShapeUses(char)}
                         </button>
                       )}
-                      {Object.entries(spellSlots).map(([lvl, s]) => (
+                      {(() => {
+                        const clsLevels = getClassLevelsMap(char);
+                        const hasCasterLevel = Object.entries(clsLevels).some(([cName, cLvl]) => Object.keys(getSpellSlotsForLevel(cName, cLvl)).length > 0);
+                        const canShowSlots = hasCasterLevel || (Array.isArray(char?.spells) && char.spells.length > 0);
+                        if (!canShowSlots) return [];
+                        return Object.entries(spellSlots || {}).filter(([, s]) => (s?.max || 0) > 0);
+                      })().map(([lvl, s]) => (
                         <button
                           key={lvl}
                           type="button"
