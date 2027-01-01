@@ -3596,6 +3596,84 @@ const PRESTIGE_KEY = 'phoenix_dnd_prestige_v1';
 const CUSTOM_BOOKS_KEY = 'phoenix_dnd_custom_books_v1';
 const ROSTER_KEY = 'phoenix_dnd_roster_v1';
 const SETTINGS_KEY = 'phoenix_dnd_settings_v1';
+const LAST_CHAR_TEMPLATE_KEY = 'phoenix_dnd_last_char_template_v1';
+
+const DEFAULT_BUILDER_STATE = {
+  name: '',
+  worldId: 'lotr',
+  selectedBook: 'The Fellowship of the Ring',
+  customBookTitle: '',
+  ancestry: 'Human',
+  charClass: 'Fighter',
+  fightingStyle: '',
+  background: 'Outlander',
+  alignment: 'Neutral Good',
+  appearance: '',
+  hairColor: 'Dark Brown',
+  hairStyle: 'Short & Neat',
+  eyeColor: 'Hazel',
+  height: '5\'9"',
+  weight: 'Athletic (165 lb)',
+  backstory: '',
+  hiddenOrigin: 'Story Traveler',
+  stats: { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 },
+  bonusPlus2: 'str',
+  bonusPlus1: 'con',
+  starterItemIds: ['longsword', 'leather', 'potion', 'pack'],
+  selectedFeats: [],
+  cantrips: [],
+  spells: [],
+  divineOrder: '',
+  primalOrder: '',
+  rogueExpertise: [],
+  invocation: ''
+};
+
+const loadLastCharTemplate = (fallbackChar = null) => {
+  try {
+    const raw = localStorage.getItem(LAST_CHAR_TEMPLATE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          ...DEFAULT_BUILDER_STATE,
+          ...parsed,
+          stats: { ...DEFAULT_BUILDER_STATE.stats, ...(parsed.stats || {}) },
+          starterItemIds: Array.isArray(parsed.starterItemIds) ? [...parsed.starterItemIds] : [...DEFAULT_BUILDER_STATE.starterItemIds],
+          selectedFeats: Array.isArray(parsed.selectedFeats) ? [...parsed.selectedFeats] : [],
+          cantrips: Array.isArray(parsed.cantrips) ? [...parsed.cantrips] : [],
+          spells: Array.isArray(parsed.spells) ? [...parsed.spells] : [],
+          rogueExpertise: Array.isArray(parsed.rogueExpertise) ? [...parsed.rogueExpertise] : []
+        };
+      }
+    }
+  } catch {}
+  if (fallbackChar && typeof fallbackChar === 'object') {
+    return {
+      ...DEFAULT_BUILDER_STATE,
+      name: fallbackChar.name || '',
+      ancestry: fallbackChar.ancestry || DEFAULT_BUILDER_STATE.ancestry,
+      charClass: fallbackChar.charClass || DEFAULT_BUILDER_STATE.charClass,
+      fightingStyle: fallbackChar.fightingStyle || '',
+      background: fallbackChar.background || DEFAULT_BUILDER_STATE.background,
+      alignment: fallbackChar.alignment || DEFAULT_BUILDER_STATE.alignment,
+      backstory: fallbackChar.backstory || '',
+      stats: { ...DEFAULT_BUILDER_STATE.stats, ...(fallbackChar.stats || {}) },
+      selectedFeats: Array.isArray(fallbackChar.feats) ? [...fallbackChar.feats] : [],
+      cantrips: Array.isArray(fallbackChar.cantrips) ? [...fallbackChar.cantrips] : [],
+      spells: Array.isArray(fallbackChar.spells) ? [...fallbackChar.spells] : []
+    };
+  }
+  return { ...DEFAULT_BUILDER_STATE, stats: { ...DEFAULT_BUILDER_STATE.stats } };
+};
+
+const saveLastCharTemplate = (builderState) => {
+  try {
+    if (builderState && typeof builderState === 'object') {
+      localStorage.setItem(LAST_CHAR_TEMPLATE_KEY, JSON.stringify(builderState));
+    }
+  } catch {}
+};
 
 const DEFAULT_PRESTIGE = {
   points: 0,
@@ -4979,35 +5057,8 @@ export default function App() {
   // 5e Point Buy Constants & Character Builder State
   const POINT_BUY_COST = { 8: 0, 9: 1, 10: 2, 11: 3, 12: 4, 13: 5, 14: 7, 15: 9 };
   const MAX_POINT_BUY = 27;
-  const [builder, setBuilder] = useState({
-    name: '',
-    worldId: 'lotr',
-    selectedBook: WORLD_PACKS.lotr.books[1],
-    customBookTitle: '',
-    ancestry: 'Human',
-    charClass: 'Fighter',
-    background: 'Outlander',
-    alignment: 'Neutral Good',
-    appearance: '',
-    hairColor: 'Dark Brown',
-    hairStyle: 'Short & Neat',
-    eyeColor: 'Hazel',
-    height: '5\'9"',
-    weight: 'Athletic (165 lb)',
-    backstory: '',
-    hiddenOrigin: 'Story Traveler',
-    stats: { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 },
-    bonusPlus2: 'str',
-    bonusPlus1: 'con',
-    starterItemIds: ['longsword', 'leather', 'potion', 'pack'],
-    selectedFeats: [],
-    cantrips: [],
-    spells: [],
-    divineOrder: '',
-    primalOrder: '',
-    rogueExpertise: [],
-    invocation: ''
-  });
+  const [builder, setBuilder] = useState(() => loadLastCharTemplate(campaign?.character));
+  const [lockedHeroName, setLockedHeroName] = useState(() => String(loadLastCharTemplate(campaign?.character).name || '').trim());
   const [showPrepareSpellsModal, setShowPrepareSpellsModal] = useState(false);
   const [rewardPopup, setRewardPopup] = useState(null);
   const [selectedRewardItem, setSelectedRewardItem] = useState(null);
@@ -5556,6 +5607,10 @@ export default function App() {
 
   const handleCreateCharacter = (e) => {
     e.preventDefault();
+    const finalHeroName = (lockedHeroName || builder.name || '').trim();
+    const syncedBuilder = { ...builder, name: finalHeroName };
+    saveLastCharTemplate(syncedBuilder);
+    if (finalHeroName) setLockedHeroName(finalHeroName);
     const pack = WORLD_PACKS[builder.worldId] || WORLD_PACKS.lotr;
     const title = builder.worldId === 'custom' && builder.customBookTitle.trim()
       ? builder.customBookTitle.trim()
@@ -5615,7 +5670,7 @@ export default function App() {
       travel: { rations: 5, water: 5, exhaustion: 0 },
       character: {
         rosterId: reusingHeroId || `hero-${Date.now()}`,
-        name: builder.name.trim() || 'Aria Ashford',
+        name: (lockedHeroName || builder.name || '').trim() || 'Aria Ashford',
         ancestry: builder.ancestry,
         charClass: builder.charClass,
         subclass: null,
@@ -6238,7 +6293,13 @@ export default function App() {
     setShowPrestigeModal(false);
     setBookRewardBanner(null);
     showToast(reward > 0 ? `Ascended! Earned +${reward} Phoenix Points.` : 'Prestige confirmed! Launching your next book.');
-    if (openBuilder) setScreen('builder');
+    if (openBuilder) {
+      const nextTpl = loadLastCharTemplate(campaign?.character);
+      saveLastCharTemplate(builder);
+      setBuilder(nextTpl);
+      setLockedHeroName(String(nextTpl.name || '').trim());
+      setScreen('builder');
+    }
   };
 
   const sendRollToStory = (roll) => {
@@ -7081,67 +7142,250 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
   // ============================================================
 
   if (screen === 'title') {
+    const pRank = getPrestigeRankInfo(prestige.runsCompleted);
+    const showPrestigePill = (prestige.runsCompleted || 0) > 0 || (prestige.points || 0) > 0;
+    const embers = [
+      { left: '12%', delay: '0s', dur: '7s', size: 3 },
+      { left: '24%', delay: '1.8s', dur: '8.5s', size: 2 },
+      { left: '38%', delay: '3.2s', dur: '6.8s', size: 3 },
+      { left: '52%', delay: '0.7s', dur: '9s', size: 2 },
+      { left: '66%', delay: '2.5s', dur: '7.4s', size: 3 },
+      { left: '78%', delay: '4.1s', dur: '8.2s', size: 2 },
+      { left: '88%', delay: '1.1s', dur: '6.5s', size: 3 }
+    ];
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-6 relative overflow-hidden">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(245,158,11,0.22),_transparent_58%)] pointer-events-none" />
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_bottom,_rgba(239,68,68,0.12),_transparent_50%)] pointer-events-none" />
-        <div className="relative z-10 w-full max-w-md text-center space-y-6">
-          <div className="inline-flex items-center justify-center w-28 h-28 rounded-full bg-gradient-to-br from-amber-500/20 via-orange-600/20 to-red-700/20 border border-amber-500/40 shadow-2xl shadow-amber-500/25">
-            <svg viewBox="0 0 120 120" className="w-24 h-24 drop-shadow-[0_0_16px_rgba(245,158,11,0.65)]" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Rising Phoenix Emblem">
+      <div className="min-h-screen bg-[#120c08] text-amber-50 flex flex-col items-center justify-center px-5 py-8 relative overflow-hidden">
+        <style>{`
+          @keyframes phoenixGlow {
+            0%, 100% { transform: scale(1); opacity: 0.92; filter: drop-shadow(0 0 18px rgba(245, 158, 11, 0.48)); }
+            50% { transform: scale(1.03); opacity: 1; filter: drop-shadow(0 0 30px rgba(251, 191, 36, 0.72)); }
+          }
+          @keyframes emberRise {
+            0% { transform: translateY(0) translateX(0); opacity: 0; }
+            18% { opacity: 0.75; }
+            80% { opacity: 0.35; }
+            100% { transform: translateY(-190px) translateX(12px); opacity: 0; }
+          }
+          .phoenix-emblem-anim { animation: phoenixGlow 4.6s ease-in-out infinite; transform-origin: center; }
+          .phoenix-ember { animation: emberRise linear infinite; }
+          @media (prefers-reduced-motion: reduce) {
+            .phoenix-emblem-anim, .phoenix-ember { animation: none !important; }
+          }
+        `}</style>
+
+        {/* Atmospheric Midnight-Espresso & Ember Backdrop */}
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_18%,_rgba(245,158,11,0.24),_rgba(124,45,18,0.12)_38%,_transparent_70%)] pointer-events-none" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_92%,_rgba(153,27,27,0.22),_transparent_52%)] pointer-events-none" />
+        <div className="absolute inset-0 bg-[linear-gradient(180deg,_rgba(18,12,8,0.2)_0%,_rgba(10,7,5,0.75)_100%)] pointer-events-none" />
+
+        {/* Subtle Rising Ember Motes */}
+        <div className="absolute inset-0 pointer-events-none overflow-hidden">
+          {embers.map((e, i) => (
+            <span
+              key={i}
+              className="phoenix-ember absolute bottom-6 rounded-full bg-amber-300/80"
+              style={{
+                left: e.left,
+                width: e.size,
+                height: e.size,
+                animationDelay: e.delay,
+                animationDuration: e.dur,
+                boxShadow: '0 0 8px rgba(251,191,36,0.7)'
+              }}
+            />
+          ))}
+        </div>
+
+        <div className="relative z-10 w-full max-w-sm text-center space-y-5">
+          {/* Sculpted Layered Inline SVG Phoenix Emblem */}
+          <div className="relative mx-auto w-52 h-44 flex items-center justify-center">
+            <div className="absolute w-44 h-44 rounded-full bg-[radial-gradient(circle,_rgba(251,191,36,0.26)_0%,_rgba(234,88,12,0.12)_42%,_transparent_72%)] pointer-events-none" />
+            <svg
+              viewBox="0 0 240 200"
+              className="w-full h-full phoenix-emblem-anim"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-label="Rising Phoenix Emblem"
+            >
               <defs>
-                <linearGradient id="phoenixFire" x1="60" y1="10" x2="60" y2="110" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#fef08a" />
-                  <stop offset="40%" stopColor="#f59e0b" />
-                  <stop offset="78%" stopColor="#ea580c" />
-                  <stop offset="100%" stopColor="#dc2626" />
+                <radialGradient id="phxCore" cx="50%" cy="46%" r="50%">
+                  <stop offset="0%" stopColor="#fff8d6" />
+                  <stop offset="45%" stopColor="#fbbf24" />
+                  <stop offset="100%" stopColor="#ea580c" stopOpacity="0" />
+                </radialGradient>
+                <linearGradient id="phxWingOuter" x1="120" y1="22" x2="120" y2="145" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#fde68a" />
+                  <stop offset="32%" stopColor="#f59e0b" />
+                  <stop offset="72%" stopColor="#ea580c" />
+                  <stop offset="100%" stopColor="#991b1b" />
+                </linearGradient>
+                <linearGradient id="phxWingInner" x1="120" y1="30" x2="120" y2="126" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#fff8d6" />
+                  <stop offset="48%" stopColor="#fbbf24" />
+                  <stop offset="100%" stopColor="#c2410c" />
+                </linearGradient>
+                <linearGradient id="phxBody" x1="120" y1="18" x2="120" y2="188" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#fff3c4" />
+                  <stop offset="35%" stopColor="#f59e0b" />
+                  <stop offset="74%" stopColor="#ea580c" />
+                  <stop offset="100%" stopColor="#7f1d1d" />
+                </linearGradient>
+                <linearGradient id="phxTail" x1="120" y1="112" x2="120" y2="196" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#fbbf24" />
+                  <stop offset="55%" stopColor="#ea580c" />
+                  <stop offset="100%" stopColor="#7f1d1d" stopOpacity="0.92" />
                 </linearGradient>
               </defs>
-              {/* Outer Wings */}
-              <path d="M60 56C44 40 24 30 12 36C20 48 28 58 40 62C26 60 16 66 12 74C24 76 38 74 48 66L60 72L72 66C82 74 96 76 108 74C104 66 94 60 80 62C92 58 100 48 108 36C96 30 76 40 60 56Z" fill="url(#phoenixFire)" />
-              {/* Inner Wing Feathers */}
-              <path d="M60 44C49 32 36 22 26 24C34 36 42 46 52 50L60 58L68 50C78 46 86 36 94 24C84 22 71 32 60 44Z" fill="#fde047" opacity="0.85" />
-              {/* Body & Rising Head */}
-              <path d="M60 16C54 22 52 30 56 38C50 48 52 66 60 86C68 66 70 48 64 38C68 30 66 22 60 16Z" fill="url(#phoenixFire)" />
-              {/* Crest */}
-              <path d="M60 10L56 19L60 16L64 19L60 10Z" fill="#fef08a" />
-              {/* Tail Plumes */}
-              <path d="M60 78C56 90 48 98 40 106C50 102 56 96 60 88C64 96 70 102 80 106C72 98 64 90 60 78Z" fill="url(#phoenixFire)" />
-              <path d="M60 82L57 109L60 104L63 109L60 82Z" fill="#fde047" opacity="0.9" />
+
+              {/* Soft Radiant Halo Behind Chest */}
+              <circle cx="120" cy="88" r="56" fill="url(#phxCore)" opacity="0.4" />
+
+              {/* Flowing Ribbon Tail Plumes */}
+              <path
+                d="M114 114 C104 136 86 156 68 176 C84 166 100 150 112 132 C108 152 102 170 92 186 C106 172 115 154 120 134 C125 154 134 172 148 186 C138 170 132 152 128 132 C140 150 156 166 172 176 C154 156 136 136 126 114 Z"
+                fill="url(#phxTail)"
+              />
+              <path
+                d="M120 118 C115 144 112 168 120 194 C128 168 125 144 120 118 Z"
+                fill="#fde68a"
+                opacity="0.9"
+              />
+
+              {/* Left Sweeping Primary Wing */}
+              <path
+                d="M116 96 C92 78 58 46 18 32 C28 50 40 62 56 68 C36 64 20 62 10 66 C26 78 44 82 64 82 C44 86 28 92 20 100 C38 104 58 100 76 92 C60 104 46 114 38 124 C60 120 82 110 102 96 Z"
+                fill="url(#phxWingOuter)"
+              />
+              {/* Right Sweeping Primary Wing */}
+              <path
+                d="M124 96 C148 78 182 46 222 32 C212 50 200 62 184 68 C204 64 220 62 230 66 C214 78 196 82 176 82 C196 86 212 92 220 100 C202 104 182 100 164 92 C180 104 194 114 202 124 C180 120 158 110 138 96 Z"
+                fill="url(#phxWingOuter)"
+              />
+
+              {/* Left Inner Layered Feathers */}
+              <path
+                d="M116 86 C94 68 68 48 40 44 C52 58 66 68 82 72 C64 74 52 78 44 84 C62 88 80 86 98 80 C84 92 72 102 64 110 C84 106 100 98 114 90 Z"
+                fill="url(#phxWingInner)"
+                opacity="0.92"
+              />
+              {/* Right Inner Layered Feathers */}
+              <path
+                d="M124 86 C146 68 172 48 200 44 C188 58 174 68 158 72 C176 74 188 78 196 84 C178 88 160 86 142 80 C156 92 168 102 176 110 C156 106 140 98 126 90 Z"
+                fill="url(#phxWingInner)"
+                opacity="0.92"
+              />
+
+              {/* Sculpted Secondary Upper Wing Tips */}
+              <path
+                d="M116 74 C98 54 78 36 58 26 C70 42 82 56 98 66 Z"
+                fill="#fff3c4"
+                opacity="0.88"
+              />
+              <path
+                d="M124 74 C142 54 162 36 182 26 C170 42 158 56 142 66 Z"
+                fill="#fff3c4"
+                opacity="0.88"
+              />
+
+              {/* Graceful Body, Neck & Proud Head */}
+              <path
+                d="M120 32 C113 38 110 46 112 56 C106 68 104 86 111 106 C114 115 117 122 120 128 C123 122 126 115 129 106 C136 86 134 68 128 56 C130 46 127 38 120 32 Z"
+                fill="url(#phxBody)"
+              />
+              {/* Glowing Golden Chest Heart */}
+              <path
+                d="M120 66 C113 76 113 92 120 106 C127 92 127 76 120 66 Z"
+                fill="#fff8d6"
+                opacity="0.85"
+              />
+              {/* Tri-Point Flame Crest */}
+              <path d="M120 12 L115 29 L120 23 L125 29 Z" fill="#fff8d6" />
+              <path d="M110 20 L114 34 L107 30 Z" fill="#fbbf24" />
+              <path d="M130 20 L126 34 L133 30 Z" fill="#fbbf24" />
+              {/* Subtle Beak & Bright Eye */}
+              <path d="M120 34 L125 39 L120 42 L115 39 Z" fill="#fde68a" />
+              <circle cx="117.5" cy="37.5" r="1.2" fill="#451a03" />
+              <circle cx="122.5" cy="37.5" r="1.2" fill="#451a03" />
+
+              {/* Crisp Spark Highlights */}
+              <circle cx="48" cy="24" r="1.6" fill="#fef08a" opacity="0.8" />
+              <circle cx="192" cy="24" r="1.6" fill="#fef08a" opacity="0.8" />
+              <circle cx="120" cy="8" r="1.8" fill="#fff8d6" opacity="0.9" />
             </svg>
           </div>
+
+          {/* Serif Metallic Gold Title & Ornamental Divider */}
           <div className="space-y-2">
-            <h1 className="text-4xl font-black tracking-tight text-amber-400">Phoenix D&amp;D</h1>
-            <p className="text-sm text-slate-400">
-              AI Dungeon Master • Canonical Books • Roguelike Prestige
+            <h1
+              className="text-4xl sm:text-5xl font-black tracking-tight bg-gradient-to-b from-[#fff5cc] via-[#fbbf24] to-[#c2410c] bg-clip-text text-transparent drop-shadow-[0_2px_12px_rgba(245,158,11,0.3)]"
+              style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+            >
+              Phoenix D&amp;D
+            </h1>
+            <div className="flex items-center justify-center gap-3 text-amber-400/70">
+              <span className="h-px w-12 bg-gradient-to-r from-transparent to-amber-500/60" />
+              <span className="text-xs leading-none">✦</span>
+              <span className="h-px w-12 bg-gradient-to-l from-transparent to-amber-500/60" />
+            </div>
+            <p className="text-xs sm:text-sm text-amber-100/65 tracking-wide">
+              Storybook AI Dungeon Master • Canonical Worlds
             </p>
-          </div>
-          <div className="space-y-3 pt-4">
-            <button
-              onClick={handleStartNewAdventure}
-              className="w-full py-3.5 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-base shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 transition"
-            >
-              <Sword className="w-5 h-5" /> Start New Adventure
-            </button>
-            <button
-              onClick={() => setScreen('builder')}
-              className="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 font-bold text-sm flex items-center justify-center gap-2 transition"
-            >
-              <UserPlus className="w-4 h-4" /> Create New Character
-            </button>
-            {roster.length > 0 && (
-              <button
-                onClick={() => { setPendingStoryForRoster(false); setShowRosterModal(true); }}
-                className="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold text-sm flex items-center justify-center gap-2 transition"
-              >
-                <Users className="w-4 h-4 text-amber-400" /> Hero Roster ({roster.length} Saved)
-              </button>
+            {showPrestigePill && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => { setScreen('game'); setActiveTab('sheet'); setSheetSubTab('prestige'); }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/12 border border-amber-400/35 hover:border-amber-300/60 text-[11px] font-bold text-amber-200 transition"
+                >
+                  <Sparkles className="w-3 h-3 text-amber-400" />
+                  {pRank.title} ({pRank.badge}) • {prestige.points || 0} PP
+                </button>
+              </div>
             )}
+          </div>
+
+          {/* Clean Balanced Action Hierarchy */}
+          <div className="space-y-2.5 pt-2">
             <button
+              type="button"
               onClick={() => setScreen('game')}
-              className="w-full py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold text-base flex items-center justify-center gap-2 transition"
+              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-orange-500 hover:brightness-105 text-[#1a1109] font-black text-base shadow-[0_6px_26px_rgba(245,158,11,0.32)] flex items-center justify-center gap-2 transition cursor-pointer"
             >
-              <BookOpen className="w-5 h-5 text-amber-400" /> Continue: {char.name} (Lv.{char.level})
+              <BookOpen className="w-5 h-5" /> Continue: {char.name} (Lv.{char.level})
             </button>
+            <button
+              type="button"
+              onClick={handleStartNewAdventure}
+              className="w-full py-3 rounded-2xl bg-stone-900/75 hover:bg-stone-800/85 border border-amber-500/35 text-amber-200 font-bold text-sm backdrop-blur-sm flex items-center justify-center gap-2 transition cursor-pointer"
+            >
+              <Sword className="w-4 h-4 text-amber-400" /> Start New Adventure
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setScreen('builder')}
+                className="py-2.5 rounded-2xl bg-stone-950/70 hover:bg-stone-900/90 border border-stone-700/80 text-stone-200 font-semibold text-xs backdrop-blur-sm flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5 text-amber-400" /> New Character
+              </button>
+              {roster.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => { setPendingStoryForRoster(false); setShowRosterModal(true); }}
+                  className="py-2.5 rounded-2xl bg-stone-950/70 hover:bg-stone-900/90 border border-stone-700/80 text-stone-200 font-semibold text-xs backdrop-blur-sm flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <Users className="w-3.5 h-3.5 text-amber-400" /> Roster ({roster.length})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => { setScreen('game'); setActiveTab('settings'); }}
+                  className="py-2.5 rounded-2xl bg-stone-950/70 hover:bg-stone-900/90 border border-stone-700/80 text-stone-200 font-semibold text-xs backdrop-blur-sm flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <Settings className="w-3.5 h-3.5 text-amber-400" /> Settings
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -7242,14 +7486,29 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 p-4 pb-20">
         <div className="max-w-lg mx-auto space-y-5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h1 className="text-2xl font-black text-amber-400">Character Builder</h1>
-            <button
-              onClick={() => setScreen('title')}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 text-xs text-slate-300"
-            >
-              Back
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  try { localStorage.removeItem(LAST_CHAR_TEMPLATE_KEY); } catch {}
+                  setBuilder({ ...DEFAULT_BUILDER_STATE, stats: { ...DEFAULT_BUILDER_STATE.stats }, selectedBook: WORLD_PACKS.lotr.books[1] });
+                  setLockedHeroName('');
+                  showToast('Character builder reset to defaults.');
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 hover:border-amber-500/40 text-[11px] font-semibold text-slate-400 hover:text-amber-200"
+              >
+                Reset Defaults
+              </button>
+              <button
+                type="button"
+                onClick={() => setScreen('title')}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 text-xs text-slate-300"
+              >
+                Back
+              </button>
+            </div>
           </div>
 
           <form onSubmit={handleCreateCharacter} className="space-y-4">
@@ -7315,13 +7574,22 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               <label className="block text-xs font-bold uppercase tracking-wider text-amber-400">
                 2. Identity, Ancestry &amp; Class
               </label>
-              <input
-                value={builder.name}
-                disabled={Boolean(reusingHeroId)}
-                onChange={e => setBuilder(b => ({ ...b, name: e.target.value }))}
-                placeholder="Character Name (e.g., Tav, Aria Ashford)"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm disabled:opacity-60 disabled:cursor-not-allowed"
-              />
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-slate-400">Character Name</span>
+                  {Boolean(reusingHeroId || lockedHeroName) && (
+                    <span className="text-[10px] font-semibold text-amber-300/90">Locked from previous hero</span>
+                  )}
+                </div>
+                <input
+                  value={lockedHeroName || builder.name}
+                  readOnly={Boolean(reusingHeroId || lockedHeroName)}
+                  disabled={Boolean(reusingHeroId || lockedHeroName)}
+                  onChange={e => { if (!lockedHeroName && !reusingHeroId) setBuilder(b => ({ ...b, name: e.target.value })); }}
+                  placeholder="Character Name (e.g., Tav, Aria Ashford)"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm disabled:opacity-65 disabled:cursor-not-allowed"
+                />
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <span className="text-[10px] text-slate-400 block mb-1">Ancestry / Race</span>
