@@ -4327,6 +4327,21 @@ const ITEM_TEMPLATES = [
   {"name": "Crimson Dragon Scale", "category": "Treasure", "weightKg": 0.8, "valueGp": 250, "rarity": "Very Rare", "description": "Iridescent furnace-hard scale deflecting spark and steel."},
   {"name": "Dragonfire Amber", "category": "Treasure", "weightKg": 0.2, "valueGp": 180, "rarity": "Rare", "description": "Glowing orange crystal radiating faint ember heat."},
   {"name": "Cinder-Core Ember", "category": "Treasure", "weightKg": 0.2, "valueGp": 95, "rarity": "Rare", "description": "Warm pulsing coal that refuses to turn to ash."},
+  // --- LEGENDARY RELICS (Tier 4 / Boss Hoards) ---
+  {"name": "Arkenstone", "category": "Treasure", "world": "lotr", "weightKg": 0.3, "valueGp": 5000, "rarity": "Legendary", "description": "Heart of the Mountain — a great white jewel glowing with inner starlight."},
+  {"name": "Mithril Coat", "category": "Armor", "world": "lotr", "weightKg": 2.0, "valueGp": 4500, "rarity": "Legendary", "acBonus": 4, "magicBonus": 3, "rarityTag": "Legendary", "description": "Feather-light Dwarven mail forged from true-silver that turns aside mortal spears."},
+  {"name": "Glamdring", "category": "Weapon", "world": "lotr", "weightKg": 1.4, "valueGp": 3800, "rarity": "Legendary", "dmg": "1d10+3 slashing", "ability": "str", "rangeType": "melee", "magicBonus": 3, "description": "Foe-hammer of Gondolin; blazes pale blue when goblins or orcs draw near."},
+  {"name": "Orcrist", "category": "Weapon", "world": "lotr", "weightKg": 1.4, "valueGp": 3600, "rarity": "Legendary", "dmg": "1d10+3 slashing", "ability": "str", "rangeType": "melee", "magicBonus": 3, "description": "Goblin-cleaver — an ancient Elven blade feared in every cavern beneath the mountains."},
+  {"name": "Sting", "category": "Weapon", "world": "lotr", "weightKg": 0.7, "valueGp": 2800, "rarity": "Legendary", "dmg": "1d6+3 piercing", "ability": "dex", "rangeType": "melee", "finesse": true, "magicBonus": 2, "description": "Keen Elven shortsword that warns its bearer with cold blue radiance."},
+  {"name": "Elder Wand", "category": "Weapon", "world": "hp", "weightKg": 0.2, "valueGp": 5200, "rarity": "Legendary", "dmg": "2d6+3 force", "ability": "int", "rangeType": "ranged", "magicBonus": 3, "description": "An elder-wood wand of unmatched spellcraft, whispered to conquer death itself."},
+  {"name": "Cloak of Invisibility", "category": "Armor", "world": "hp", "weightKg": 0.8, "valueGp": 4400, "rarity": "Legendary", "acBonus": 2, "magicBonus": 3, "description": "Silvery heirloom weave that bends light cleanly around its wearer."},
+  {"name": "Longclaw", "category": "Weapon", "world": "got", "weightKg": 1.8, "valueGp": 3500, "rarity": "Legendary", "dmg": "1d10+3 slashing", "ability": "str", "rangeType": "melee", "magicBonus": 3, "description": "Valyrian steel bastard sword bearing a pale wolf pommel; bites cleanly through dark frost."},
+  {"name": "Dark Sister", "category": "Weapon", "world": "got", "weightKg": 1.3, "valueGp": 3400, "rarity": "Legendary", "dmg": "1d8+3 slashing", "ability": "dex", "rangeType": "melee", "finesse": true, "magicBonus": 3, "description": "Slender Valyrian blade balanced for swift, deadly strikes."},
+  {"name": "Valyrian Greatsword", "category": "Weapon", "world": "got", "weightKg": 2.4, "valueGp": 4200, "rarity": "Legendary", "dmg": "2d6+3 slashing", "ability": "str", "rangeType": "melee", "twoHanded": true, "magicBonus": 3, "description": "Rippled dragon-forged steel capable of cleaving heavy plate and icy wraiths alike."},
+  {"name": "Sorcerer's Ember", "category": "Treasure", "world": "kk", "weightKg": 0.3, "valueGp": 3900, "rarity": "Legendary", "description": "A radiant core of pure dreamlight that pushes back the darkest Overtaker shadows."},
+  {"name": "Starlight Aegis", "category": "Armor", "world": "kk", "weightKg": 1.8, "valueGp": 3600, "rarity": "Legendary", "acBonus": 3, "magicBonus": 3, "description": "Shimmering warded shield-cloak humming with castle-born magic."},
+  {"name": "Phoenix Crown", "category": "Armor", "world": "hg", "weightKg": 0.6, "valueGp": 3700, "rarity": "Legendary", "acBonus": 2, "magicBonus": 3, "description": "Burnished golden diadem forged in defiance, bolstering courage under fire."},
+  {"name": "Mockingjay Longbow", "category": "Weapon", "world": "hg", "weightKg": 1.1, "valueGp": 3200, "rarity": "Legendary", "dmg": "1d8+3 piercing", "ability": "dex", "rangeType": "ranged", "twoHanded": true, "magicBonus": 3, "description": "Carbon-forged symbol of rebellion whose arrows fly dead true across any arena."},
 ];
 
 const ITEM_TEMPLATE_MAP = (() => {
@@ -4355,30 +4370,45 @@ const findItemTemplate = (rawName = '') => {
   return match || null;
 };
 
-const pickThematicDrops = ({ worldId = '', tier = 1, count = 1, exclude = [] } = {}) => {
-  const maxRarityByTier = tier >= 4
-    ? ['Common', 'Uncommon', 'Rare', 'Very Rare']
-    : tier === 3
-      ? ['Common', 'Uncommon', 'Rare']
-      : tier === 2
-        ? ['Common', 'Uncommon']
-        : ['Common', 'Uncommon'];
+const pickThematicDrops = ({ worldId = '', tier = 1, count = 1, exclude = [], isBoss = false } = {}) => {
+  const effTier = isBoss ? Math.max(3, Number(tier) || 1) : Math.max(1, Math.min(4, Number(tier) || 1));
+  const weightsByTier = {
+    1: [['Common', 0.82], ['Uncommon', 0.18]],
+    2: [['Common', 0.45], ['Uncommon', 0.43], ['Rare', 0.12]],
+    3: [['Common', 0.10], ['Uncommon', 0.42], ['Rare', 0.38], ['Very Rare', 0.10]],
+    4: [['Uncommon', 0.08], ['Rare', 0.40], ['Very Rare', 0.34], ['Legendary', 0.18]]
+  };
+  const rarityWeights = weightsByTier[effTier] || weightsByTier[1];
+  const allowedRarities = rarityWeights.map(([r]) => r);
   const exSet = new Set((exclude || []).map(x => String(x || '').toLowerCase()));
-  const pool = ITEM_TEMPLATES.filter(t =>
-    maxRarityByTier.includes(t.rarity) &&
+  const basePool = ITEM_TEMPLATES.filter(t =>
+    allowedRarities.includes(t.rarity) &&
     !exSet.has(t.name.toLowerCase()) &&
     (!t.world || t.world === worldId || Math.random() < 0.08)
   );
-  if (pool.length === 0) return [];
+  if (basePool.length === 0) return [];
+
+  const rollRarity = () => {
+    const r = Math.random();
+    let acc = 0;
+    for (const [rar, w] of rarityWeights) {
+      acc += w;
+      if (r <= acc) return rar;
+    }
+    return rarityWeights[rarityWeights.length - 1][0];
+  };
+
   const chosen = [];
   const used = new Set();
-  for (let i = 0; i < count && i < pool.length; i++) {
-    // Prefer world-specific items slightly more often
-    const worldPool = worldId ? pool.filter(p => p.world === worldId && !used.has(p.name)) : [];
-    const pickFrom = (worldPool.length > 0 && Math.random() < 0.45)
-      ? worldPool
-      : pool.filter(p => !used.has(p.name));
-    if (pickFrom.length === 0) break;
+  for (let i = 0; i < count; i++) {
+    const targetRarity = rollRarity();
+    let candidates = basePool.filter(p => p.rarity === targetRarity && !used.has(p.name));
+    if (candidates.length === 0) {
+      candidates = basePool.filter(p => !used.has(p.name));
+    }
+    if (candidates.length === 0) break;
+    const worldCandidates = worldId ? candidates.filter(p => p.world === worldId) : [];
+    const pickFrom = (worldCandidates.length > 0 && Math.random() < 0.55) ? worldCandidates : candidates;
     const item = pickFrom[Math.floor(Math.random() * pickFrom.length)];
     used.add(item.name);
     chosen.push(item.name);
@@ -4728,7 +4758,41 @@ const BESTIARY = [
   { name: 'Young Dragon', tier: 4, ac: 18, hp: 178, atk: '+10 (2d10+6)', dmg: '2d10+6 fire', speed: 40, row: 'front', xp: 5900, gold: [120, 260], traits: ['dragon', 'boss', 'breath_weapon'], loot: ['Crimson Dragon Scale', 'Dragonfire Amber', 'Ancient Sovereign Crown'], note: 'Breath weapon on recharge 5–6.', introVerb: 'unfolds colossal wings as heat rolls over the chamber in waves', attackVerb: 'rakes across the stone with furnace-hot claws and fangs', defeatVerb: 'crashes down in a thunderous cascade of splintered stone and embers' },
   { name: 'Lich Adept', tier: 4, ac: 17, hp: 135, atk: '+9 (3d6+5)', dmg: '3d6+5 necrotic', speed: 30, row: 'back', xp: 5200, gold: [100, 240], traits: ['undead', 'boss', 'caster'], loot: ['Phylactery Fragment', 'Spell-Bound Staff', 'Astral Scroll Case'], note: 'Undying arch-scholar wielding ruinous necromancy.', introVerb: 'floats over the ash in tattered finery, cold stars burning in hollow sockets', attackVerb: 'unleashes a spiraling lance of grave-cold sorcery', defeatVerb: 'unravels with an echoing shriek as dark runes flare and die' },
   { name: 'Ironclad Warlord', tier: 4, ac: 18, hp: 148, atk: '+9 (2d8+6)', dmg: '2d8+6 slashing', speed: 30, row: 'front', xp: 4800, gold: [90, 210], traits: ['boss', 'tactical', 'armored'], loot: ['Warlord Greatblade', 'Plumed Steel Helm', 'Campaign War-Chest'], note: 'Battle-hardened conqueror draped in blackened plate.', introVerb: 'plants a towering greaves-clad boot forward, visor gleaming dimly', attackVerb: 'drives a crushing two-handed sweep through steel and shield', defeatVerb: 'drops heavily to both knees, greatblade buried upright in the stone' },
-  { name: 'Basilisk Matriarch', tier: 4, ac: 16, hp: 126, atk: '+8 (2d8+5)', dmg: '2d8+5 piercing', speed: 25, row: 'front', xp: 4500, gold: [70, 160], traits: ['monstrosity', 'boss', 'petrifying'], loot: ['Jade Basilisk Eye', 'Venom-Etched Fang', 'Petrified Relic'], note: 'Ancient scaled queen whose stare stiffens living bone.', introVerb: 'slithers around the broken pillar, pale emerald eyes fixing on its prey', attackVerb: 'snaps forward with venom-slick jaws and crushing coils', defeatVerb: 'spasms once against the cold floor before stiffening into stone' }
+  { name: 'Basilisk Matriarch', tier: 4, ac: 16, hp: 126, atk: '+8 (2d8+5)', dmg: '2d8+5 piercing', speed: 25, row: 'front', xp: 4500, gold: [70, 160], traits: ['monstrosity', 'boss', 'petrifying'], loot: ['Jade Basilisk Eye', 'Venom-Etched Fang', 'Petrified Relic'], note: 'Ancient scaled queen whose stare stiffens living bone.', introVerb: 'slithers around the broken pillar, pale emerald eyes fixing on its prey', attackVerb: 'snaps forward with venom-slick jaws and crushing coils', defeatVerb: 'spasms once against the cold floor before stiffening into stone' },
+
+  // --- MIDDLE-EARTH NAMED BOSSES, TROLLS & GOBLIN RANKS ---
+  { name: 'Goblin Scrapper', tier: 1, ac: 12, hp: 10, atk: '+3 (1d4+1)', dmg: '1d4+1 slashing', speed: 30, row: 'front', xp: 35, gold: [2, 8], traits: ['nimble'], loot: ['Jagged Dagger', 'Goblin Ears'], note: 'Scrawny cave scavenger that fights in noisy packs.', introVerb: 'scampers out of the cleft with a notched cleaver', attackVerb: 'slashes wildly at shin height', defeatVerb: 'yelps once and crumples beneath its ragged cloak' },
+  { name: 'Goblin Archer', tier: 1, ac: 13, hp: 14, atk: '+4 (1d6+2)', dmg: '1d6+2 piercing', speed: 30, row: 'back', xp: 55, gold: [3, 10], traits: ['ranged'], loot: ['Fletched Arrows (10)', 'Goblin Coin Pouch'], note: 'Skulks on ledges and peppers the line with crooked shafts.', introVerb: 'crouches along the rock lip, bow creaking taut', attackVerb: 'looses a barbed black-feathered arrow', defeatVerb: 'topples off the ledge as its bow clatters down' },
+  { name: 'Goblin Soldier', tier: 1, ac: 13, hp: 18, atk: '+4 (1d6+2)', dmg: '1d6+2 slashing', speed: 30, row: 'front', xp: 65, gold: [5, 14], traits: ['humanoid'], loot: ['Notched Shortsword', 'Goblin Coin Pouch'], note: 'Armored tunnel fighter forming the bulk of the goblin host.', introVerb: 'marches forward hammering spear against battered shield', attackVerb: 'lunges in with a crude iron blade', defeatVerb: 'clatters to the wet stone in a tangle of bent iron' },
+  { name: 'Hill Troll', tier: 2, ac: 13, hp: 58, atk: '+6 (2d6+4)', dmg: '2d6+4 bludgeoning', speed: 30, row: 'front', xp: 550, gold: [18, 46], traits: ['giant', 'brute'], loot: ['Moss-Crusted Club', 'Troll-Blood Vial'], note: 'Lumbering mountain giant swinging an uprooted trunk.', introVerb: 'thunders out of the gloom dragging a massive timber club', attackVerb: 'swings a boulder-heavy club in a bone-rattling arc', defeatVerb: 'crashes down hard enough to shake dust from the cavern roof' },
+  { name: 'Stone Troll', tier: 3, ac: 14, hp: 68, atk: '+7 (2d6+4)', dmg: '2d6+4 bludgeoning', speed: 30, row: 'front', xp: 750, gold: [24, 60], traits: ['giant', 'brute'], loot: ['Moss-Crusted Club', 'Crude Gold Torque'], note: 'Thick-hided Troll hardened against blade and arrow.', introVerb: 'lumbers into the firelight with a rumbling growl', attackVerb: 'brings a tree-trunk club slamming downward', defeatVerb: 'topples sideways with a hollow boom against the turf' },
+  { name: 'Tom', tier: 2, ac: 13, hp: 56, atk: '+6 (2d6+4)', dmg: '2d6+4 bludgeoning', speed: 30, row: 'front', xp: 520, gold: [16, 44], traits: ['giant', 'brute'], loot: ['Moss-Crusted Club', 'Troll-Blood Vial'], note: 'Burly Troll with a heavy fist and a sour temper.', introVerb: 'shambles toward the fire wiping soot across its snout', attackVerb: 'swings a thick knobby fist straight for the line', defeatVerb: 'collapses flat on its back with a wheezing groan' },
+  { name: 'Bert', tier: 2, ac: 13, hp: 52, atk: '+6 (2d6+4)', dmg: '2d6+4 bludgeoning', speed: 30, row: 'front', xp: 500, gold: [16, 44], traits: ['giant', 'brute'], loot: ['Moss-Crusted Club', 'Troll-Blood Vial'], note: 'Snarling Troll cook wielding a fire-blackened skewer.', introVerb: 'snorts loud and hefts a soot-black iron club', attackVerb: 'heaves a sweeping blow across the clearing', defeatVerb: 'crashes into the bracken without another word' },
+  { name: 'William', tier: 3, ac: 14, hp: 64, atk: '+7 (2d6+4)', dmg: '2d6+4 bludgeoning', speed: 30, row: 'front', xp: 680, gold: [20, 56], traits: ['giant', 'brute'], loot: ['Crude Gold Torque', 'Troll-Blood Vial'], note: 'Meanest of the trio, broad-shouldered and relentless.', introVerb: 'stalks around the pot glaring down with small fierce eyes', attackVerb: 'drives a crushing two-handed slam straight down', defeatVerb: 'falls motionless into the cold ashes of the camp' },
+  { name: 'Great Goblin', tier: 3, ac: 15, hp: 95, atk: '+7 (2d6+4)', dmg: '2d6+4 bludgeoning', speed: 30, row: 'front', xp: 1100, gold: [55, 130], traits: ['boss', 'brute', 'humanoid'], loot: ['Crude Gold Torque', 'Warlord Greatblade', 'Dragonfire Amber'], note: 'Huge tyrannical ruler of Goblin-town towering over his guards.', introVerb: 'heaves his vast scarred bulk off the bone throne with a booming sneer', attackVerb: 'swings a jagged notched mace with crushing authority', defeatVerb: 'crashes down in a thunder of broken iron as his hall erupts in panic' },
+  { name: 'Goblin King', tier: 3, ac: 15, hp: 98, atk: '+7 (2d6+4)', dmg: '2d6+4 bludgeoning', speed: 30, row: 'front', xp: 1150, gold: [60, 140], traits: ['boss', 'brute', 'humanoid'], loot: ['Crude Gold Torque', 'Warlord Greatblade', 'Ancient Sovereign Crown'], note: 'Colossal goblin sovereign commanding legions beneath the Misty Mountains.', introVerb: 'leers down from the timber bridge, crown glinting over jagged tusks', attackVerb: 'brings a monstrous flanged staff hammering down', defeatVerb: 'topples backward off the scaffold into echoing dark' },
+  { name: 'Warg Chieftain', tier: 3, ac: 14, hp: 78, atk: '+7 (2d6+4)', dmg: '2d6+4 piercing', speed: 50, row: 'front', xp: 850, gold: [18, 45], traits: ['boss', 'beast', 'pack'], loot: ['Thick Dire Hide', 'Curved Fang'], note: 'Scarred white alpha wolf leading the goblin pack.', introVerb: 'bares blood-stained fangs and circles low along the flank', attackVerb: 'springs across the gap with bone-crushing jaws', defeatVerb: 'drops hard into the pine needles, pack howling in retreat' },
+  { name: 'Uruk-hai Captain', tier: 3, ac: 16, hp: 86, atk: '+7 (1d10+4)', dmg: '1d10+4 slashing', speed: 30, row: 'front', xp: 950, gold: [28, 70], traits: ['boss', 'armored', 'tactical'], loot: ['Tempered Longsword', 'Steel Signet'], note: 'Broad-bladed champion forged for relentless daylight battle.', introVerb: 'raises a broad cleaving blade painted with the White Hand', attackVerb: 'drives a ruthless armored cut straight through the guard', defeatVerb: 'falls to one knee in iron fury before collapsing' },
+  { name: 'Bolg', tier: 3, ac: 16, hp: 108, atk: '+8 (2d6+4)', dmg: '2d6+4 slashing', speed: 35, row: 'front', xp: 1600, gold: [45, 110], traits: ['boss', 'armored', 'brute'], loot: ['Warlord Greatblade', 'Plumed Steel Helm'], note: 'Iron-bound spawn of Azog leading the northern war-host.', introVerb: 'steps out of the dust clad in riveted dark iron', attackVerb: 'sweeps a spiked mace in a brutal, punishing arc', defeatVerb: 'drops heavily across the broken shields and lies still' },
+  { name: 'Azog', tier: 4, ac: 17, hp: 142, atk: '+9 (2d8+5)', dmg: '2d8+5 slashing', speed: 35, row: 'front', xp: 3400, gold: [85, 190], traits: ['boss', 'armored', 'brute'], loot: ['Warlord Greatblade', 'Ancient Sovereign Crown'], note: 'The Pale Orc, ruthless destroyer of kings.', introVerb: 'raises a jagged steel claw-blade with a cold guttural laugh', attackVerb: 'drives a merciless iron strike forged in hatred', defeatVerb: 'sinks beneath the ice-gray stone as his banner falls' },
+  { name: 'Shelob', tier: 4, ac: 16, hp: 154, atk: '+8 (2d8+5)', dmg: '2d8+5 piercing', speed: 35, row: 'front', xp: 3900, gold: [50, 120], traits: ['boss', 'monstrosity', 'venom'], loot: ['Sticky Silk Gland', 'Venom Sac', 'Dragonfire Amber'], note: 'Ancient bloated spider queen haunting the dark tunnels of Cirith Ungol.', introVerb: 'drops from the web-choked vault, eight glittering eyes fixed on you', attackVerb: 'strikes with venom-slick stinger and crushing fangs', defeatVerb: 'recoils shrieking into the dark, wounded beyond return' },
+  { name: 'Witch-king', tier: 4, ac: 18, hp: 168, atk: '+9 (2d8+5)', dmg: '2d8+5 necrotic', speed: 35, row: 'front', xp: 4600, gold: [90, 220], traits: ['boss', 'undead', 'dread'], loot: ['Cursed Morgul Shard', 'Dark Silver Ring', 'Ancient Sovereign Crown'], note: 'Lord of the Nazgûl, crowned in iron shadow.', introVerb: 'lifts an iron-spiked crown as dread rolls silently across the field', attackVerb: 'whirls a massive black flail wreathed in pale frost', defeatVerb: 'implodes into an empty helm and sighing ribbon of dust' },
+  { name: 'Smaug', tier: 4, ac: 18, hp: 240, atk: '+10 (2d10+6)', dmg: '2d10+6 fire', speed: 45, row: 'front', xp: 5000, gold: [400, 900], traits: ['dragon', 'boss', 'breath_weapon'], loot: ['Crimson Dragon Scale', 'Dragonfire Amber', 'Arkenstone'], note: 'Colossal golden-red fire-drake guarding the hoard of Erebor.', introVerb: 'uncoils across mountains of gold as furnace smoke curls from his jaws', attackVerb: 'batters the stone with colossal claws and a roar of white-hot fire', defeatVerb: 'crashes down in a blinding storm of embers and shattered coin' },
+  { name: 'Balrog', tier: 4, ac: 19, hp: 260, atk: '+11 (2d12+7)', dmg: '2d12+7 fire', speed: 40, row: 'front', xp: 6500, gold: [180, 420], traits: ['boss', 'elemental', 'burning'], loot: ['Cinder-Core Ember', 'Dragonfire Amber', 'Crimson Dragon Scale'], note: 'Shadow and flame awakened from the deep roots of the world.', introVerb: 'unfurls wings of living smoke as a whip of fire cracks across the chasm', attackVerb: 'drives a blazing sword straight down through stone and steel', defeatVerb: 'plunges into the abyss in a roaring flare of vanishing flame' },
+
+  // --- WESTEROS, WIZARDING, KINGDOM KEEPERS & HUNGER GAMES NAMED BOSSES ---
+  { name: 'The Mountain', tier: 4, ac: 18, hp: 162, atk: '+9 (2d8+6)', dmg: '2d8+6 slashing', speed: 30, row: 'front', xp: 3600, gold: [80, 180], traits: ['boss', 'armored', 'brute'], loot: ['Valyrian Greatsword', 'Plumed Steel Helm'], note: 'Towering knight in impossibly thick blackened plate.', introVerb: 'stalks forward like a walking wall of iron', attackVerb: 'swings a six-foot greatsword with effortless brutality', defeatVerb: 'topples backward with an earth-shaking crash of steel' },
+  { name: 'Night King', tier: 4, ac: 18, hp: 195, atk: '+10 (2d8+6)', dmg: '2d8+6 cold', speed: 35, row: 'front', xp: 5200, gold: [120, 280], traits: ['boss', 'undead', 'cold'], loot: ['Rime-Glass Spearhead', 'Frostbound Amulet', 'Longclaw'], note: 'Ancient ice sovereign commanding the endless winter dead.', introVerb: 'raises a crystalline blade as blue frost spiders across the ground', attackVerb: 'strikes with piercing glacial silence', defeatVerb: 'shatters into a blinding cascade of sparkling winter glass' },
+  { name: 'Death Eater', tier: 2, ac: 13, hp: 36, atk: '+5 (1d8+3)', dmg: '1d8+3 necrotic', speed: 30, row: 'back', xp: 260, gold: [12, 32], traits: ['caster'], loot: ['Silver Mask Shard', 'Blackthorn Wand'], note: 'Masked dark wizard firing spiteful green curses.', introVerb: 'apparaties into view in a swirl of black robes and silver mask', attackVerb: 'lashes a blistering hex straight across the room', defeatVerb: 'crumples onto the flagstones as its wand rolls away' },
+  { name: 'Bellatrix', tier: 3, ac: 15, hp: 92, atk: '+7 (2d6+4)', dmg: '2d6+4 necrotic', speed: 30, row: 'back', xp: 1400, gold: [40, 95], traits: ['boss', 'caster'], loot: ['Blackthorn Wand', 'Obsidian Bead'], note: 'Unpredictable, vicious duelist laughing through flying sparks.', introVerb: 'twirls a curved wand with a wild, triumphant laugh', attackVerb: 'slashes a razor-sharp jet of emerald curse-light', defeatVerb: 'drops wide-eyed beneath a fading cloud of smoke' },
+  { name: 'Basilisk', tier: 4, ac: 16, hp: 165, atk: '+9 (2d10+5)', dmg: '2d10+5 piercing', speed: 35, row: 'front', xp: 4400, gold: [90, 210], traits: ['boss', 'monstrosity', 'venom'], loot: ['Jade Basilisk Eye', 'Venom-Etched Fang'], note: 'Monstrous serpent of the Chamber whose fangs carry lethal venom.', introVerb: 'slithers from the dark statue towering like a living pillar', attackVerb: 'snaps forward with dripping venomous jaws', defeatVerb: 'thrashes violently across the flooded stone before going still' },
+  { name: 'Voldemort', tier: 4, ac: 17, hp: 175, atk: '+10 (3d6+5)', dmg: '3d6+5 necrotic', speed: 35, row: 'back', xp: 5600, gold: [150, 340], traits: ['boss', 'caster'], loot: ['Elder Wand', 'Phylactery Fragment'], note: 'The Dark Lord wielding unmatched forbidden sorcery.', introVerb: 'glides forward barefoot, yew wand whispering cold green fire', attackVerb: 'unleashes a blistering lance of deathly emerald magic', defeatVerb: 'fractures silently into drifting ash carried on the wind' },
+  { name: 'Overtaker', tier: 2, ac: 14, hp: 38, atk: '+5 (1d8+3)', dmg: '1d8+3 necrotic', speed: 35, row: 'front', xp: 280, gold: [12, 30], traits: ['shadow'], loot: ['Encoded Access Chip', 'Obsidian Pin'], note: 'Shadow-bound villain foot soldier prowling after dark.', introVerb: 'steps clear of the ride facade trailing crackling shadow', attackVerb: 'strikes with an arc of cold stolen magic', defeatVerb: 'flickers once and dissolves into blue static' },
+  { name: 'Evil Queen', tier: 3, ac: 15, hp: 88, atk: '+7 (2d6+4)', dmg: '2d6+4 necrotic', speed: 30, row: 'back', xp: 1300, gold: [45, 110], traits: ['boss', 'caster'], loot: ['Fractured DHI Prism', 'Ancient Sovereign Crown'], note: 'Vain, dangerous sorceress cloaked in mirror magic.', introVerb: 'raises a jeweled goblet brimming with bitter green smoke', attackVerb: 'flings a jagged shard of cursed mirror-light', defeatVerb: 'shatters back into a whirlwind of dark glass' },
+  { name: 'Maleficent', tier: 4, ac: 17, hp: 190, atk: '+10 (2d10+5)', dmg: '2d10+5 fire', speed: 40, row: 'back', xp: 5200, gold: [130, 300], traits: ['boss', 'caster', 'dragon'], loot: ['Sorcerer\'s Ember', 'Crimson Dragon Scale'], note: 'Mistress of All Evil commanding emerald flame and shadow.', introVerb: 'sweeps across the stone courtyard wrapped in emerald fire', attackVerb: 'calls down a towering pillar of green dragonfire', defeatVerb: 'vanishes into swirling thorns and dying ember-glow' },
+  { name: 'Chernabog', tier: 4, ac: 18, hp: 225, atk: '+10 (2d12+6)', dmg: '2d12+6 necrotic', speed: 40, row: 'front', xp: 6000, gold: [160, 380], traits: ['boss', 'dread', 'burning'], loot: ['Sorcerer\'s Ember', 'Starlight Aegis'], note: 'Colossal winged shadow looming over Bald Mountain.', introVerb: 'spreads vast bat-like wings blotting out the night sky', attackVerb: 'slams a burning shadow-claw down across the line', defeatVerb: 'folds back inside the mountain peak as dawn breaks' },
+  { name: 'Wolf Muttation', tier: 2, ac: 14, hp: 42, atk: '+6 (2d6+3)', dmg: '2d6+3 piercing', speed: 45, row: 'front', xp: 340, gold: [6, 18], traits: ['beast', 'pack'], loot: ['Silvered Wolf Pelt', 'Curved Fang'], note: 'Engineered arena predator built to hunt down tributes.', introVerb: 'bounds up the steep slope on muscular, unnatural legs', attackVerb: 'snaps forward with razor-sharp mutt jaws', defeatVerb: 'tumbles back down the rocks in silence' },
+  { name: 'Cato', tier: 3, ac: 15, hp: 68, atk: '+7 (1d10+4)', dmg: '1d10+4 slashing', speed: 35, row: 'front', xp: 900, gold: [30, 75], traits: ['boss', 'armored', 'tactical'], loot: ['Carbon-Edge Blade', 'Reinforced Riot Shield'], note: 'Fierce District 2 champion draped in arena armor.', introVerb: 'locks a bloodied broadsword tight against his chest', attackVerb: 'charges in with desperate, lethal arena force', defeatVerb: 'collapses silently beneath the booming cannon signal' }
 ];
 
 const findBestiaryEntry = (name = '') => {
@@ -4978,12 +5042,17 @@ const resolveEnemyTemplate = (rawName, options = {}) => {
   const mobInfo = parseMobPhrase(cleanName);
   const needle = (mobInfo.count > 1 ? mobInfo.baseName : cleanName).toLowerCase();
 
-  // Priority 1: Dedicated BESTIARY match (exact stats preserved for singles)
+  // Priority 1: Dedicated BESTIARY match (exact name first, then longest substring match)
   const exactBestiary = (bestiary || []).find((b) => b.name.toLowerCase() === needle)
-    || (bestiary || []).find((b) => needle.includes(b.name.toLowerCase()) || b.name.toLowerCase().includes(needle));
+    || (bestiary || [])
+      .filter((b) => needle.includes(b.name.toLowerCase()) || b.name.toLowerCase().includes(needle))
+      .sort((a, b) => b.name.length - a.name.length)[0];
   if (exactBestiary && mobInfo.count === 1) {
     return { ...exactBestiary, name: cleanName, count: 1, maxCount: 1, unitType: 'single', hpPerUnit: exactBestiary.hp, source: 'bestiary' };
   }
+
+  // Detect boss/rank keywords so unseen bosses NEVER fall back to weak minion stats
+  const isBossRankName = /\b(great|king|queen|chieftain|chief|captain|boss|lord|overlord|elder|alpha|dragon|wyrm|general|master|giant|brute|matriarch|patriarch|monarch|emperor|empress|warlord|champion|commander|prince|princess)\b/i.test(needle);
 
   // Priority 2: Best keyword + active novel match across ENEMY_ARCHETYPES
   let bestArch = null;
@@ -5005,15 +5074,45 @@ const resolveEnemyTemplate = (rawName, options = {}) => {
     }
   }
 
-  // Priority 3: Graceful level-scaled fallback
-  const chosen = bestArch || ENEMY_ARCHETYPES[0];
+  // Priority 3: Smart boss/level-scaled fallback (never drop a boss down to Brigand Footpad)
+  const defaultBossBase = {
+    name: cleanName,
+    tier: 3,
+    ac: 15,
+    hp: 72,
+    atk: '+7 (2d6+4)',
+    dmg: '2d6+4 slashing',
+    speed: 30,
+    row: 'front',
+    xp: 900,
+    gold: [40, 100],
+    traits: ['boss'],
+    loot: ['Warlord Greatblade', 'Crude Gold Torque']
+  };
+  const chosen = bestArch || (isBossRankName ? defaultBossBase : ENEMY_ARCHETYPES[0]);
   const targetTier = heroLevel >= 9 ? 4 : heroLevel >= 5 ? 3 : heroLevel >= 3 ? 2 : 1;
-  const tierDiff = targetTier - (chosen.tier || 1);
-  const scaleHp = tierDiff > 0 ? Math.round(chosen.hp * (1 + tierDiff * 0.35)) : chosen.hp;
+  const baseTier = chosen.tier || 1;
+  const promoteBoss = isBossRankName && mobInfo.count === 1;
+  const effectiveTier = promoteBoss ? Math.min(4, Math.max(baseTier + 1, targetTier)) : baseTier;
+  const tierDiff = Math.max(targetTier, effectiveTier) - baseTier;
+  let scaleHp = tierDiff > 0 ? Math.round(chosen.hp * (1 + tierDiff * 0.35)) : chosen.hp;
   const atkMatch = String(chosen.atk || '+4 (1d6+2)').match(/^\+?(-?\d+)\s*(\(.*\))?$/);
   const baseHit = atkMatch ? Number(atkMatch[1]) : 4;
   const dmgPart = atkMatch && atkMatch[2] ? ` ${atkMatch[2]}` : '';
-  const scaledHit = baseHit + (tierDiff > 0 ? tierDiff : 0);
+  let scaledHit = baseHit + (tierDiff > 0 ? tierDiff : 0);
+  let scaledAc = chosen.ac || 13;
+  let scaledXp = Math.max(25, Math.round((chosen.xp || 50) * (tierDiff > 0 ? 1 + tierDiff * 0.4 : 1)));
+  let scaledGold = Array.isArray(chosen.gold) ? [...chosen.gold] : [6, 16];
+  let traits = Array.isArray(chosen.traits) ? [...chosen.traits] : [];
+
+  if (promoteBoss) {
+    scaleHp = Math.max(60, Math.round(Math.max(chosen.hp, 32) * 1.85));
+    scaledHit = Math.max(6, scaledHit + 2);
+    scaledAc = Math.min(19, Math.max(14, scaledAc + 1));
+    scaledXp = Math.max(600, Math.round(scaledXp * 2.4));
+    scaledGold = [Math.round(scaledGold[0] * 2.5), Math.round(scaledGold[1] * 2.5)];
+    if (!traits.includes('boss')) traits.push('boss');
+  }
 
   if (mobInfo.count > 1) {
     const unitSource = exactBestiary || chosen;
@@ -5037,6 +5136,10 @@ const resolveEnemyTemplate = (rawName, options = {}) => {
   return {
     ...chosen,
     name: cleanName,
+    tier: effectiveTier,
+    ac: scaledAc,
+    traits,
+    gold: scaledGold,
     count: 1,
     maxCount: 1,
     unitType: 'single',
@@ -5044,8 +5147,9 @@ const resolveEnemyTemplate = (rawName, options = {}) => {
     hp: Math.max(8, scaleHp),
     maxHp: Math.max(8, scaleHp),
     atk: `+${scaledHit}${dmgPart}`,
-    xp: Math.max(25, Math.round((chosen.xp || 50) * (tierDiff > 0 ? 1 + tierDiff * 0.4 : 1))),
-    source: bestArch ? 'archetype' : 'fallback'
+    xp: scaledXp,
+    ...(promoteBoss ? { isBoss: true } : {}),
+    source: bestArch ? (promoteBoss ? 'archetype_boss' : 'archetype') : (promoteBoss ? 'boss_fallback' : 'fallback')
   };
 };
 
@@ -5053,16 +5157,21 @@ const computeEncounterRewards = (allFoes = [], opts = {}) => {
   const { worldId = '', heroLevel = 1 } = opts || {};
   let xp = 0;
   let gold = 0;
-  let maxTier = heroLevel >= 11 ? 4 : heroLevel >= 6 ? 3 : heroLevel >= 3 ? 2 : 1;
+  let enemyMaxTier = 1;
+  let hasBoss = false;
   const lootPool = [];
   allFoes.forEach((foe, idx) => {
-    const entry = findBestiaryEntry(foe?.name) || resolveEnemyTemplate(foe?.name, { heroLevel });
+    const entry = resolveEnemyTemplate(foe?.name, { heroLevel, world: worldId }) || findBestiaryEntry(foe?.name);
     if (entry) {
       xp += entry.xp || 50;
-      maxTier = Math.max(maxTier, entry.tier || 1);
+      const eTier = Math.max(1, Math.min(4, Number(entry.tier) || 1));
+      enemyMaxTier = Math.max(enemyMaxTier, eTier);
+      if (entry.isBoss || (Array.isArray(entry.traits) && entry.traits.includes('boss')) || eTier >= 4) {
+        hasBoss = true;
+      }
       const [minG, maxG] = Array.isArray(entry.gold) ? entry.gold : [4, 12];
       gold += minG + Math.floor(Math.random() * Math.max(1, maxG - minG + 1));
-      if (Array.isArray(entry.loot) && entry.loot.length > 0 && idx % 2 === 0) {
+      if (Array.isArray(entry.loot) && entry.loot.length > 0 && (idx % 2 === 0 || entry.isBoss || (Array.isArray(entry.traits) && entry.traits.includes('boss')))) {
         lootPool.push(entry.loot[Math.floor(Math.random() * entry.loot.length)]);
       }
     } else {
@@ -5070,9 +5179,10 @@ const computeEncounterRewards = (allFoes = [], opts = {}) => {
       gold += 8;
     }
   });
-  // Blend in thematic world-pack drops from ITEM_TEMPLATES so loot stays varied and exciting
-  if (typeof pickThematicDrops === 'function' && lootPool.length < 2) {
-    const extra = pickThematicDrops({ worldId, tier: maxTier, count: 2 - lootPool.length, exclude: lootPool });
+  // Drive thematic drop rarity strictly from defeated enemies' own tier (NOT player level!)
+  const desiredCount = hasBoss ? 3 : 2;
+  if (typeof pickThematicDrops === 'function' && lootPool.length < desiredCount) {
+    const extra = pickThematicDrops({ worldId, tier: enemyMaxTier, count: desiredCount - lootPool.length, exclude: lootPool, isBoss: hasBoss && enemyMaxTier >= 4 });
     lootPool.push(...extra);
   }
   return { xp, gold, loot: [...new Set(lootPool)].slice(0, 3) };
