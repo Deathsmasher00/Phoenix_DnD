@@ -2977,22 +2977,61 @@ const parseCompanionArrivalPayload = (payload = '') => {
   const name = parts[0] || '';
   let heal = 0;
   let forceFlash = false;
+  const items = [];
   for (let i = 1; i < parts.length; i++) {
-    const low = parts[i].toLowerCase();
+    const rawPart = parts[i];
+    const low = rawPart.toLowerCase();
     const hm = low.match(/^heal\s*=\s*(\d+)$/);
+    const im = rawPart.match(/^items?\s*=\s*(.+)$/i);
     if (hm) heal = Number(hm[1]) || 0;
-    else if (low === 'flash' || low === 'radiant') forceFlash = true;
+    else if (im) {
+      im[1].split(',').map(x => x.trim()).filter(Boolean).forEach(x => items.push(x));
+    } else if (low === 'flash' || low === 'radiant') forceFlash = true;
   }
-  return { name, heal, forceFlash };
+  return { name, heal, forceFlash, items };
 };
 
 const parseCompanionEvolvePayload = (payload = '') => {
   const raw = String(payload || '').trim();
   const [left, ...rest] = raw.split('|');
-  const note = rest.join(' | ').trim();
+  const noteParts = [];
+  const items = [];
+  rest.forEach(part => {
+    const p = String(part || '').trim();
+    if (!p) return;
+    const im = p.match(/^items?\s*=\s*(.+)$/i);
+    if (im) im[1].split(',').map(x => x.trim()).filter(Boolean).forEach(x => items.push(x));
+    else noteParts.push(p);
+  });
   const m = String(left || '').match(/^(.+?)\s*(?:->|=>|→)\s*(.+)$/);
   if (!m) return null;
-  return { oldName: m[1].trim(), newName: m[2].trim(), note };
+  return { oldName: m[1].trim(), newName: m[2].trim(), note: noteParts.join(' | ').trim(), items };
+};
+
+const attachSignatureItemsToCompanion = (comp, itemNames = []) => {
+  if (!comp || !Array.isArray(itemNames) || itemNames.length === 0) return comp;
+  const norm = (x) => String(typeof x === 'string' ? x : (x?.name || '')).trim().toLowerCase();
+  const nextGear = Array.isArray(comp.gear) ? [...comp.gear] : [];
+  const nextSig = Array.isArray(comp.signatureItems) ? [...comp.signatureItems] : [];
+  const existingGear = new Set(nextGear.map(norm));
+  const existingSig = new Set(nextSig.map(norm));
+  itemNames.forEach(rawName => {
+    const clean = String(rawName || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    const hydrated = (typeof hydrateLootItem === 'function')
+      ? hydrateLootItem({ name: clean, equipped: true })
+      : { name: clean, equipped: true };
+    if (!existingGear.has(key)) {
+      nextGear.push(hydrated.name);
+      existingGear.add(key);
+    }
+    if (!existingSig.has(key)) {
+      nextSig.push(hydrated);
+      existingSig.add(key);
+    }
+  });
+  return { ...comp, gear: nextGear, signatureItems: nextSig };
 };
 
 const DramaticArrivalOverlay = ({ arrival }) => {
@@ -4545,6 +4584,8 @@ const ITEM_TEMPLATES = [
   {"name": "Starlight Aegis", "category": "Shield", "world": "kk", "slot": "shield", "weightKg": 1.8, "valueGp": 3600, "rarity": "Legendary", "acBonus": 3, "magicBonus": 3, "description": "Shimmering warded shield-cloak humming with castle-born magic."},
   {"name": "Phoenix Crown", "category": "Armor", "world": "hg", "slot": "head", "weightKg": 0.6, "valueGp": 3700, "rarity": "Legendary", "acBonus": 2, "magicBonus": 3, "description": "Burnished golden diadem forged in defiance, bolstering courage under fire."},
   {"name": "Mockingjay Longbow", "category": "Weapon", "world": "hg", "weightKg": 1.1, "valueGp": 3200, "rarity": "Legendary", "dmg": "1d8+3 piercing", "ability": "dex", "rangeType": "ranged", "twoHanded": true, "magicBonus": 3, "description": "Carbon-forged symbol of rebellion whose arrows fly dead true across any arena."},
+  {"name": "The One Ring", "category": "Treasure", "world": "lotr", "slot": "ring", "weightKg": 0.02, "valueGp": 10000, "rarity": "Legendary", "magicBonus": 2, "effect": "Turn Invisible at will (Advantage on Stealth & ambush strikes); draws dark gaze if overused.", "description": "A plain golden band forged in the fires of Mount Doom. Whispers coldly to its bearer while veiling them from mortal eyes."},
+  {"name": "White Staff", "category": "Weapon", "world": "lotr", "slot": "weapon", "weightKg": 1.6, "valueGp": 4200, "rarity": "Legendary", "dmg": "1d8+3 radiant", "ability": "wis", "rangeType": "melee", "magicBonus": 3, "effect": "Radiant beacon of hope; empowers light and warding magic.", "description": "Blazing pale ash staff borne by Gandalf the White, capable of shattering shadow and dread."},
   // --- LEGS & EARRINGS (Expanded 5.5e Wearable Slots) ---
   {"name": "Studded Leather Leggings", "category": "Gear", "weightKg": 1.6, "valueGp": 28, "rarity": "Common", "slot": "legs", "description": "Supple leather leg guards reinforced with riveted bronze studs."},
   {"name": "Reinforced Steel Cuisses", "category": "Gear", "weightKg": 3.0, "valueGp": 140, "rarity": "Uncommon", "slot": "legs", "acBonus": 1, "description": "Articulated steel thigh and shin plates granting +1 AC."},
@@ -6744,6 +6785,39 @@ const applyCompanionXpToList = (companions = [], amount = 0) => {
     };
   });
   return { nextCompanions, levelUps };
+};
+
+const applyReturnCatchUpXp = (companion, hero, activeCompanions = []) => {
+  if (!companion) return { companion, leveledUp: false, fromLevel: 1, toLevel: 1, gainedXp: 0 };
+  const rich = getRichCompanion(companion);
+  const startLvl = rich.level || 1;
+  const curXp = typeof companion.xp === 'number' ? companion.xp : (XP_TABLE[Math.max(0, startLvl - 1)] || 0);
+
+  const heroLvl = Math.max(1, Number(hero?.level) || 1);
+  const heroXp = typeof hero?.xp === 'number' ? hero.xp : (XP_TABLE[Math.max(0, heroLvl - 1)] || 0);
+  const activeNonSquad = (activeCompanions || []).filter(c => c && c.unitType !== 'allied_squad' && (c.id !== companion.id));
+  const teamAvgLvl = activeNonSquad.length > 0
+    ? Math.round(activeNonSquad.reduce((s, c) => s + (Number(c.level) || 1), 0) / activeNonSquad.length)
+    : heroLvl;
+  const targetLevel = Math.max(1, heroLvl, teamAvgLvl);
+  const targetFloorXp = Math.max(heroXp, XP_TABLE[Math.min(XP_TABLE.length - 1, Math.max(0, targetLevel - 1))] || 0);
+
+  // Never downgrade a returning companion who is already equal or higher level/XP
+  if (curXp >= targetFloorXp || startLvl >= targetLevel) {
+    return { companion: rich, leveledUp: false, fromLevel: startLvl, toLevel: startLvl, gainedXp: 0 };
+  }
+
+  const gain = targetFloorXp - curXp;
+  const { nextCompanions, levelUps } = applyCompanionXpToList([rich], gain);
+  const updated = nextCompanions[0] || rich;
+  const lu = levelUps[0] || null;
+  return {
+    companion: updated,
+    leveledUp: Boolean(lu && lu.to > startLvl),
+    fromLevel: startLvl,
+    toLevel: updated.level || startLvl,
+    gainedXp: gain
+  };
 };
 
 const getRichCompanion = (c) => {
@@ -9101,8 +9175,8 @@ COMPANION BALANCE & TRADE RULES:
 - Companions have extra plot-armor HP so they aren't easily killed early, but they MUST act in support/flanking roles at the player's level—NEVER overshadow or one-shot encounters.
 - CANON COMPANION PRESENCE & EVOLUTION (honor novel departures, rescues & transformations!):
   - If a canonical character joins fresh, emit [COMP_JOIN: FullName | ShortRole] (e.g., [COMP_JOIN: Bilbo Baggins | Burglar • Hobbit]).
-  - If a companion departs or separates temporarily (e.g., Gandalf leaving before Mirkwood in The Hobbit), emit [COMPANION_LEAVE: FullName | brief reason] so their saved level/XP are preserved under "Elsewhere in the Story".
-  - If a departed companion rejoins quietly in the story, emit [COMPANION_RETURN: FullName].
+  - If a companion departs, falls, tumbles down a chasm, gets captured, swept away, or separated from the group (e.g., Bilbo falling or getting separated in Goblin-town, or Gandalf leaving before Mirkwood), emit [COMPANION_LEAVE: FullName | brief reason] so they are removed from the Companions tab and active battle while their level/XP remain silently saved for their return.
+  - If a departed companion rejoins quietly in the story, emit [COMPANION_RETURN: FullName] (and when they found an iconic item while away, include item=Exact Item Name, e.g., [COMPANION_RETURN: Bilbo Baggins | item=The One Ring]).
   - If a companion bursts in for a dramatic mid-battle rescue (e.g., Gandalf rescuing the party against the Great Goblin), emit [COMPANION_ARRIVE: FullName | heal=N | flash] (or omit heal if none) — triggers a blazing white-gold flash and drops them straight into battle!
   - If a companion canonically transforms/evolves (e.g., Gandalf the Grey -> Gandalf the White after the Balrog), emit [COMPANION_EVOLVE: Old Name -> New Name | brief note] — updates them in place with radiant power and a bright flash.
 - If the player gives or trades an item/gold with a companion, include [COMP_GEAR_ADD: CompanionName | ItemName], [COMP_GEAR_REMOVE: CompanionName | ItemName], or [COMP_GOLD: CompanionName | +/-amount].
@@ -9469,7 +9543,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               if (depIdx >= 0) nextDeparted[depIdx] = archived;
               else nextDeparted.push(archived);
               nextHistory.unshift(`${leaving.name} departed (${archived.reason}).`);
-              showToast(`${leaving.name} left the party (saved under Elsewhere in the Story).`);
+              showToast(`${leaving.name} left the party.`);
             }
           });
 
@@ -9496,49 +9570,72 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             }
           });
 
-          // Returns -> restore exact saved XP, level, kit from departedCompanions
+          // Returns -> restore exact saved XP, level, kit from departedCompanions (+ optional iconic item=...)
           parsedActions.companionsReturned.forEach(entry => {
-            const rawName = String(entry || '').split('|')[0].trim();
+            const { name: rawName, items: returnItems, forceFlash } = parseCompanionArrivalPayload(entry);
             if (!rawName) return;
-            if (findByKey(nextComps, rawName) >= 0) return;
-            const depIdx = findByKey(nextDeparted, rawName);
-            const restored = depIdx >= 0
-              ? (() => { const r = { ...nextDeparted[depIdx] }; delete r.reason; nextDeparted.splice(depIdx, 1); return r; })()
-              : getRichCompanion({ id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: rawName });
-            nextComps.push(restored);
-            nextHistory.unshift(`${restored.name} returned to the company.`);
-            pendingArrivals.push({ label: `✦ ${restored.name} Returns! ✦`, flashType: shouldTriggerRadiantFlash(restored.name) });
-          });
-
-          // Mid-battle dramatic rescues
-          parsedActions.companionsArrived.forEach(entry => {
-            const { name: rawName, heal, forceFlash } = parseCompanionArrivalPayload(entry);
-            if (!rawName) return;
-            if (findByKey(nextComps, rawName) < 0) {
+            const existingIdx = findByKey(nextComps, rawName);
+            let targetComp;
+            if (existingIdx >= 0) {
+              targetComp = attachSignatureItemsToCompanion(getRichCompanion(nextComps[existingIdx]), returnItems);
+              nextComps[existingIdx] = targetComp;
+            } else {
               const depIdx = findByKey(nextDeparted, rawName);
-              const restored = depIdx >= 0
+              const baseRestored = depIdx >= 0
                 ? (() => { const r = { ...nextDeparted[depIdx] }; delete r.reason; nextDeparted.splice(depIdx, 1); return r; })()
                 : getRichCompanion({ id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: rawName });
-              nextComps.push(restored);
+              const catchUp = applyReturnCatchUpXp(baseRestored, prev.character, nextComps);
+              targetComp = attachSignatureItemsToCompanion(catchUp.companion, returnItems);
+              targetComp._catchUpTo = catchUp.leveledUp ? catchUp.toLevel : null;
+              nextComps.push(targetComp);
+            }
+            const lvlNote = targetComp._catchUpTo ? ` and has grown to Level ${targetComp._catchUpTo}!` : '';
+            if (targetComp._catchUpTo) delete targetComp._catchUpTo;
+            const itemNote = returnItems.length > 0 ? ` (bearing ${returnItems.join(', ')})` : '';
+            nextHistory.unshift(`${targetComp.name} returned to the company${itemNote}${lvlNote || '.'}`);
+            if (returnItems.length > 0 || lvlNote) showToast(`${targetComp.name} returns${itemNote}${lvlNote || '!'}`);
+            pendingArrivals.push({ label: `✦ ${targetComp.name} Returns${itemNote}! ✦`, flashType: shouldTriggerRadiantFlash(targetComp.name, { forceFlash }) });
+          });
+
+          // Mid-battle dramatic rescues (+ optional iconic item=...)
+          parsedActions.companionsArrived.forEach(entry => {
+            const { name: rawName, heal, forceFlash, items: arriveItems } = parseCompanionArrivalPayload(entry);
+            if (!rawName) return;
+            const existingIdx = findByKey(nextComps, rawName);
+            if (existingIdx >= 0) {
+              nextComps[existingIdx] = attachSignatureItemsToCompanion(getRichCompanion(nextComps[existingIdx]), arriveItems);
+            } else {
+              const depIdx = findByKey(nextDeparted, rawName);
+              const baseRestored = depIdx >= 0
+                ? (() => { const r = { ...nextDeparted[depIdx] }; delete r.reason; nextDeparted.splice(depIdx, 1); return r; })()
+                : getRichCompanion({ id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: rawName });
+              const catchUp = applyReturnCatchUpXp(baseRestored, prev.character, nextComps);
+              nextComps.push(attachSignatureItemsToCompanion(catchUp.companion, arriveItems));
+              if (catchUp.leveledUp) {
+                nextHistory.unshift(`${catchUp.companion.name} returned and has grown to Level ${catchUp.toLevel}!`);
+              }
             }
             if (heal > 0) {
               nextHeroHp = Math.min(prev.character.maxHp, (prev.character.hp || 0) + heal);
               nextComps = nextComps.map(c => ({ ...c, hp: Math.min(c.maxHp ?? 28, (c.hp ?? 28) + heal) }));
             }
-            nextHistory.unshift(`${rawName} arrived dramatically${heal > 0 ? ` (+${heal} HP to allies)` : ''}!`);
-            pendingArrivals.push({ label: `✦ ${rawName} Arrives! ✦`, flashType: shouldTriggerRadiantFlash(rawName, { isArrive: true, forceFlash }) });
+            const itemNote = arriveItems.length > 0 ? ` (bearing ${arriveItems.join(', ')})` : '';
+            nextHistory.unshift(`${rawName} arrived dramatically${itemNote}${heal > 0 ? ` (+${heal} HP to allies)` : ''}!`);
+            if (arriveItems.length > 0) showToast(`${rawName} arrives${itemNote}!`);
+            pendingArrivals.push({ label: `✦ ${rawName} Arrives${itemNote}! ✦`, flashType: shouldTriggerRadiantFlash(rawName, { isArrive: true, forceFlash }) });
           });
 
-          // Canon evolutions (e.g., Gandalf the Grey -> Gandalf the White)
+          // Canon evolutions (e.g., Gandalf the Grey -> Gandalf the White | item=White Staff)
           parsedActions.companionsEvolved.forEach(entry => {
             const ev = parseCompanionEvolvePayload(entry);
             if (!ev) return;
             const idx = findByKey(nextComps, ev.oldName);
             if (idx >= 0) {
-              const cur = getRichCompanion(nextComps[idx]);
+              const curBase = getRichCompanion(nextComps[idx]);
+              const cur = applyReturnCatchUpXp(curBase, prev.character, nextComps).companion;
               const boostHp = Math.round((cur.maxHp || 36) * 0.25);
               const nextMaxHp = (cur.maxHp || 36) + boostHp;
-              nextComps[idx] = {
+              const evolved = {
                 ...cur,
                 name: ev.newName,
                 maxHp: nextMaxHp,
@@ -9547,8 +9644,10 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 evolvedNote: ev.note || `Evolved from ${ev.oldName}`,
                 stats: { ...(cur.stats || {}), wis: Math.min(20, (cur.stats?.wis || 14) + 2), cha: Math.min(20, (cur.stats?.cha || 14) + 2) }
               };
-              nextHistory.unshift(`${ev.oldName} returned as ${ev.newName}!`);
-              pendingArrivals.push({ label: `✦ ${ev.newName} Returns! ✦`, flashType: 'radiant' });
+              nextComps[idx] = attachSignatureItemsToCompanion(evolved, ev.items || []);
+              const itemNote = ev.items && ev.items.length > 0 ? ` (bearing ${ev.items.join(', ')})` : '';
+              nextHistory.unshift(`${ev.oldName} returned as ${ev.newName}${itemNote}!`);
+              pendingArrivals.push({ label: `✦ ${ev.newName} Returns${itemNote}! ✦`, flashType: 'radiant' });
             }
           });
 
@@ -9561,6 +9660,20 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             history: nextHistory
           };
         });
+        if (parsedActions.companionsLeft.length > 0) {
+          const leftKeys = new Set(
+            parsedActions.companionsLeft
+              .map(entry => String(entry || '').split('|')[0].trim())
+              .filter(Boolean)
+              .map(nm => getCanonicalCompanionKey(nm) || nm.toLowerCase())
+          );
+          setMapTokens(prev => (prev || []).filter(t => {
+            if (!t || t.id === 'hero' || t.type === 'enemy') return true;
+            const nm = String(t.name || t.label || '');
+            const tk = getCanonicalCompanionKey(nm) || nm.toLowerCase();
+            return !leftKeys.has(tk);
+          }));
+        }
         if (pendingArrivals.length > 0) {
           const top = pendingArrivals[pendingArrivals.length - 1];
           triggerDramaticArrival(top.label, top.flashType);
@@ -13908,6 +14021,25 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 </div>
               );
             })()}
+            {Array.isArray(activeComp.signatureItems) && activeComp.signatureItems.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pb-1">
+                {activeComp.signatureItems.map((si, siIdx) => {
+                  const sigObj = typeof si === 'object' ? si : hydrateLootItem({ name: si });
+                  return (
+                    <button
+                      key={`sig-${siIdx}`}
+                      type="button"
+                      onClick={() => setSheetInspector(buildLootInspectorPayload(sigObj, [sigObj]))}
+                      className="px-2 py-0.5 rounded-full border border-amber-400/70 bg-amber-500/20 hover:bg-amber-500/30 text-[10px] font-bold text-amber-200 flex items-center gap-1 shadow-sm shadow-amber-500/15"
+                      title={sigObj.effect || sigObj.description || 'Signature canon item'}
+                    >
+                      <span>✦</span>
+                      <span>{sigObj.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Equipment &amp; Carrying (Tap to inspect)</div>
                           {(activeComp.gear || []).length === 0 ? (
                             <p className="text-slate-500 italic">No notable gear listed yet.</p>
@@ -13977,24 +14109,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     )}
                   </>
                 )}
-                {Array.isArray(campaign.departedCompanions) && campaign.departedCompanions.length > 0 && (
-                  <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">
-                      Elsewhere in the Story ({campaign.departedCompanions.length})
-                    </div>
-                    <div className="space-y-1.5">
-                      {campaign.departedCompanions.map(dc => (
-                        <div key={dc.id || dc.name} className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80 flex items-center justify-between gap-2 text-xs opacity-80">
-                          <div className="min-w-0">
-                            <div className="font-bold text-slate-300 truncate">{dc.name}</div>
-                            <div className="text-[10px] text-slate-500 truncate">{dc.reason || 'Parted ways in the story'}</div>
-                          </div>
-                          <span className="text-[10px] font-semibold text-slate-400 shrink-0">Lv. {dc.level || 1}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+
               </div>
               )}
 
