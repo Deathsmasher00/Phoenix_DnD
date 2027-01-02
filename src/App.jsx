@@ -226,6 +226,68 @@ const detectSkillCheckIntent = (text = '', actionMode = 'do') => {
   return null;
 };
 
+const SKILL_CHECK_DESCRIPTIONS = {
+  Athletics: { ability: 'Strength', desc: 'Measures feats of raw power such as climbing sheer stone, leaping chasms, swimming strong currents, grappling, or forcing open heavy doors.' },
+  Acrobatics: { ability: 'Dexterity', desc: 'Covers balance, agility, and body control—vaulting obstacles, keeping your footing on slick ledges, tumbling past danger, or squeezing through tight gaps.' },
+  'Sleight of Hand': { ability: 'Dexterity', desc: 'Tracks deft, quick fingerwork including picking locks, disarming delicate traps, palming small items, or lifting pouches unnoticed.' },
+  Stealth: { ability: 'Dexterity', desc: 'Determines how quietly and subtly you move through shadows, slip past sentries, or stay hidden from searching eyes and ears.' },
+  Arcana: { ability: 'Intelligence', desc: 'Reflects lore and intuition about spells, enchantments, runes, magical items, planar phenomena, and eldritch traditions.' },
+  History: { ability: 'Intelligence', desc: 'Recalls legends, wars, dynasties, heraldry, ruins, and forgotten turning points from the world’s recorded past.' },
+  Investigation: { ability: 'Intelligence', desc: 'Uses logic and careful scrutiny to search rooms, deduce how mechanisms work, piece together clues, and uncover secret doors.' },
+  Nature: { ability: 'Intelligence', desc: 'Covers knowledge of terrain, weather signs, plants, poisons, beasts, and natural cycles in the wild.' },
+  Religion: { ability: 'Intelligence', desc: 'Recalls lore about deities, sacred rites, prayers, holy symbols, cults, and hidden religious traditions.' },
+  'Animal Handling': { ability: 'Wisdom', desc: 'Measures your calm and instinct when soothing startled mounts, controlling pack beasts, or reading an animal’s intentions.' },
+  Insight: { ability: 'Wisdom', desc: 'Helps you read body language, vocal tone, and subtle cues to sense motive, spot half-truths, or judge whether someone can be trusted.' },
+  Medicine: { ability: 'Wisdom', desc: 'Guides stabilizing the fallen, treating wounds and toxins, diagnosing illness, and keeping allies on their feet.' },
+  Perception: { ability: 'Wisdom', desc: 'Measures raw awareness—spotting distant movement, hearing faint footsteps, catching ambushes, or noticing hidden hazards.' },
+  Survival: { ability: 'Wisdom', desc: 'Guides tracking foes, reading maps and landmarks, foraging food or water, predicting storms, and navigating treacherous wilds or dark passages.' },
+  Deception: { ability: 'Charisma', desc: 'Covers convincing lies, bluffs, disguises, misdirection, and keeping a steady face when hiding the truth.' },
+  Intimidation: { ability: 'Charisma', desc: 'Uses commanding presence, menace, or sheer resolve to unsettle foes, press guards back, or force reluctant cooperation.' },
+  Performance: { ability: 'Charisma', desc: 'Measures how well you captivate or distract a crowd through song, music, storytelling, acting, or dramatic flair.' },
+  Persuasion: { ability: 'Charisma', desc: 'Uses tact, warmth, logic, and diplomacy to negotiate bargains, rally allies, or sway hesitant minds.' }
+};
+
+const getAutoCheckKind = (autoCheck) => {
+  if (!autoCheck) return 'partial';
+  if (autoCheck.outcomeKind) return autoCheck.outcomeKind;
+  const tier = String(autoCheck.tier || '').toLowerCase();
+  if (tier.includes('critical mishap')) return 'crit_fail';
+  if (tier.includes('failure')) return 'fail';
+  if (tier.includes('remarkable')) return 'crit_success';
+  if (tier.includes('strong') || tier.includes('partial') || tier.includes('standard')) return 'success';
+  return 'partial';
+};
+
+const getAutoCheckVisual = (autoCheck) => {
+  const kind = getAutoCheckKind(autoCheck);
+  if (kind === 'crit_success') {
+    return {
+      kind,
+      pillClass: 'bg-emerald-500/20 border-amber-300/70 text-emerald-200 hover:bg-emerald-500/30',
+      badgeClass: 'bg-emerald-500/20 border-amber-300/60 text-amber-200'
+    };
+  }
+  if (kind === 'success') {
+    return {
+      kind,
+      pillClass: 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/25',
+      badgeClass: 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200'
+    };
+  }
+  if (kind === 'partial') {
+    return {
+      kind,
+      pillClass: 'bg-amber-500/15 border-amber-400/45 text-amber-200 hover:bg-amber-500/25',
+      badgeClass: 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+    };
+  }
+  return {
+    kind,
+    pillClass: 'bg-rose-500/15 border-rose-400/55 text-rose-200 hover:bg-rose-500/25',
+    badgeClass: 'bg-rose-500/15 border-rose-400/55 text-rose-200'
+  };
+};
+
 const rollSilentSkillCheck = (skill, hero, fallbackSkillRanks = {}, rng = Math.random) => {
   const baseMod = getSkillModCore(skill, hero, fallbackSkillRanks);
   const featIds = (hero?.feats || []).map(f => String(f || '').toLowerCase());
@@ -236,22 +298,38 @@ const rollSilentSkillCheck = (skill, hero, fallbackSkillRanks = {}, rng = Math.r
 
   let rawDie = rollDie(20, rng);
   let usedLucky = false;
+  let rerolledFrom = null;
   if (hasLucky && rawDie <= 2) {
     const reroll = rollDie(20, rng);
+    rerolledFrom = rawDie;
     if (reroll > rawDie) rawDie = reroll;
     usedLucky = true;
   }
 
   const total = rawDie + mod;
   let tier = 'Partial / Standard Success';
-  if (rawDie === 1) tier = 'Critical Mishap';
-  else if (rawDie === 20 || total >= 20) tier = 'Remarkable Success';
-  else if (total >= 16) tier = 'Strong Success';
-  else if (total >= 12) tier = 'Partial / Standard Success';
-  else if (total >= 8) tier = 'Struggle / Complication';
-  else tier = 'Clear Failure';
+  let outcomeKind = 'success';
+  if (rawDie === 1) {
+    tier = 'Critical Mishap';
+    outcomeKind = 'crit_fail';
+  } else if (rawDie === 20 || total >= 20) {
+    tier = 'Remarkable Success';
+    outcomeKind = 'crit_success';
+  } else if (total >= 16) {
+    tier = 'Strong Success';
+    outcomeKind = 'success';
+  } else if (total >= 12) {
+    tier = 'Partial / Standard Success';
+    outcomeKind = 'success';
+  } else if (total >= 8) {
+    tier = 'Struggle / Complication';
+    outcomeKind = 'partial';
+  } else {
+    tier = 'Clear Failure';
+    outcomeKind = 'fail';
+  }
 
-  return { skill, mod, baseMod, observantBonus, rawDie, usedLucky, total, tier };
+  return { skill, d20: rawDie, rerolledFrom, mod, baseMod, observantBonus, rawDie, usedLucky, total, tier, outcomeKind };
 };
 
 /**
@@ -8914,6 +8992,7 @@ export default function App() {
   const [lastRoll, setLastRoll] = useState(null);
   const [diceOverlay, setDiceOverlay] = useState(null);
   const [detectedRoll, setDetectedRoll] = useState(null);
+  const [inspectedSkillCheck, setInspectedSkillCheck] = useState(null);
   const chatEndRef = useRef(null);
 
   // Automatic Crash-Recovery Auto-Save to localStorage
@@ -10818,7 +10897,17 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             skillRanks: { ...(char?.skillRanks || {}), ...(skillRanks || {}) }
           };
           const rolled = rollSilentSkillCheck(detectedSkill, heroForCheck, skillRanks);
-          autoCheck = { skill: rolled.skill, tier: rolled.tier };
+          autoCheck = {
+            skill: rolled.skill,
+            d20: rolled.d20,
+            rerolledFrom: rolled.rerolledFrom,
+            mod: rolled.mod,
+            baseMod: rolled.baseMod,
+            observantBonus: rolled.observantBonus,
+            total: rolled.total,
+            tier: rolled.tier,
+            outcomeKind: rolled.outcomeKind
+          };
         }
       }
     } catch (checkErr) {
@@ -14383,13 +14472,31 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   ) : (
                     <div>
                       {renderStoryText(formatCombatRoundBubble(m.text) || stripHiddenTags(m.text))}
-                      {m.role === 'user' && m.autoCheck?.skill && (
-                        <div className="mt-1.5 flex items-center gap-1">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-[9.5px] font-semibold text-amber-200/90">
-                            <Dices className="w-2.5 h-2.5" /> {m.autoCheck.skill} check
-                          </span>
-                        </div>
-                      )}
+                      {m.role === 'user' && m.autoCheck?.skill && (() => {
+                        const vis = getAutoCheckVisual(m.autoCheck);
+                        return (
+                          <div className="mt-1.5 flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setInspectedSkillCheck(m.autoCheck)}
+                              title={`View ${m.autoCheck.skill} check details`}
+                              aria-label={`View ${m.autoCheck.skill} check details`}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9.5px] font-semibold transition active:scale-95 ${vis.pillClass}`}
+                            >
+                              {vis.kind === 'crit_success' ? (
+                                <Sparkles className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                              ) : vis.kind === 'success' ? (
+                                <Check className="w-2.5 h-2.5 text-emerald-300 shrink-0" />
+                              ) : vis.kind === 'partial' ? (
+                                <Minus className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                              ) : (
+                                <X className="w-2.5 h-2.5 text-rose-300 shrink-0" />
+                              )}
+                              <span>{m.autoCheck.skill} check</span>
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                   <div className="mt-2 pt-1.5 border-t border-slate-800/80 flex flex-wrap justify-end gap-1.5">
@@ -16347,6 +16454,92 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       </nav>
 
       {/* Dice Overlay */}
+      {inspectedSkillCheck && (() => {
+        const info = SKILL_CHECK_DESCRIPTIONS[inspectedSkillCheck.skill] || {
+          ability: SKILL_ABILITY_MAP[inspectedSkillCheck.skill] ? String(SKILL_ABILITY_MAP[inspectedSkillCheck.skill]).toUpperCase() : 'Skill',
+          desc: 'Determines how effectively your hero handles this challenge in the story.'
+        };
+        const vis = getAutoCheckVisual(inspectedSkillCheck);
+        const hasFullRoll = typeof inspectedSkillCheck.total === 'number' && typeof inspectedSkillCheck.d20 === 'number';
+        const modVal = Number(inspectedSkillCheck.baseMod ?? inspectedSkillCheck.mod ?? 0);
+        const obsVal = Number(inspectedSkillCheck.observantBonus || 0);
+        const modSign = (n) => (n >= 0 ? `+${n}` : `${n}`);
+        return (
+          <div
+            className="fixed inset-0 z-[80] bg-black/75 flex items-center justify-center p-5"
+            onClick={() => setInspectedSkillCheck(null)}
+          >
+            <div
+              className="w-full max-w-sm rounded-2xl border border-amber-500/45 bg-gradient-to-b from-stone-900 to-stone-950 p-4 shadow-2xl space-y-3 text-slate-100"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-amber-400/90">
+                    {inspectedSkillCheck.skill} • {info.ability}
+                  </div>
+                  <div className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-bold ${vis.badgeClass}`}>
+                    {vis.kind === 'crit_success' ? (
+                      <Sparkles className="w-3 h-3 text-amber-300" />
+                    ) : vis.kind === 'success' ? (
+                      <Check className="w-3 h-3 text-emerald-300" />
+                    ) : vis.kind === 'partial' ? (
+                      <Minus className="w-3 h-3 text-amber-300" />
+                    ) : (
+                      <X className="w-3 h-3 text-rose-300" />
+                    )}
+                    <span>{inspectedSkillCheck.tier || 'Skill Check'}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectedSkillCheck(null)}
+                  aria-label="Close skill check details"
+                  className="p-1 rounded-lg border border-stone-700 bg-stone-900 hover:bg-stone-800 text-stone-300"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-xs text-stone-300 leading-relaxed">
+                {info.desc}
+              </p>
+
+              {hasFullRoll ? (
+                <div className="rounded-xl border border-stone-800 bg-stone-950/80 p-3 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between text-stone-300">
+                    <span>Natural d20</span>
+                    <span className="font-bold text-amber-200">
+                      {inspectedSkillCheck.rerolledFrom !== null && inspectedSkillCheck.rerolledFrom !== undefined
+                        ? `Nat ${inspectedSkillCheck.rerolledFrom} → ${inspectedSkillCheck.d20} (Lucky)`
+                        : inspectedSkillCheck.d20}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-stone-300">
+                    <span>Skill Modifier</span>
+                    <span className="font-semibold text-stone-100">{modSign(modVal)}</span>
+                  </div>
+                  {obsVal > 0 && (
+                    <div className="flex items-center justify-between text-sky-300">
+                      <span>Observant Bonus</span>
+                      <span className="font-semibold">+{obsVal}</span>
+                    </div>
+                  )}
+                  <div className="pt-1.5 border-t border-stone-800 flex items-center justify-between">
+                    <span className="font-bold uppercase tracking-wider text-[10px] text-amber-400">Total Roll</span>
+                    <span className="text-base font-black text-amber-200">{inspectedSkillCheck.total}</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-stone-800 bg-stone-950/70 px-3 py-2 text-[11px] text-stone-400 italic">
+                  Detailed roll breakdown is recorded for new checks.
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {diceOverlay && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-6" onClick={() => !diceOverlay.rolling && setDiceOverlay(null)}>
           <style>{`
