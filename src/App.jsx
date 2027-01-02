@@ -1311,6 +1311,99 @@ const applyAttackEffects = ({
 /**
  * Resolves a single full combat round deterministically on the client.
  */
+const getMaxAttacksPerAction = (hero) => {
+  const cls = String(hero?.charClass || hero?.role || '').toLowerCase();
+  const sub = String(hero?.subclass || '').toLowerCase();
+  const lvl = Math.max(1, Number(hero?.level) || 1);
+  if (cls === 'fighter') {
+    if (lvl >= 20) return 4;
+    if (lvl >= 11) return 3;
+    if (lvl >= 5) return 2;
+    return 1;
+  }
+  if (['barbarian', 'paladin', 'ranger', 'monk'].includes(cls) && lvl >= 5) return 2;
+  if ((sub.includes('bladesinger') || sub.includes('valor') || sub.includes('swords')) && lvl >= 6) return 2;
+  return 1;
+};
+
+const getInitialTurnResources = (hero) => {
+  const attacksMax = getMaxAttacksPerAction(hero);
+  return {
+    attacksRemaining: attacksMax,
+    attacksMax,
+    bonusRemaining: 1,
+    bonusMax: 1,
+    actionSurgeUsedThisTurn: false
+  };
+};
+
+const getActionEconomyCost = (action = '') => {
+  const a = String(action || '').trim();
+  const low = a.toLowerCase();
+  if (low === 'end turn' || low === 'pass') return 'endTurn';
+  if (low === 'action surge') return 'surge';
+  if (low === 'unleash incarnation') return 'unleash';
+  if (['second wind', 'manifest echo', 'echo swap', 'rage', 'bardic inspiration', 'bonus attack', 'offhand attack', 'cunning action', 'healing word', 'misty step', 'shield of faith', "hunter's mark", 'hex'].includes(low)) {
+    return 'bonus';
+  }
+  if (low.startsWith('weapon:') || ['attack', 'unarmed strike', 'trip attack', 'disarming attack', 'divine smite'].includes(low)) {
+    return 'attack';
+  }
+  return 'action';
+};
+
+const applyTurnResourceSpend = (turnRes, cost) => {
+  const base = turnRes && typeof turnRes === 'object'
+    ? { ...turnRes }
+    : { attacksRemaining: 1, attacksMax: 1, bonusRemaining: 1, bonusMax: 1, actionSurgeUsedThisTurn: false };
+
+  if (cost === 'endTurn') {
+    return { next: { ...base, attacksRemaining: 0, bonusRemaining: 0 }, shouldAutoEndTurn: true, error: null };
+  }
+  if (cost === 'surge') {
+    return {
+      next: {
+        ...base,
+        attacksRemaining: (base.attacksRemaining || 0) + (base.attacksMax || 1),
+        actionSurgeUsedThisTurn: true
+      },
+      shouldAutoEndTurn: false,
+      error: null
+    };
+  }
+  if (cost === 'unleash') {
+    return { next: base, shouldAutoEndTurn: false, error: null };
+  }
+  if (cost === 'bonus') {
+    if ((base.bonusRemaining || 0) <= 0) {
+      return { next: base, shouldAutoEndTurn: false, error: 'Bonus Action already spent this turn.' };
+    }
+    const nextBonus = Math.max(0, (base.bonusRemaining || 0) - 1);
+    return {
+      next: { ...base, bonusRemaining: nextBonus },
+      shouldAutoEndTurn: false,
+      error: null
+    };
+  }
+  if (cost === 'attack') {
+    if ((base.attacksRemaining || 0) <= 0) {
+      return { next: base, shouldAutoEndTurn: false, error: 'No Attacks remaining this turn. Tap End Turn or use Action Surge.' };
+    }
+    const nextAtk = Math.max(0, (base.attacksRemaining || 0) - 1);
+    return {
+      next: { ...base, attacksRemaining: nextAtk },
+      shouldAutoEndTurn: nextAtk === 0 && (base.bonusRemaining || 0) === 0,
+      error: null
+    };
+  }
+  // Standard full action (Dodge, Disengage, Dash, spell, etc.)
+  return {
+    next: { ...base, attacksRemaining: 0 },
+    shouldAutoEndTurn: (base.bonusRemaining || 0) === 0,
+    error: null
+  };
+};
+
 const resolveCombatRound = ({
   hero,
   companions = [],
@@ -1325,6 +1418,7 @@ const resolveCombatRound = ({
   moveRemainingFt = 30,
   bestiary = [],
   roundNumber = 1,
+  skipPhase2And3 = false,
   rng = Math.random
 }) => {
   // Clone mutable working state
@@ -1453,6 +1547,23 @@ const resolveCombatRound = ({
     if (action === 'Dodge') {
       state.conditions = addCondition(state.conditions, { targetId: 'hero', name: 'dodge', rounds: 1 });
       state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} adopts a guarded stance, ready to evade.`));
+    } else if (action === 'End Turn') {
+      // Hero passes remaining actions; proceed straight to companions & enemies
+    } else if (action === 'Bonus Attack' && target) {
+      const offWep = (nextHero.inventory || []).find(i => i && i.equipped && i.slot === 'offhand' && i.category === 'Weapon') || getWeaponForActor(nextHero);
+      const res = resolveAttackRoll({
+        attacker: nextHero,
+        defender: target,
+        weapon: offWep,
+        attackerRow: nextRows.hero || 'front',
+        defenderRow: target.row,
+        hasEnemyInFront: hasEnemyInFront(),
+        conditions: state.conditions,
+        roundNumber,
+        rng
+      });
+      applyAttackEffects({ state, attacker: nextHero, target, result: res, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
+      syncEnemyToken(target);
     } else if (action === 'Second Wind') {
       const maxUses = getMaxSecondWindUses(nextHero);
       if (maxUses <= 0) {
@@ -1838,6 +1949,28 @@ const resolveCombatRound = ({
         applyAttackEffects({ state, attacker: nextHero, target, result: offRes, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
       }
     }
+  }
+
+  const livingAfterHero = enemies.filter((e) => e.hp > 0);
+  if (skipPhase2And3 && livingAfterHero.length > 0 && nextHero.hp > 0) {
+    const partialLines = state.outcomes.map((o) => o.text);
+    return {
+      hero: nextHero,
+      companions: nextCompanions,
+      mapTokens: nextTokens,
+      partyRows: nextRows,
+      spellSlots: nextSpellSlots,
+      resources: nextResources,
+      conditions: state.conditions,
+      deathSaves: state.deathSaves,
+      turnMoveUsed: state.turnMoveUsed,
+      outcomes: state.outcomes,
+      summaryLines: partialLines,
+      battleEnded: false,
+      victory: false,
+      turnPartial: true,
+      dmPrompt: buildNarrationPrompt({ summaryLines: partialLines, roundNumber, battleEnded: false, victory: false })
+    };
   }
 
   // =========================================================================
@@ -6390,6 +6523,7 @@ export default function App() {
     effectState: null
   });
   const [battleCat, setBattleCat] = useState('strike');
+  const [turnResources, setTurnResources] = useState(() => getInitialTurnResources(campaign?.character));
   const [selectedAtlasChapter, setSelectedAtlasChapter] = useState(null);
 
   // Keep currentLocation, chapterIndex & Atlas pin synced from location OR recent DM story prose (including legacy saves stuck on "Opening Location")
@@ -6452,6 +6586,7 @@ export default function App() {
     setCombatOutcomes([]);
     setTurnMoveUsed(0);
     setRoundNumber(1);
+    setTurnResources(getInitialTurnResources(campaign?.character));
     setPartyCommands(prev => {
       if (!prev?.hero) return prev;
       return { ...prev, hero: { ...prev.hero, targetId: null, target: '' } };
@@ -8053,6 +8188,13 @@ export default function App() {
     };
 
     const activeComps = (companions || []).map(getRichCompanion);
+    const ecoCost = getActionEconomyCost(heroCmd.action);
+    const ecoCheck = applyTurnResourceSpend(turnResources, ecoCost);
+    if (ecoCheck.error) {
+      showToast(ecoCheck.error);
+      return;
+    }
+    const shouldEndTurnNow = ecoCheck.shouldAutoEndTurn;
     const result = resolveCombatRound({
       hero: heroWithFeats,
       companions: activeComps,
@@ -8066,7 +8208,8 @@ export default function App() {
       deathSaves,
       moveRemainingFt,
       bestiary: BESTIARY,
-      roundNumber
+      roundNumber,
+      skipPhase2And3: !shouldEndTurnNow
     });
 
     // Snapshot pre-round HP so Formation Rectangles step down per hit during playback
@@ -8181,16 +8324,22 @@ export default function App() {
     setTurnMoveUsed(result.turnMoveUsed);
     setCombatOutcomes(result.outcomes);
 
-    if (!result.grantExtraAction) {
-      setRoundNumber(r => (result.battleEnded ? 1 : r + 1));
-    }
     if (result.battleEnded) {
+      setRoundNumber(1);
+      setTurnResources(getInitialTurnResources(result.hero || char));
       setInBattle(false);
       setBattleModalMinimized(false);
       setMapMode('world');
       resetBattleTransientState(true);
+      await sendStoryMessage(result.dmPrompt, preVictorySnap ? { preTurnSnapOverride: preVictorySnap } : undefined);
+      return;
     }
-
+    if (result.turnPartial || result.grantExtraAction) {
+      setTurnResources(ecoCheck.next);
+      return;
+    }
+    setTurnResources(getInitialTurnResources(result.hero || char));
+    setRoundNumber(r => r + 1);
     // Send ONLY semantic outcomes (zero dice, d20s, modifiers, or AC numbers) to AI DM
     await sendStoryMessage(result.dmPrompt, preVictorySnap ? { preTurnSnapOverride: preVictorySnap } : undefined);
   };
@@ -8419,6 +8568,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         setTurnMoveUsed(0);
         setRoundNumber(1);
         setCombatOutcomes([]);
+        setTurnResources(getInitialTurnResources(char));
         setStorybookEntries([{ id: `start-${Date.now()}`, round: 0, isOpening: true, lines: [{ tone: 'dm', text: 'The moment breaks into open conflict. Choose your next move below.' }] }]);
       } else if (parsedActions.battleEnd) {
         setInBattle(false);
@@ -14226,18 +14376,39 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
         const choices = (() => {
           if (activeBattleCat === 'strike') {
+            const atkLeft = turnResources?.attacksRemaining ?? 1;
+            const bonusLeft = turnResources?.bonusRemaining ?? 1;
             const strikeList = [
               {
-                label: equippedWeapon ? `Strike with ${equippedWeapon.name}` : 'Unarmed Strike',
-                hint: selectedTarget ? `vs ${selectedTarget.name}` : '',
+                label: equippedWeapon ? `Attack with ${equippedWeapon.name}` : 'Unarmed Strike',
+                hint: `Action • ${atkLeft} left`,
+                disabled: atkLeft <= 0,
                 onClick: () => executeCombatRound({ action: equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack', stance: 'Normal', targetId: selectedTarget?.id, target: selectedTarget?.name })
               }
             ];
+            if (hasSubclass(char, 'echo knight') && heroLevel >= 3 && combatResources.echoActive) {
+              const unleashLeft = Math.max(0, getMaxUnleashUses(char) - (combatResources.unleashUsed || 0));
+              if (unleashLeft > 0 && selectedTarget) {
+                strikeList.push({
+                  label: 'Unleash Incarnation (Echo Attack)',
+                  hint: `Free Extra • ${unleashLeft} left`,
+                  onClick: () => executeCombatRound({ action: 'Unleash Incarnation', targetId: selectedTarget.id, target: selectedTarget.name })
+                });
+              }
+            }
+            if (isFighter && heroLevel >= 2 && actionSurgeLeft > 0) {
+              strikeList.push({
+                label: 'Action Surge',
+                hint: `Free • +Action (${actionSurgeLeft} left)`,
+                onClick: () => executeCombatRound({ action: 'Action Surge', targetId: selectedTarget?.id, target: selectedTarget?.name })
+              });
+            }
             if (offhandWeapon) {
               strikeList.push({
-                label: `Follow through with ${offhandWeapon.name}`,
-                hint: 'Offhand',
-                onClick: () => executeCombatRound({ action: `Weapon: ${offhandWeapon.name}`, stance: 'Normal', targetId: selectedTarget?.id, target: selectedTarget?.name })
+                label: `Off-hand Strike (${offhandWeapon.name})`,
+                hint: bonusLeft > 0 ? 'Bonus' : 'Bonus spent',
+                disabled: bonusLeft <= 0,
+                onClick: () => executeCombatRound({ action: 'Bonus Attack', stance: 'Normal', targetId: selectedTarget?.id, target: selectedTarget?.name })
               });
             }
             if (canPowerStrike) {
@@ -14268,7 +14439,8 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             if (isFighter && secondWindLeft > 0) {
               list.push({
                 label: 'Catch your breath (Second Wind)',
-                hint: `${secondWindLeft} left`,
+                hint: `Bonus • ${secondWindLeft} left`,
+                disabled: (turnResources?.bonusRemaining ?? 1) <= 0,
                 onClick: () => executeCombatRound({ action: 'Second Wind', targetId: selectedTarget?.id, target: selectedTarget?.name })
               });
             }
@@ -14282,7 +14454,8 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             if (isBarbarian && (isRagingNow || rageLeft > 0)) {
               list.push({
                 label: isRagingNow ? 'Calm your battle-fury (End Rage)' : 'Unleash primal fury (Rage)',
-                hint: isRagingNow ? 'Active' : `${rageLeft} left`,
+                hint: isRagingNow ? 'Active' : `Bonus • ${rageLeft} left`,
+                disabled: !isRagingNow && (turnResources?.bonusRemaining ?? 1) <= 0,
                 onClick: () => executeCombatRound({ action: 'Rage', targetId: selectedTarget?.id, target: selectedTarget?.name })
               });
             }
@@ -14290,13 +14463,15 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               if (!combatResources.echoActive) {
                 list.push({
                   label: 'Manifest Spectral Echo',
-                  hint: 'Echo Knight',
+                  hint: 'Bonus',
+                  disabled: (turnResources?.bonusRemaining ?? 1) <= 0,
                   onClick: () => executeCombatRound({ action: 'Manifest Echo', targetId: selectedTarget?.id, target: selectedTarget?.name })
                 });
               } else {
                 list.push({
                   label: 'Swap Places with Echo',
-                  hint: 'Echo Swap',
+                  hint: 'Bonus',
+                  disabled: (turnResources?.bonusRemaining ?? 1) <= 0,
                   onClick: () => executeCombatRound({ action: 'Echo Swap', targetId: selectedTarget?.id, target: selectedTarget?.name })
                 });
                 const unleashLeft = Math.max(0, getMaxUnleashUses(char) - (combatResources.unleashUsed || 0));
@@ -15112,10 +15287,52 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
             {/* CHOOSE-YOUR-OWN-ADVENTURE BOTTOM CHOICES */}
             <footer className="shrink-0 max-w-2xl w-full mx-auto px-4 pt-2.5 pb-3 border-t border-amber-500/20 space-y-2" style={{ background: 'rgba(18, 15, 11, 0.96)' }}>
+              {/* 5.5e Action Economy Dots (Green = Attacks, Blue = Bonus) */}
+              <div className="flex items-center justify-between gap-2 pb-0.5 text-[10px]">
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-1.5" title="Attacks remaining this turn (Extra Attack / Action Surge)">
+                    <span className="uppercase tracking-wider text-stone-400 font-semibold">Attacks</span>
+                    <span className="flex items-center gap-1">
+                      {Array.from({ length: Math.max(turnResources?.attacksMax || 1, turnResources?.attacksRemaining || 0) }).map((_, i) => {
+                        const lit = i < (turnResources?.attacksRemaining || 0);
+                        return (
+                          <span
+                            key={`atk-dot-${i}`}
+                            className={`w-2.5 h-2.5 rounded-full border transition ${
+                              lit
+                                ? 'bg-emerald-400 border-emerald-200 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
+                                : 'bg-transparent border-emerald-700/70'
+                            }`}
+                          />
+                        );
+                      })}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5" title="Bonus Action remaining this turn (Second Wind, Manifest Echo, Rage, Off-hand)">
+                    <span className="uppercase tracking-wider text-stone-400 font-semibold">Bonus</span>
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full border transition ${
+                        (turnResources?.bonusRemaining || 0) > 0
+                          ? 'bg-sky-400 border-sky-200 shadow-[0_0_8px_rgba(56,189,248,0.8)]'
+                          : 'bg-transparent border-sky-800/70'
+                      }`}
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSending || turnPlayback.active}
+                  onClick={() => executeCombatRound({ action: 'End Turn' })}
+                  className="px-2.5 py-0.5 rounded-md border border-amber-500/50 bg-amber-500/15 hover:bg-amber-500/25 text-[10px] font-bold uppercase tracking-wider text-amber-200 transition disabled:opacity-40"
+                >
+                  End Turn
+                </button>
+              </div>
+
               {/* Category Tabs */}
               <div className="flex flex-wrap gap-1">
                 {[
-                  { id: 'strike', label: 'Strike' },
+                  { id: 'strike', label: 'Attacks' },
                   { id: 'tactics', label: 'Tactics' },
                   ...(hasSpells ? [{ id: 'spell', label: 'Cast Spell' }] : []),
                   { id: 'defend', label: 'Hold Ground' },
