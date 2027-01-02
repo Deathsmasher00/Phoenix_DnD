@@ -23,6 +23,7 @@ import {
 const calcMod = (score) => Math.floor(((score ?? 10) - 10) / 2);
 
 const getProfBonus = (level) => Math.ceil((Math.max(1, level || 1)) / 4) + 1;
+const getEchoAc = (level) => 14 + getProfBonus(level);
 
 const rollDie = (sides, rng = Math.random) => {
   const s = Math.max(1, Math.floor(sides || 6));
@@ -2255,16 +2256,27 @@ const resolveCombatRound = ({
       (a) => a.id !== chosenTarget.id && a.fightingStyle === 'Protection' && (a.inventory || []).some((i) => i.equipped && i.category === 'Shield')
     );
 
-    // Fragile 1-HP Echo: enemies swinging at the Front line have a 22% chance to disperse the Echo instead
+    // Fragile 1-HP Echo: enemies swinging at the Front line may target the Echo, rolling properly against Echo AC (14 + Prof)
     if (nextResources.echoActive && targetRow === 'front' && (nextResources.echoRow || 'front') === 'front' && rng() < 0.22) {
-      nextResources.echoActive = false;
-      state.outcomes.push(
-        makeOutcome(enemy, 'hit', `${enemy.name} slashes through the spectral Echo—the Echo shatters into mist!`, {
-          targetId: 'echo',
-          damage: 1,
-          damageType: 'arcane'
-        })
-      );
+      const echoAc = getEchoAc(nextHero.level || 1);
+      const echoRoll = rollDie(20, rng);
+      const echoHit = echoRoll === 20 || (echoRoll !== 1 && (echoRoll + hitBonus) >= echoAc);
+      if (echoHit) {
+        nextResources.echoActive = false;
+        state.outcomes.push(
+          makeOutcome(enemy, 'hit', `${enemy.name} slashes through the spectral Echo—the Echo shatters into mist!`, {
+            targetId: 'echo',
+            damage: 1,
+            damageType: 'arcane'
+          })
+        );
+      } else {
+        state.outcomes.push(
+          makeOutcome(enemy, 'miss', `The blow passes harmlessly through the flickering Echo!`, {
+            targetId: 'echo'
+          })
+        );
+      }
       continue;
     }
 
@@ -11068,7 +11080,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                             accent: 'text-indigo-300',
                             summary: 'Summon a spectral Echo on the Formation Map, swap positions with it, and unleash extra melee strikes from its square.',
                             stats: [{ label: 'Uses Left', value: `${Math.max(0, getMaxUnleashUses(char) - (combatResources.unleashUsed || 0))}/${getMaxUnleashUses(char)}` }, { label: 'Reset', value: 'Long Rest' }],
-                            details: ['Echo status: ' + (combatResources.echoActive ? 'Manifested' : 'Inactive')]
+                            details: ['Echo status: ' + (combatResources.echoActive ? 'Manifested' : 'Inactive'), `Echo AC: ${getEchoAc(char.level || 1)} (14 + Prof)`, 'Echo HP: 1']
                           })}
                           className="px-2.5 py-1 rounded-xl bg-slate-950 border border-indigo-500/30 hover:border-indigo-400 text-indigo-300 font-bold transition cursor-pointer"
                         >
@@ -14514,9 +14526,11 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           if (activeBattleCat === 'strike') {
             const atkLeft = turnResources?.attacksRemaining ?? 1;
             const bonusLeft = turnResources?.bonusRemaining ?? 1;
+            const mainEchoBadge = combatResources.echoActive ? (heroRow === 'front' ? '+ECHO' : 'VIA ECHO') : null;
             const strikeList = [
               {
                 label: equippedWeapon ? `Attack with ${equippedWeapon.name}` : 'Unarmed Strike',
+                echoBadge: mainEchoBadge,
                 hint: `Action • ${atkLeft} left`,
                 disabled: atkLeft <= 0,
                 onClick: () => executeCombatRound({ action: equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack', stance: 'Normal', targetId: selectedTarget?.id, target: selectedTarget?.name })
@@ -15529,10 +15543,16 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         <button
                           type="button"
                           onClick={() => setSelectedMainAction(null)}
-                          className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 font-semibold hover:bg-emerald-500/30 truncate"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 font-semibold hover:bg-emerald-500/30 truncate"
                           title="Tap to clear queued Attack / Action"
                         >
-                          Action: {selectedMainAction.shortLabel} ×
+                          <span className="truncate">Action: {selectedMainAction.shortLabel}</span>
+                          {combatResources.echoActive && /^weapon:|^attack$/i.test(String(selectedMainAction.cmd?.action || '')) && (
+                            <span className="px-1 rounded bg-indigo-500/30 border border-indigo-300/50 text-[8px] font-bold uppercase text-indigo-100 shrink-0">
+                              {heroRow === 'front' ? '+ECHO' : 'VIA ECHO'}
+                            </span>
+                          )}
+                          <span className="shrink-0">×</span>
                         </button>
                       )}
                     </div>
@@ -15613,11 +15633,18 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       }`}
                       style={serifFont}
                     >
-                      <span className="truncate">
-                        <span className={isQueuedBonus ? 'text-sky-300 mr-1.5' : isQueuedMain ? 'text-emerald-300 mr-1.5' : 'text-amber-400 mr-1.5'}>
-                          {isQueuedBonus || isQueuedMain ? '●' : '›'}
+                      <span className="min-w-0 flex items-center gap-1.5">
+                        <span className="truncate">
+                          <span className={isQueuedBonus ? 'text-sky-300 mr-1.5' : isQueuedMain ? 'text-emerald-300 mr-1.5' : 'text-amber-400 mr-1.5'}>
+                            {isQueuedBonus || isQueuedMain ? '●' : '›'}
+                          </span>
+                          {ch.label}
                         </span>
-                        {ch.label}
+                        {ch.echoBadge && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/50 text-[8.5px] font-sans font-bold uppercase tracking-wider text-indigo-200 shrink-0">
+                            {ch.echoBadge}
+                          </span>
+                        )}
                       </span>
                       {ch.hint && (
                         <span className={`text-[10px] font-sans uppercase tracking-wider shrink-0 ${
