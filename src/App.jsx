@@ -226,6 +226,17 @@ const detectSkillCheckIntent = (text = '', actionMode = 'do') => {
   return null;
 };
 
+// Settlement detection for automatic Story Shop (Merchants & Smiths) unlocking
+const HOSTILE_LOCATION_RX = /\b(?:goblin[- ]town|mirkwood|elvenking(?:'s)?|dungeon|cell|prison|azkaban|mordor|mount\s+doom|mines\s+of\s+moria|moria|shelob|barrow|swamp|marshes|caves?|ruins|wilderness|forest|arena|battlefield)\b/i;
+const SETTLEMENT_LOCATION_RX = /\b(?:town|village|city|shire|hobbiton|bree|rivendell|beorn(?:'s)?|lake[- ]town|laketown|esgaroth|dale|winterfell|king'?s\s+landing|white\s+harbor|oldtown|braavos|hogsmeade|diagon\s+alley|leaky\s+cauldron|godric'?s\s+hollow|capitol|hob|market|bazaar|inn|tavern|smithy|forge|trading\s+post|port|harbor|outpost|citadel|district)\b/i;
+
+const isSettlementLocation = (location = '') => {
+  const loc = String(location || '').trim();
+  if (!loc) return false;
+  if (HOSTILE_LOCATION_RX.test(loc)) return false;
+  return SETTLEMENT_LOCATION_RX.test(loc);
+};
+
 const SKILL_CHECK_DESCRIPTIONS = {
   Athletics: { ability: 'Strength', desc: 'Measures feats of raw power such as climbing sheer stone, leaping chasms, swimming strong currents, grappling, or forcing open heavy doors.' },
   Acrobatics: { ability: 'Dexterity', desc: 'Covers balance, agility, and body control—vaulting obstacles, keeping your footing on slick ledges, tumbling past danger, or squeezing through tight gaps.' },
@@ -8708,6 +8719,9 @@ export default function App() {
   const [turnMoveUsed, setTurnMoveUsed] = useState(0);
   const [shopOpen, setShopOpen] = useState(false);
   const [shopMode, setShopMode] = useState('story'); // 'story' | 'traveling'
+  const [shopSource, setShopSource] = useState('none'); // 'none' | 'location' | 'ai' | 'traveling'
+  const notifiedSettlementRef = useRef('');
+  const closedSettlementRef = useRef('');
   const [selectedCompanionId, setSelectedCompanionId] = useState(null);
   const [selectedCompItem, setSelectedCompItem] = useState(null);
   const [selectedCompTrait, setSelectedCompTrait] = useState(null); // { type: 'skill'|'feat', name }
@@ -8921,6 +8935,27 @@ export default function App() {
       setMapTokens(prev => prev.filter(t => t.type !== 'enemy'));
     }
   };
+
+  // Auto-open Story Shop (Merchants & Smiths) when entering friendly settlements
+  useEffect(() => {
+    const locRaw = String(campaign?.location || '').trim();
+    const locKey = locRaw.toLowerCase();
+    if (!locRaw || inBattle) return;
+    if (isSettlementLocation(locRaw)) {
+      if (closedSettlementRef.current === locKey) return;
+      setShopMode('story');
+      setShopOpen(true);
+      setShopSource(prev => (prev === 'ai' ? 'ai' : 'location'));
+      if (notifiedSettlementRef.current !== locKey) {
+        notifiedSettlementRef.current = locKey;
+        showToast(`Merchants & smiths are available in ${locRaw}. Open Gear → Merchant to browse.`);
+      }
+    } else if (shopSource === 'location') {
+      setShopOpen(false);
+      setShopSource('none');
+      closedSettlementRef.current = '';
+    }
+  }, [campaign?.location, inBattle]);
 
   // Defensive guard: if battle opens and all candidate enemies are dead (0 HP / Fallen), spawn a fresh living roster
   useEffect(() => {
@@ -10859,7 +10894,8 @@ COMPANION BALANCE & TRADE RULES:
   - If a companion canonically transforms/evolves (e.g., Gandalf the Grey -> Gandalf the White after the Balrog), emit [COMPANION_EVOLVE: Old Name -> New Name | brief note] — updates them in place with radiant power and a bright flash.
 - If the player gives or trades an item/gold with a companion, include [COMP_GEAR_ADD: CompanionName | ItemName], [COMP_GEAR_REMOVE: CompanionName | ItemName], or [COMP_GOLD: CompanionName | +/-amount].
 - HEROIC RESOLVE (clutch narrative surges): When a character finds fierce courage in a pivotal moment (e.g., Thorin charging Azog the Pale Orc, Bilbo stepping in to defend Thorin, or the hero rallying against overwhelming odds), emit [RESOLVE: Name | brief reason | rounds=3] so they receive a temporary battle surge and golden shimmer banner (zero dice/modifier leaks in prose!).
-- LOCATION & CHAPTER TRACKING: Whenever the party arrives at a new town, building, landmark, or area, emit [LOCATION: LocationName | Short 1-2 sentence description]. Whenever the party enters a new chapter region of the book, also emit [CHAPTER: N] (1-based chapter number matching the book's chapter path) so the header, World Atlas pin, and Chronicle stay in sync.
+- LOCATION & CHAPTER TRACKING: Whenever the party arrives at a new town, building, landmark, or area, emit [LOCATION: LocationName | Short 1-2 sentence description].
+- MERCHANTS & SMITHS: When the party enters a friendly town, market, inn, smithy, or meets a trader, emit [SHOP_OPEN] so the Gear → Merchant tab unlocks for buying/selling gear. When they leave the settlement or the shop closes, emit [SHOP_CLOSE]. Whenever the party enters a new chapter region of the book, also emit [CHAPTER: N] (1-based chapter number matching the book's chapter path) so the header, World Atlas pin, and Chronicle stay in sync.
 AUTO-SHEET SYNC RULES:
 - Whenever the player takes damage, heals, earns XP, gains/spends gold, receives, loses, crafts, tempers, or enchants an item, you MUST emit concrete tags (never just narrate it in prose!): [HP: -6] (or +6), [XP: +50], [GOLD: +12] (or -10), [ITEM_ADD: Exact Item Name], [ITEM_REMOVE: Exact Item Name], or [ITEM_UPGRADE: Old Name -> New Name | effect] (e.g., [ITEM_UPGRADE: Steel Shield -> Elven-Tempered Steel Shield | +1 AC ward, lighter weight]). NEVER emit placeholder letters like N, X, or ? inside any tag.
 - Only when the final chapter/climax of the book truly concludes and the story ends, emit [BOOK_END] so the player automatically earns their Phoenix Points.
@@ -11077,11 +11113,21 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         }
       }
       if (parsedActions.shopOpen) {
+        const locRaw = String(campaign?.location || '').trim();
+        const locKey = locRaw.toLowerCase();
+        closedSettlementRef.current = '';
         setShopMode('story');
         setShopOpen(true);
-        showToast('A merchant is now available in the Gear tab!');
+        setShopSource('ai');
+        if (locKey) notifiedSettlementRef.current = locKey;
+        showToast(locRaw
+          ? `Merchants & smiths are available in ${locRaw}. Open Gear → Merchant to browse.`
+          : 'Merchants & smiths are available! Open Gear → Merchant to browse.');
       } else if (parsedActions.shopClose) {
+        const locKey = String(campaign?.location || '').trim().toLowerCase();
+        if (locKey) closedSettlementRef.current = locKey;
         setShopOpen(false);
+        setShopSource('none');
       }
 
       const aiRestType = !inBattle
@@ -14584,6 +14630,19 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 </button>
               </div>
             )}
+            {shopOpen && shopMode === 'story' && !inBattle && (
+              <button
+                type="button"
+                onClick={() => { setActiveTab('gear'); setGearSubTab('catalog'); }}
+                className="w-full py-1.5 px-3 rounded-xl bg-amber-500/12 border border-amber-500/35 text-[11px] text-amber-200 hover:bg-amber-500/20 flex items-center justify-between gap-2 transition"
+              >
+                <span className="flex items-center gap-1.5 truncate">
+                  <Coins className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="truncate">Merchants &amp; smiths available{campaign?.location ? ` in ${campaign.location}` : ''}</span>
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 shrink-0">Browse →</span>
+              </button>
+            )}
             {/* Do / Say / Story Input Mode Pills */}
             <div className="flex gap-1.5 pt-1">
               {[
@@ -15379,7 +15438,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     </p>
                     <button
                       type="button"
-                      onClick={() => { setShopMode('traveling'); setShopOpen(true); showToast('Traveling Merchant opened — QoL supplies only!'); }}
+                      onClick={() => { setShopMode('traveling'); setShopOpen(true); setShopSource('traveling'); showToast('Traveling Merchant opened — QoL supplies only!'); }}
                       className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs hover:brightness-105 transition cursor-pointer"
                     >
                       Open Traveling Merchant
@@ -15389,7 +15448,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   <div className="space-y-2">
                     <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-center justify-between gap-2">
                       <div>
-                        <div><strong>{shopMode === 'traveling' ? 'Traveling Merchant' : 'Merchant Stock'}</strong> {shopMode === 'traveling' ? '' : '(Limited Selection)'}</div>
+                        <div><strong>{shopMode === 'traveling' ? 'Traveling Merchant (QoL Only)' : 'Merchants & Smiths'}</strong> {shopMode === 'traveling' ? '' : '• Town Stock'}</div>
                         {shopMode === 'traveling' && (
                           <div className="text-[10px] text-amber-200/75">Supplies, healing &amp; travel gear only</div>
                         )}
@@ -15428,7 +15487,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                           key={item.id}
                           onClick={() => {
                             setSelectedGearId(item.id);
-                            setSheetInspector(buildLootInspectorPayload(item, inv));
+                            setSheetInspector(buildLootInspectorPayload(item, char?.inventory || []));
                           }}
                           className={`p-3 rounded-2xl border flex items-center justify-between gap-2 cursor-pointer transition hover:border-amber-400/50 ${
                             selectedGearId === item.id ? 'bg-amber-500/15 border-amber-400' : 'bg-slate-900 border-slate-800'
@@ -16443,9 +16502,17 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`py-2.5 flex flex-col items-center gap-0.5 text-[11px] font-semibold ${active ? 'text-amber-400' : 'text-slate-500'}`}
+                className={`relative py-2.5 flex flex-col items-center gap-0.5 text-[11px] font-semibold ${active ? 'text-amber-400' : 'text-slate-500'}`}
               >
-                <Icon className="w-5 h-5" />
+                <span className="relative inline-flex">
+                  <Icon className="w-5 h-5" />
+                  {tab.id === 'gear' && shopOpen && shopMode === 'story' && (
+                    <span
+                      className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-slate-950 shadow-[0_0_6px_rgba(251,191,36,0.9)]"
+                      title="Merchants & smiths available"
+                    />
+                  )}
+                </span>
                 {tab.label}
               </button>
             );
