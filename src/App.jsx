@@ -330,8 +330,8 @@ const calculateActorAC = (actor, coverBonus = 0) => {
   if (!actor) return 10;
   const inventory = actor.inventory || actor.gear || [];
   const equippedItems = inventory.filter((i) => i && typeof i === 'object' && i.equipped);
-  const equippedArmor = equippedItems.find((i) => i.category === 'Armor');
-  const equippedShield = equippedItems.find((i) => i.category === 'Shield');
+  const equippedArmor = equippedItems.find((i) => i.category === 'Armor' && (!i.slot || i.slot === 'armor'));
+  const equippedShield = equippedItems.find((i) => i.category === 'Shield' || i.slot === 'shield');
   const equippedWeapons = equippedItems.filter((i) => i.category === 'Weapon');
 
   if (!equippedArmor && !equippedShield && typeof actor.ac === 'number' && !actor.isHero) {
@@ -345,7 +345,7 @@ const calculateActorAC = (actor, coverBonus = 0) => {
   let ac;
   if (equippedArmor) {
     const armorMagic = typeof equippedArmor.bonusAc === 'number' ? equippedArmor.bonusAc : getItemMagicBonus(equippedArmor);
-    ac = equippedArmor.baseAc + Math.min(dexMod, equippedArmor.dexCap ?? 10) + armorMagic;
+    ac = (typeof equippedArmor.baseAc === 'number' ? equippedArmor.baseAc : 10) + Math.min(dexMod, equippedArmor.dexCap ?? 10) + armorMagic;
   } else if (actor.charClass === 'Barbarian' && !equippedShield) {
     ac = 10 + dexMod + conMod;
   } else if (actor.charClass === 'Barbarian') {
@@ -676,6 +676,7 @@ const resolveAttackRoll = ({
   defender,
   weapon = null,
   isOffhand = false,
+  piercerAvailable = true,
   attackerHitBonusOverride = null,
   attackerDmgExprOverride = null,
   attackerRow = 'front',
@@ -823,16 +824,22 @@ const resolveAttackRoll = ({
       if (rolledAlt.total > rolled.total) rolled = rolledAlt;
     }
 
-    // Piercer: reroll lowest piercing die once & add +1 extra weapon die on piercing crit
+    // Piercer (5.5e): once per turn reroll one low piercing die (keeping new roll) & add +1 extra weapon die on piercing crit
     let piercerBonus = 0;
-    if (attackerHitBonusOverride === null && hasPiercer && dmgType === 'piercing') {
+    let piercerRerolled = false;
+    if (attackerHitBonusOverride === null && hasPiercer && String(dmgType || '').toLowerCase() === 'piercing') {
       const dieMatch = String(dmgExpr).match(/(\d*)d(\d+)/i);
       const sides = dieMatch ? Number(dieMatch[2]) : 6;
       if (isCrit) piercerBonus += rollDie(sides, rng);
-      if (Array.isArray(rolled.rolls) && rolled.rolls.length > 0) {
-        const minIdx = rolled.rolls.indexOf(Math.min(...rolled.rolls));
-        const rerollVal = rollDie(sides, rng);
-        piercerBonus += rerollVal - rolled.rolls[minIdx];
+      if (piercerAvailable && Array.isArray(rolled.rolls) && rolled.rolls.length > 0) {
+        const minVal = Math.min(...rolled.rolls);
+        const lowThreshold = Math.max(2, Math.floor(sides / 2) - 1);
+        if (minVal <= lowThreshold) {
+          const minIdx = rolled.rolls.indexOf(minVal);
+          const rerollVal = rollDie(sides, rng);
+          piercerBonus += rerollVal - rolled.rolls[minIdx];
+          piercerRerolled = true;
+        }
       }
     }
 
@@ -1148,10 +1155,40 @@ const getWeaponForActor = (actor, weaponName = null) => {
   return null;
 };
 
+const isEligibleOffhandWeapon = (weapon, actor) => {
+  if (!weapon || weapon.category !== 'Weapon') return false;
+  const props = getWeaponProperties(weapon);
+  const lowName = String(weapon.name || '').toLowerCase();
+  const feats = getActorFeats(actor);
+  const hasDualWielder = feats.some((f) => f.includes('dual_wielder') || f.includes('dual wielder'));
+  const hasXbowExpert = feats.some((f) => f.includes('crossbow_expert') || f.includes('crossbow expert'));
+  // Never allow two-handed weapons, bows, or non-hand-crossbow ranged weapons in off-hand
+  if (props.twoHanded || /\b(longbow|shortbow|recurve bow|hunting bow|bow|greatsword|greataxe|halberd|glaive|pike|maul|lance)\b/i.test(lowName)) {
+    return false;
+  }
+  if (props.rangeType === 'ranged') {
+    return hasXbowExpert && /hand crossbow/i.test(lowName);
+  }
+  return Boolean(props.light) || hasDualWielder;
+};
+
 const getOffhandWeapon = (actor, mainWeapon) => {
   const inv = actor?.inventory || actor?.gear || [];
+  const hasShield = inv.some((i) => i && i.equipped && (i.category === 'Shield' || i.slot === 'shield'));
+  if (hasShield) return null;
+  if (mainWeapon) {
+    const mainProps = getWeaponProperties(mainWeapon);
+    const mainLow = String(mainWeapon.name || '').toLowerCase();
+    const feats = getActorFeats(actor);
+    const hasDualWielder = feats.some((f) => f.includes('dual_wielder') || f.includes('dual wielder'));
+    if (mainProps.twoHanded || /\b(longbow|shortbow|recurve bow|hunting bow|bow|greatsword|greataxe|halberd|glaive|pike|maul|lance)\b/i.test(mainLow)) {
+      return null;
+    }
+    if (mainProps.rangeType === 'ranged' && !/hand crossbow/i.test(mainLow)) return null;
+    if (!mainProps.light && !hasDualWielder) return null;
+  }
   return inv.find(
-    (i) => i.equipped && i.category === 'Weapon' && i !== mainWeapon && getWeaponProperties(i).light
+    (i) => i && i.equipped && i.category === 'Weapon' && i !== mainWeapon && isEligibleOffhandWeapon(i, actor)
   ) || null;
 };
 
@@ -1561,20 +1598,26 @@ const resolveCombatRound = ({
     } else if (action === 'End Turn') {
       // Hero passes remaining actions; proceed straight to companions & enemies
     } else if (action === 'Bonus Attack' && target) {
-      const offWep = (nextHero.inventory || []).find(i => i && i.equipped && i.slot === 'offhand' && i.category === 'Weapon') || getWeaponForActor(nextHero);
-      const res = resolveAttackRoll({
-        attacker: nextHero,
-        defender: target,
-        weapon: offWep,
-        attackerRow: nextRows.hero || 'front',
-        defenderRow: target.row,
-        hasEnemyInFront: hasEnemyInFront(),
-        conditions: state.conditions,
-        roundNumber,
-        rng
-      });
-      applyAttackEffects({ state, attacker: nextHero, target, result: res, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
-      syncEnemyToken(target);
+      const mainWep = getWeaponForActor(nextHero);
+      const offWep = getOffhandWeapon(nextHero, mainWep);
+      if (!offWep) {
+        state.outcomes.push(makeOutcome(nextHero, 'error', `Off-hand bonus attack requires two eligible melee weapons and no shield equipped.`));
+      } else {
+        const res = resolveAttackRoll({
+          attacker: nextHero,
+          defender: target,
+          weapon: offWep,
+          isOffhand: true,
+          attackerRow: nextRows.hero || 'front',
+          defenderRow: target.row,
+          hasEnemyInFront: hasEnemyInFront(),
+          conditions: state.conditions,
+          roundNumber,
+          rng
+        });
+        applyAttackEffects({ state, attacker: nextHero, target, result: res, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
+        syncEnemyToken(target);
+      }
     } else if (action === 'Second Wind') {
       const maxUses = getMaxSecondWindUses(nextHero);
       if (maxUses <= 0) {
@@ -2542,7 +2585,10 @@ const parseStoryTags = (reply = '', options = {}) => {
     petHpDelta: 0,
     petRemoved: false,
     companionsJoined: [],
-    companionsLeft: []
+    companionsLeft: [],
+    companionsReturned: [],
+    companionsArrived: [],
+    companionsEvolved: []
   };
 
   // Match all [TAG...] blocks for inspection & unknown/malformed detection
@@ -2727,14 +2773,38 @@ const parseStoryTags = (reply = '', options = {}) => {
         actions.petRemoved = true;
         break;
 
-      case 'COMP_JOIN': {
-        if (!payload) warnings.push(`Malformed COMP_JOIN tag ignored: ${full}`);
+      case 'COMP_JOIN':
+      case 'COMPANION_JOIN': {
+        if (!payload) warnings.push(`Malformed ${tag} tag ignored: ${full}`);
         else actions.companionsJoined.push(payload);
         break;
       }
 
-      case 'COMP_LEAVE': {
-        if (!payload) warnings.push(`Malformed COMP_LEAVE tag ignored: ${full}`);
+      case 'COMPANION_RETURN':
+      case 'COMPANION_REJOIN': {
+        if (!payload) warnings.push(`Malformed ${tag} tag ignored: ${full}`);
+        else actions.companionsReturned.push(payload);
+        break;
+      }
+
+      case 'COMPANION_ARRIVE': {
+        if (!payload) warnings.push(`Malformed ${tag} tag ignored: ${full}`);
+        else actions.companionsArrived.push(payload);
+        break;
+      }
+
+      case 'COMPANION_EVOLVE': {
+        if (!payload) warnings.push(`Malformed ${tag} tag ignored: ${full}`);
+        else actions.companionsEvolved.push(payload);
+        break;
+      }
+
+      case 'COMP_LEAVE':
+      case 'COMPANION_LEAVE':
+      case 'COMPANION_DEPART':
+      case 'COMPANION_SEPARATE':
+      case 'PARTY_LEAVE': {
+        if (!payload) warnings.push(`Malformed ${tag} tag ignored: ${full}`);
         else actions.companionsLeft.push(payload);
         break;
       }
@@ -2847,10 +2917,96 @@ const stripCombatPromptLeak = (text = '') =>
     .replace(/Verified round outcomes:[\s\S]*?(?=\n\n|$)/gi, '')
     .replace(/\[Combat Round\s+\d+[^\]]*\]/gi, '');
 
+const shouldTriggerRadiantFlash = (name = '', { isArrive = false, isEvolve = false, forceFlash = false } = {}) => {
+  if (isArrive || isEvolve || forceFlash) return 'radiant';
+  if (/\b(gandalf|dumbledore|eagles?|phoenix|patronus|galadriel|elrond|arwen|fawkes|balrog)\b/i.test(String(name || ''))) {
+    return 'radiant';
+  }
+  return 'shimmer';
+};
+
+const parseCompanionArrivalPayload = (payload = '') => {
+  const parts = String(payload || '').split('|').map(s => s.trim()).filter(Boolean);
+  const name = parts[0] || '';
+  let heal = 0;
+  let forceFlash = false;
+  for (let i = 1; i < parts.length; i++) {
+    const low = parts[i].toLowerCase();
+    const hm = low.match(/^heal\s*=\s*(\d+)$/);
+    if (hm) heal = Number(hm[1]) || 0;
+    else if (low === 'flash' || low === 'radiant') forceFlash = true;
+  }
+  return { name, heal, forceFlash };
+};
+
+const parseCompanionEvolvePayload = (payload = '') => {
+  const raw = String(payload || '').trim();
+  const [left, ...rest] = raw.split('|');
+  const note = rest.join(' | ').trim();
+  const m = String(left || '').match(/^(.+?)\s*(?:->|=>|→)\s*(.+)$/);
+  if (!m) return null;
+  return { oldName: m[1].trim(), newName: m[2].trim(), note };
+};
+
+const DramaticArrivalOverlay = ({ arrival }) => {
+  if (!arrival) return null;
+  const isRadiant = arrival.flashType === 'radiant';
+  return (
+    <div
+      className="fixed inset-0 z-[120] pointer-events-none flex items-center justify-center overflow-hidden"
+      aria-hidden="true"
+    >
+      <div
+        className={`absolute inset-0 transition-opacity ${isRadiant ? 'arrival-veil-radiant' : 'arrival-veil-shimmer'}`}
+        style={{
+          background: isRadiant
+            ? 'radial-gradient(circle at center, rgba(255,252,235,0.92) 0%, rgba(253,230,138,0.62) 32%, rgba(251,191,36,0.22) 60%, rgba(0,0,0,0) 85%)'
+            : 'radial-gradient(circle at center, rgba(254,243,199,0.42) 0%, rgba(251,191,36,0.14) 45%, rgba(0,0,0,0) 75%)',
+          animation: isRadiant ? 'arrivalFade 1.15s ease-out forwards' : 'arrivalFade 0.9s ease-out forwards'
+        }}
+      />
+      {isRadiant && (
+        <svg viewBox="0 0 240 240" className="w-[340px] h-[340px] opacity-90" style={{ animation: 'arrivalRing 1.1s ease-out forwards' }}>
+          <circle cx="120" cy="120" r="46" fill="none" stroke="rgba(255,251,235,0.95)" strokeWidth="4" />
+          <circle cx="120" cy="120" r="76" fill="none" stroke="rgba(253,224,71,0.65)" strokeWidth="2.5" strokeDasharray="10 8" />
+          <g stroke="rgba(255,251,235,0.8)" strokeWidth="2.2" strokeLinecap="round">
+            <line x1="120" y1="18" x2="120" y2="54" />
+            <line x1="120" y1="186" x2="120" y2="222" />
+            <line x1="18" y1="120" x2="54" y2="120" />
+            <line x1="186" y1="120" x2="222" y2="120" />
+            <line x1="48" y1="48" x2="73" y2="73" />
+            <line x1="167" y1="167" x2="192" y2="192" />
+            <line x1="192" y1="48" x2="167" y2="73" />
+            <line x1="73" y1="167" x2="48" y2="192" />
+          </g>
+        </svg>
+      )}
+      <div
+        className={`absolute px-5 py-2.5 rounded-full border shadow-2xl font-serif font-bold tracking-wide text-center ${
+          isRadiant
+            ? 'bg-amber-50/95 border-amber-300 text-amber-950 text-sm shadow-amber-200/80'
+            : 'bg-slate-900/90 border-amber-400/60 text-amber-200 text-xs shadow-amber-500/20'
+        }`}
+        style={{ animation: 'arrivalBanner 1.15s ease-out forwards' }}
+      >
+        {arrival.label}
+      </div>
+      <style>{`
+        @keyframes arrivalFade { 0% { opacity: 0; } 14% { opacity: 1; } 100% { opacity: 0; } }
+        @keyframes arrivalRing { 0% { opacity: 0; transform: scale(0.45); } 22% { opacity: 0.95; transform: scale(1.05); } 100% { opacity: 0; transform: scale(2.1); } }
+        @keyframes arrivalBanner { 0% { opacity: 0; transform: translateY(8px) scale(0.95); } 18% { opacity: 1; transform: translateY(0) scale(1); } 78% { opacity: 1; } 100% { opacity: 0; transform: translateY(-6px); } }
+        @media (prefers-reduced-motion: reduce) {
+          .arrival-veil-radiant, .arrival-veil-shimmer { animation-duration: 0.25s !important; }
+        }
+      `}</style>
+    </div>
+  );
+};
+
 const stripStoryTags = (text = '') =>
   stripCombatPromptLeak(stripTacticalMapLeak(String(text || '')))
     .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|CHAPTER_ADVANCE|ADVANCE_CHAPTER|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|ENEMY|HP|XP|GOLD|MOVE|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
+    .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|ENEMY|HP|XP|GOLD|MOVE|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMPANION_JOIN|COMPANION_LEAVE|COMPANION_DEPART|COMPANION_SEPARATE|PARTY_LEAVE|COMPANION_RETURN|COMPANION_REJOIN|COMPANION_ARRIVE|COMPANION_EVOLVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -4172,19 +4328,19 @@ const ITEM_TEMPLATES = [
   {"name": "Shadowweave Cape", "category": "Gear", "weightKg": 0.6, "valueGp": 180, "rarity": "Uncommon", "description": "Dark silk cape favoring quiet movement.", "slot": "cloak", "effect": "Muffles footsteps during nighttime scouting."},
   {"name": "Leather Brigandine", "category": "Armor", "weightKg": 6.5, "valueGp": 65, "rarity": "Common", "description": "Riveted steel plates tucked inside supple leather.", "slot": "armor", "baseAc": 13, "dexCap": 2},
   {"name": "Ranger Boots", "category": "Gear", "weightKg": 0.9, "valueGp": 15, "rarity": "Common", "description": "Well-greased high boots built for endless trails.", "slot": "boots", "effect": "Reliable traction across mud, scree, and roots."},
-  {"name": "Iron-Shod Greaves", "category": "Gear", "weightKg": 2.2, "valueGp": 22, "rarity": "Common", "description": "Riveted leg guards protecting shins and knees.", "slot": "boots", "effect": "Steady footing in tight melee."},
-  {"name": "Bracers of Defense", "category": "Gear", "weightKg": 0.8, "valueGp": 400, "rarity": "Rare", "description": "Engraved bronze cuffs pulsing with quiet wards.", "slot": "bracers", "acBonus": 2, "effect": "+2 AC while unarmored."},
-  {"name": "Archer Bracers", "category": "Gear", "weightKg": 0.4, "valueGp": 18, "rarity": "Common", "description": "Boiled leather arm guards for crisp bow draw.", "slot": "bracers", "effect": "Protects forearm from string snap."},
-  {"name": "Leather Gauntlets", "category": "Gear", "weightKg": 0.5, "valueGp": 8, "rarity": "Common", "description": "Reinforced gloves stitched for firm weapon grip.", "slot": "gloves", "effect": "Improved grip in wet or cold fights."},
-  {"name": "Black Gloves", "category": "Gear", "weightKg": 0.3, "valueGp": 12, "rarity": "Common", "description": "Supple dyed gloves favored by scouts and rogues.", "slot": "gloves", "effect": "Quiet handling of locks and gear."},
-  {"name": "Bronzed Helm", "category": "Gear", "weightKg": 1.5, "valueGp": 18, "rarity": "Common", "description": "Rounded bronze cap guarding brow and crown.", "slot": "helm", "effect": "Deflects glancing blows from above."},
-  {"name": "Dented Greathelm", "category": "Gear", "weightKg": 2.4, "valueGp": 24, "rarity": "Common", "description": "Full-faced knightly helm scarred by past wars.", "slot": "helm", "effect": "Heavy protection for frontline chargers."},
-  {"name": "Silver Circlet", "category": "Treasure", "weightKg": 0.2, "valueGp": 85, "rarity": "Uncommon", "description": "Delicate woven band set with a pale moonstone.", "slot": "helm", "effect": "Symbol of noble bearing or arcane focus."},
+  {"name": "Iron-Shod Greaves", "category": "Gear", "weightKg": 2.2, "valueGp": 22, "rarity": "Common", "description": "Riveted leg guards protecting shins and knees.", "slot": "legs", "effect": "Steady footing in tight melee."},
+  {"name": "Bracers of Defense", "category": "Gear", "weightKg": 0.8, "valueGp": 400, "rarity": "Rare", "description": "Engraved bronze cuffs pulsing with quiet wards.", "slot": "wrists", "acBonus": 2, "effect": "+2 AC while unarmored."},
+  {"name": "Archer Bracers", "category": "Gear", "weightKg": 0.4, "valueGp": 18, "rarity": "Common", "description": "Boiled leather arm guards for crisp bow draw.", "slot": "wrists", "effect": "Protects forearm from string snap."},
+  {"name": "Leather Gauntlets", "category": "Gear", "weightKg": 0.5, "valueGp": 8, "rarity": "Common", "description": "Reinforced gloves stitched for firm weapon grip.", "slot": "hands", "effect": "Improved grip in wet or cold fights."},
+  {"name": "Black Gloves", "category": "Gear", "weightKg": 0.3, "valueGp": 12, "rarity": "Common", "description": "Supple dyed gloves favored by scouts and rogues.", "slot": "hands", "effect": "Quiet handling of locks and gear."},
+  {"name": "Bronzed Helm", "category": "Gear", "weightKg": 1.5, "valueGp": 18, "rarity": "Common", "description": "Rounded bronze cap guarding brow and crown.", "slot": "head", "effect": "Deflects glancing blows from above."},
+  {"name": "Dented Greathelm", "category": "Gear", "weightKg": 2.4, "valueGp": 24, "rarity": "Common", "description": "Full-faced knightly helm scarred by past wars.", "slot": "head", "effect": "Heavy protection for frontline chargers."},
+  {"name": "Silver Circlet", "category": "Treasure", "weightKg": 0.2, "valueGp": 85, "rarity": "Uncommon", "description": "Delicate woven band set with a pale moonstone.", "slot": "head", "effect": "Symbol of noble bearing or arcane focus."},
   {"name": "Ring of Protection", "category": "Treasure", "weightKg": 0.05, "valueGp": 500, "rarity": "Rare", "description": "Plain gold band radiating steady warding warmth.", "slot": "ring", "acBonus": 1, "effect": "+1 AC against incoming attacks."},
-  {"name": "Amulet of Vitality", "category": "Treasure", "weightKg": 0.1, "valueGp": 280, "rarity": "Uncommon", "description": "Warm amber pendant soothing weary limbs.", "slot": "amulet", "effect": "Supports stamina during grueling marches."},
+  {"name": "Amulet of Vitality", "category": "Treasure", "weightKg": 0.1, "valueGp": 280, "rarity": "Uncommon", "description": "Warm amber pendant soothing weary limbs.", "slot": "neck", "effect": "Supports stamina during grueling marches."},
   {"name": "Tarnished Silver Ring", "category": "Treasure", "weightKg": 0.05, "valueGp": 14, "rarity": "Common", "description": "Old band etched with faint geometric swirls.", "slot": "ring", "effect": "Wearable trinket or merchant trade piece."},
   {"name": "Iron Signet Ring", "category": "Treasure", "weightKg": 0.05, "valueGp": 18, "rarity": "Common", "description": "Heavy seal ring stamped with a forgotten crest.", "slot": "ring", "effect": "Shows minor station or trade value."},
-  {"name": "Ruby Amulet", "category": "Treasure", "weightKg": 0.15, "valueGp": 95, "rarity": "Uncommon", "description": "Crimson gem cradled in slender filigree.", "slot": "amulet", "effect": "Prized by jewelers and nobles alike."},
+  {"name": "Ruby Amulet", "category": "Treasure", "weightKg": 0.15, "valueGp": 95, "rarity": "Uncommon", "description": "Crimson gem cradled in slender filigree.", "slot": "neck", "effect": "Prized by jewelers and nobles alike."},
   {"name": "Sturdy Belt Pouch", "category": "Gear", "weightKg": 0.3, "valueGp": 4, "rarity": "Common", "description": "Buckled pouch keeping small items close at hand.", "slot": "belt", "effect": "Handy storage for coins, keys, or herbs."},
   {"name": "Studded War Belt", "category": "Gear", "weightKg": 0.7, "valueGp": 15, "rarity": "Common", "description": "Wide leather belt fitted with brass buckles.", "slot": "belt", "effect": "Balances heavy scabbards on the hip."},
   {"name": "Healing Potion", "category": "Consumable", "weightKg": 0.25, "valueGp": 50, "rarity": "Common", "description": "Crimson ruby draught that mends wounds in seconds.", "effect": "Heal 2d4+2 HP", "healing": "2d4+2"},
@@ -4237,11 +4393,11 @@ const ITEM_TEMPLATES = [
   {"name": "Mithril Chain", "category": "Armor", "weightKg": 2.0, "valueGp": 1200, "rarity": "Very Rare", "description": "Feather-light silvery mail shimmering like woven moonbeams.", "world": "lotr", "slot": "armor", "baseAc": 14, "dexCap": 10, "magicBonus": 1},
   {"name": "Mirkwood Bow", "category": "Weapon", "weightKg": 0.9, "valueGp": 240, "rarity": "Rare", "description": "Dark supple recurve carved by woodland wardens.", "world": "lotr", "slot": "weapon", "dmg": "1d8+1 piercing", "damageType": "piercing", "properties": "Ranged, Two-Handed", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "magicBonus": 1, "ability": "dex", "rangeType": "ranged", "twoHanded": true},
   {"name": "Gondor Tower Shield", "category": "Shield", "weightKg": 3.2, "valueGp": 55, "rarity": "Uncommon", "description": "White-tree emblazoned shield built to endure siege volleys.", "world": "lotr", "slot": "shield", "acBonus": 2},
-  {"name": "Dwarven War-Mask", "category": "Gear", "weightKg": 1.9, "valueGp": 110, "rarity": "Uncommon", "description": "Angular iron visage carved with mountain runes.", "world": "lotr", "slot": "helm", "effect": "Intimidating helm guarding face and brow."},
+  {"name": "Dwarven War-Mask", "category": "Gear", "weightKg": 1.9, "valueGp": 110, "rarity": "Uncommon", "description": "Angular iron visage carved with mountain runes.", "world": "lotr", "slot": "head", "effect": "Intimidating helm guarding face and brow."},
   {"name": "Shire Pipe-Weed Tin", "category": "Treasure", "weightKg": 0.2, "valueGp": 12, "rarity": "Common", "description": "Brass tin fragrant with Old Toby leaf.", "world": "lotr", "effect": "Beloved comfort around peaceful campfires."},
   {"name": "Elven Rope", "category": "Gear", "weightKg": 1.1, "valueGp": 45, "rarity": "Uncommon", "description": "Silvery braided cord remarkably light yet unbreakable.", "world": "lotr", "effect": "Holds great weight and unties cleanly when needed."},
-  {"name": "Starlight Phial", "category": "Treasure", "weightKg": 0.2, "valueGp": 350, "rarity": "Rare", "description": "Small crystal bottle gleaming with pale star-fire.", "world": "lotr", "slot": "amulet", "effect": "Sheds steady silver light against creeping shadow."},
-  {"name": "Wraith-Forged Cloak Clasp", "category": "Treasure", "weightKg": 0.1, "valueGp": 90, "rarity": "Rare", "description": "Cold blackened clasp humming with lingering dread.", "world": "lotr", "slot": "amulet"},
+  {"name": "Starlight Phial", "category": "Treasure", "weightKg": 0.2, "valueGp": 350, "rarity": "Rare", "description": "Small crystal bottle gleaming with pale star-fire.", "world": "lotr", "slot": "neck", "effect": "Sheds steady silver light against creeping shadow."},
+  {"name": "Wraith-Forged Cloak Clasp", "category": "Treasure", "weightKg": 0.1, "valueGp": 90, "rarity": "Rare", "description": "Cold blackened clasp humming with lingering dread.", "world": "lotr", "slot": "neck"},
   {"name": "Cursed Morgul Shard", "category": "Treasure", "weightKg": 0.15, "valueGp": 75, "rarity": "Rare", "description": "Jagged pale sliver icy to the bare skin.", "world": "lotr"},
   {"name": "Iron War-Tusk", "category": "Treasure", "weightKg": 0.6, "valueGp": 18, "rarity": "Common", "description": "Heavy notched trophy strapped to orcish helms.", "world": "lotr"},
   {"name": "Valyrian Dagger", "category": "Weapon", "weightKg": 0.5, "valueGp": 900, "rarity": "Very Rare", "description": "Rippled dark steel blade with dragonbone grip.", "world": "got", "slot": "weapon", "dmg": "1d4+2 piercing", "damageType": "piercing", "properties": "Finesse, Light", "mastery": "Nick (Extra off-hand light attack)", "magicBonus": 2, "ability": "finesse", "light": true},
@@ -4249,19 +4405,19 @@ const ITEM_TEMPLATES = [
   {"name": "Wildling Axe", "category": "Weapon", "weightKg": 2.0, "valueGp": 14, "rarity": "Common", "description": "Rough-bound heavy axe forged beyond the Wall.", "world": "got", "slot": "weapon", "dmg": "1d8 slashing", "damageType": "slashing", "properties": "Versatile", "mastery": "Topple (CON save or knocked prone)", "versatile": true},
   {"name": "Curved Arakh", "category": "Weapon", "weightKg": 1.4, "valueGp": 38, "rarity": "Common", "description": "Sweeping scythe-sword carried by steppe riders.", "world": "got", "slot": "weapon", "dmg": "1d8 slashing", "damageType": "slashing", "properties": "Finesse", "mastery": "Vex (Adv on your next attack vs target)", "ability": "finesse"},
   {"name": "Lannister Signet", "category": "Treasure", "weightKg": 0.05, "valueGp": 85, "rarity": "Uncommon", "description": "Heavy golden lion seal stamped for noble correspondence.", "world": "got", "slot": "ring"},
-  {"name": "Stark Direwolf Pin", "category": "Treasure", "weightKg": 0.05, "valueGp": 50, "rarity": "Uncommon", "description": "Hammered silver brooch shaped in snarling profile.", "world": "got", "slot": "amulet"},
+  {"name": "Stark Direwolf Pin", "category": "Treasure", "weightKg": 0.05, "valueGp": 50, "rarity": "Uncommon", "description": "Hammered silver brooch shaped in snarling profile.", "world": "got", "slot": "neck"},
   {"name": "Rime-Glass Spearhead", "category": "Weapon", "weightKg": 0.6, "valueGp": 120, "rarity": "Rare", "description": "Clear frozen point that never melts even near flame.", "world": "got", "slot": "weapon", "dmg": "1d6 piercing", "damageType": "piercing", "properties": "Thrown", "mastery": "Slow (Reduce foe’s speed by 10 ft)"},
   {"name": "Kingsguard Cloak", "category": "Gear", "weightKg": 1.5, "valueGp": 160, "rarity": "Rare", "description": "Crisp white enameled cape worn by sworn shields.", "world": "got", "slot": "cloak", "acBonus": 1, "effect": "Commanding presence and fine protection."},
-  {"name": "Frostbound Amulet", "category": "Treasure", "weightKg": 0.1, "valueGp": 130, "rarity": "Rare", "description": "Pale stone pendant radiating bitter winter calm.", "world": "got", "slot": "amulet"},
+  {"name": "Frostbound Amulet", "category": "Treasure", "weightKg": 0.1, "valueGp": 130, "rarity": "Rare", "description": "Pale stone pendant radiating bitter winter calm.", "world": "got", "slot": "neck"},
   {"name": "Sellsword Brigandine", "category": "Armor", "weightKg": 7.2, "valueGp": 55, "rarity": "Common", "description": "Road-worn studded armor patched with stout iron.", "world": "got", "slot": "armor", "baseAc": 13, "dexCap": 2},
   {"name": "Ravensong Scroll", "category": "Treasure", "weightKg": 0.1, "valueGp": 15, "rarity": "Common", "description": "Tightly rolled wax-sealed dispatch bearing house marks.", "world": "got"},
   {"name": "Golden Dragon Coin", "category": "Treasure", "weightKg": 0.05, "valueGp": 12, "rarity": "Common", "description": "Bright heavy gold stag-and-dragon trade piece.", "world": "got"},
-  {"name": "Holly Wand", "category": "Gear", "weightKg": 0.1, "valueGp": 80, "rarity": "Uncommon", "description": "Supple carved wand responsive to quick protective spells.", "world": "hp", "slot": "amulet", "effect": "Arcane spellcasting focus."},
-  {"name": "Blackthorn Wand", "category": "Gear", "weightKg": 0.1, "valueGp": 75, "rarity": "Uncommon", "description": "Dark gnarled wand suited for fierce duelists.", "world": "hp", "slot": "amulet", "effect": "Arcane spellcasting focus."},
+  {"name": "Holly Wand", "category": "Gear", "weightKg": 0.1, "valueGp": 80, "rarity": "Uncommon", "description": "Supple carved wand responsive to quick protective spells.", "world": "hp", "slot": "neck", "effect": "Arcane spellcasting focus."},
+  {"name": "Blackthorn Wand", "category": "Gear", "weightKg": 0.1, "valueGp": 75, "rarity": "Uncommon", "description": "Dark gnarled wand suited for fierce duelists.", "world": "hp", "slot": "neck", "effect": "Arcane spellcasting focus."},
   {"name": "Dragon-Heartstring Core", "category": "Treasure", "weightKg": 0.1, "valueGp": 210, "rarity": "Rare", "description": "Warm pulsing cord prized by wandmakers.", "world": "hp"},
   {"name": "Phoenix Feather Quill", "category": "Treasure", "weightKg": 0.05, "valueGp": 160, "rarity": "Rare", "description": "Crimson-gold feather glowing dimly at dusk.", "world": "hp"},
   {"name": "Invisibility Cloak", "category": "Gear", "weightKg": 0.6, "valueGp": 850, "rarity": "Very Rare", "description": "Silvery fluid cloth shimmering gently over shoulders.", "world": "hp", "slot": "cloak", "effect": "Shields the wearer from prying eyes."},
-  {"name": "Time-Turner Charm", "category": "Treasure", "weightKg": 0.1, "valueGp": 450, "rarity": "Very Rare", "description": "Delicate hourglass pendant etched with spinning rings.", "world": "hp", "slot": "amulet"},
+  {"name": "Time-Turner Charm", "category": "Treasure", "weightKg": 0.1, "valueGp": 450, "rarity": "Very Rare", "description": "Delicate hourglass pendant etched with spinning rings.", "world": "hp", "slot": "neck"},
   {"name": "Enchanted Brass Compass", "category": "Gear", "weightKg": 0.25, "valueGp": 45, "rarity": "Uncommon", "description": "Needle points steadily toward hidden magical currents.", "world": "hp"},
   {"name": "Marauder Parchment", "category": "Treasure", "weightKg": 0.1, "valueGp": 60, "rarity": "Rare", "description": "Blank weathered sheet humming with faint ink.", "world": "hp"},
   {"name": "Frozen Tear Gem", "category": "Treasure", "weightKg": 0.1, "valueGp": 95, "rarity": "Rare", "description": "Ice-blue crystal left behind by drifting dread.", "world": "hp"},
@@ -4278,32 +4434,32 @@ const ITEM_TEMPLATES = [
   {"name": "Park Utility Belt", "category": "Gear", "weightKg": 0.6, "valueGp": 25, "rarity": "Common", "description": "Zippered strap carrying tools, passes, and batteries.", "world": "kk", "slot": "belt"},
   {"name": "Glow-Stick Baton", "category": "Weapon", "weightKg": 0.5, "valueGp": 12, "rarity": "Common", "description": "Compact glowing rod doubling as light and club.", "world": "kk", "slot": "weapon", "dmg": "1d4 bludgeoning", "damageType": "bludgeoning", "properties": "Light", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "light": true},
   {"name": "Shadow-Circuit Chip", "category": "Treasure", "weightKg": 0.05, "valueGp": 65, "rarity": "Rare", "description": "Cold obsidian wafer pulsing with eerie violet code.", "world": "kk"},
-  {"name": "Night-Vision Goggles", "category": "Gear", "weightKg": 0.5, "valueGp": 130, "rarity": "Rare", "description": "Tinted visor lenses clarifying dim corridors.", "world": "kk", "slot": "helm"},
+  {"name": "Night-Vision Goggles", "category": "Gear", "weightKg": 0.5, "valueGp": 130, "rarity": "Rare", "description": "Tinted visor lenses clarifying dim corridors.", "world": "kk", "slot": "head"},
   {"name": "Magnetic Grapple", "category": "Gear", "weightKg": 0.8, "valueGp": 50, "rarity": "Uncommon", "description": "Coiled line with silent motorized latch.", "world": "kk"},
   {"name": "District 12 Bow", "category": "Weapon", "weightKg": 0.9, "valueGp": 65, "rarity": "Uncommon", "description": "Hand-oiled dark wooden bow tuned for quiet hunting.", "world": "hg", "slot": "weapon", "dmg": "1d8 piercing", "damageType": "piercing", "properties": "Ranged, Two-Handed", "mastery": "Slow (Reduce foe’s speed by 10 ft)", "ability": "dex", "rangeType": "ranged", "twoHanded": true},
   {"name": "Survival Knife", "category": "Weapon", "weightKg": 0.4, "valueGp": 15, "rarity": "Common", "description": "Hollow-handled serrated blade ideal for bushcraft.", "world": "hg", "slot": "weapon", "dmg": "1d4 piercing", "damageType": "piercing", "properties": "Finesse, Light, Thrown", "mastery": "Nick (Extra off-hand light attack)", "ability": "finesse", "light": true},
   {"name": "Arena Survival Knife", "category": "Weapon", "weightKg": 0.45, "valueGp": 22, "rarity": "Common", "description": "Matte-black balanced throwing knife from supply cornucopia.", "world": "hg", "slot": "weapon", "dmg": "1d4 piercing", "damageType": "piercing", "properties": "Finesse, Light, Thrown", "mastery": "Nick (Extra off-hand light attack)", "ability": "finesse", "light": true},
   {"name": "Sponsor Parachute Vial", "category": "Consumable", "weightKg": 0.2, "valueGp": 70, "rarity": "Uncommon", "description": "Silver-threaded capsule containing cooling healing gel.", "world": "hg", "healing": "2d4+3", "effect": "Heal 2d4+3 HP"},
   {"name": "Nightlock Berries", "category": "Treasure", "weightKg": 0.1, "valueGp": 30, "rarity": "Uncommon", "description": "Glossy deadly indigo berries stored in sealed cloth.", "world": "hg"},
-  {"name": "Mockingjay Pin", "category": "Treasure", "weightKg": 0.05, "valueGp": 85, "rarity": "Rare", "description": "Delicate gold songbird badge inspiring quiet defiance.", "world": "hg", "slot": "amulet"},
+  {"name": "Mockingjay Pin", "category": "Treasure", "weightKg": 0.05, "valueGp": 85, "rarity": "Rare", "description": "Delicate gold songbird badge inspiring quiet defiance.", "world": "hg", "slot": "neck"},
   {"name": "Coiled Snare Wire", "category": "Gear", "weightKg": 0.3, "valueGp": 8, "rarity": "Common", "description": "Thin steel wire spool for setting swift trail traps.", "world": "hg"},
   {"name": "Water Purifier Bottle", "category": "Gear", "weightKg": 0.4, "valueGp": 30, "rarity": "Common", "description": "Spigot bottle filtering cloudy stream water.", "world": "hg"},
   {"name": "Camouflage Tarpaulin", "category": "Gear", "weightKg": 1.1, "valueGp": 20, "rarity": "Common", "description": "Weatherproof matte sheet blending into pine needles.", "world": "hg", "slot": "cloak"},
   {"name": "Arena Trident", "category": "Weapon", "weightKg": 1.8, "valueGp": 45, "rarity": "Uncommon", "description": "Gleaming alloy trident weighted for lethal throws.", "world": "hg", "slot": "weapon", "dmg": "1d8 piercing", "damageType": "piercing", "properties": "Thrown, Versatile", "mastery": "Topple (CON save or knocked prone)", "versatile": true},
   {"name": "Thermal Sleeping Bag", "category": "Gear", "weightKg": 1.2, "valueGp": 28, "rarity": "Common", "description": "Compact reflective liner guarding against freezing nights.", "world": "hg"},
-  {"name": "Peacekeeper Helmet", "category": "Gear", "weightKg": 1.7, "valueGp": 35, "rarity": "Common", "description": "White glossy visor helm dampening heavy impact.", "world": "hg", "slot": "helm"},
+  {"name": "Peacekeeper Helmet", "category": "Gear", "weightKg": 1.7, "valueGp": 35, "rarity": "Common", "description": "White glossy visor helm dampening heavy impact.", "world": "hg", "slot": "head"},
   {"name": "Leather Pouch", "category": "Treasure", "weightKg": 0.3, "valueGp": 4, "rarity": "Common", "description": "Stitched leather pouch holding spare odds, buttons, and small coins."},
   {"name": "Coin Purse", "category": "Treasure", "weightKg": 0.25, "valueGp": 10, "rarity": "Common", "description": "Drawstring velvet purse smelling faintly of brass."},
   {"name": "Goblin Coin Pouch", "category": "Treasure", "weightKg": 0.25, "valueGp": 6, "rarity": "Common", "description": "Greasy scrap pouch stuffed with chipped trade bits."},
   {"name": "Roadside Purse", "category": "Treasure", "weightKg": 0.25, "valueGp": 12, "rarity": "Common", "description": "Cutpurse booty holding mixed silver fragments."},
   {"name": "Raider Satchel", "category": "Gear", "weightKg": 0.8, "valueGp": 8, "rarity": "Common", "description": "Tattered canvas bag strapped with worn buckles."},
   {"name": "Silver Signet", "category": "Treasure", "weightKg": 0.05, "valueGp": 25, "rarity": "Common", "description": "Polished silver ring bearing a merchant emblem.", "slot": "ring"},
-  {"name": "Ruby Brooch", "category": "Treasure", "weightKg": 0.1, "valueGp": 75, "rarity": "Uncommon", "description": "Bright scarlet stone framed in tarnished brass.", "slot": "amulet"},
+  {"name": "Ruby Brooch", "category": "Treasure", "weightKg": 0.1, "valueGp": 75, "rarity": "Uncommon", "description": "Bright scarlet stone framed in tarnished brass.", "slot": "neck"},
   {"name": "Amber Gem", "category": "Treasure", "weightKg": 0.1, "valueGp": 35, "rarity": "Common", "description": "Warm golden resin enclosing a tiny ancient leaf."},
-  {"name": "Gilded Brooch", "category": "Treasure", "weightKg": 0.1, "valueGp": 45, "rarity": "Uncommon", "description": "Fine leaf-shaped pin washed in gleaming gold.", "slot": "amulet"},
+  {"name": "Gilded Brooch", "category": "Treasure", "weightKg": 0.1, "valueGp": 45, "rarity": "Uncommon", "description": "Fine leaf-shaped pin washed in gleaming gold.", "slot": "neck"},
   {"name": "Ruby Goblet", "category": "Treasure", "weightKg": 0.6, "valueGp": 120, "rarity": "Rare", "description": "Ornate wine cup studded with deep red cabochons."},
-  {"name": "Ancient Sovereign Crown", "category": "Treasure", "weightKg": 0.9, "valueGp": 450, "rarity": "Very Rare", "description": "Bent gold circlet etched with vanished kings.", "slot": "helm"},
-  {"name": "Crude Gold Torque", "category": "Treasure", "weightKg": 0.5, "valueGp": 55, "rarity": "Uncommon", "description": "Twisted heavy neckband beaten from raw ore.", "slot": "amulet"},
+  {"name": "Ancient Sovereign Crown", "category": "Treasure", "weightKg": 0.9, "valueGp": 450, "rarity": "Very Rare", "description": "Bent gold circlet etched with vanished kings.", "slot": "head"},
+  {"name": "Crude Gold Torque", "category": "Treasure", "weightKg": 0.5, "valueGp": 55, "rarity": "Uncommon", "description": "Twisted heavy neckband beaten from raw ore.", "slot": "neck"},
   {"name": "Chipped Burial Ring", "category": "Treasure", "weightKg": 0.05, "valueGp": 16, "rarity": "Common", "description": "Tarnished funerary ring found in old stone tombs.", "slot": "ring"},
   {"name": "Dark Silver Ring", "category": "Treasure", "weightKg": 0.05, "valueGp": 32, "rarity": "Uncommon", "description": "Dull smoky band cold against the knuckles.", "slot": "ring"},
   {"name": "Velvet Noble Signet", "category": "Treasure", "weightKg": 0.05, "valueGp": 65, "rarity": "Uncommon", "description": "Fine silk-boxed crest ring worn by court insiders.", "slot": "ring"},
@@ -4329,19 +4485,25 @@ const ITEM_TEMPLATES = [
   {"name": "Cinder-Core Ember", "category": "Treasure", "weightKg": 0.2, "valueGp": 95, "rarity": "Rare", "description": "Warm pulsing coal that refuses to turn to ash."},
   // --- LEGENDARY RELICS (Tier 4 / Boss Hoards) ---
   {"name": "Arkenstone", "category": "Treasure", "world": "lotr", "weightKg": 0.3, "valueGp": 5000, "rarity": "Legendary", "description": "Heart of the Mountain — a great white jewel glowing with inner starlight."},
-  {"name": "Mithril Coat", "category": "Armor", "world": "lotr", "weightKg": 2.0, "valueGp": 4500, "rarity": "Legendary", "acBonus": 4, "magicBonus": 3, "rarityTag": "Legendary", "description": "Feather-light Dwarven mail forged from true-silver that turns aside mortal spears."},
+  {"name": "Mithril Coat", "category": "Armor", "world": "lotr", "slot": "armor", "baseAc": 15, "dexCap": 4, "weightKg": 2.0, "valueGp": 4500, "rarity": "Legendary", "acBonus": 4, "magicBonus": 3, "rarityTag": "Legendary", "description": "Feather-light Dwarven mail forged from true-silver that turns aside mortal spears."},
   {"name": "Glamdring", "category": "Weapon", "world": "lotr", "weightKg": 1.4, "valueGp": 3800, "rarity": "Legendary", "dmg": "1d10+3 slashing", "ability": "str", "rangeType": "melee", "magicBonus": 3, "description": "Foe-hammer of Gondolin; blazes pale blue when goblins or orcs draw near."},
   {"name": "Orcrist", "category": "Weapon", "world": "lotr", "weightKg": 1.4, "valueGp": 3600, "rarity": "Legendary", "dmg": "1d10+3 slashing", "ability": "str", "rangeType": "melee", "magicBonus": 3, "description": "Goblin-cleaver — an ancient Elven blade feared in every cavern beneath the mountains."},
   {"name": "Sting", "category": "Weapon", "world": "lotr", "weightKg": 0.7, "valueGp": 2800, "rarity": "Legendary", "dmg": "1d6+3 piercing", "ability": "dex", "rangeType": "melee", "finesse": true, "magicBonus": 2, "description": "Keen Elven shortsword that warns its bearer with cold blue radiance."},
   {"name": "Elder Wand", "category": "Weapon", "world": "hp", "weightKg": 0.2, "valueGp": 5200, "rarity": "Legendary", "dmg": "2d6+3 force", "ability": "int", "rangeType": "ranged", "magicBonus": 3, "description": "An elder-wood wand of unmatched spellcraft, whispered to conquer death itself."},
-  {"name": "Cloak of Invisibility", "category": "Armor", "world": "hp", "weightKg": 0.8, "valueGp": 4400, "rarity": "Legendary", "acBonus": 2, "magicBonus": 3, "description": "Silvery heirloom weave that bends light cleanly around its wearer."},
+  {"name": "Cloak of Invisibility", "category": "Armor", "world": "hp", "slot": "cloak", "weightKg": 0.8, "valueGp": 4400, "rarity": "Legendary", "acBonus": 2, "magicBonus": 3, "description": "Silvery heirloom weave that bends light cleanly around its wearer."},
   {"name": "Longclaw", "category": "Weapon", "world": "got", "weightKg": 1.8, "valueGp": 3500, "rarity": "Legendary", "dmg": "1d10+3 slashing", "ability": "str", "rangeType": "melee", "magicBonus": 3, "description": "Valyrian steel bastard sword bearing a pale wolf pommel; bites cleanly through dark frost."},
   {"name": "Dark Sister", "category": "Weapon", "world": "got", "weightKg": 1.3, "valueGp": 3400, "rarity": "Legendary", "dmg": "1d8+3 slashing", "ability": "dex", "rangeType": "melee", "finesse": true, "magicBonus": 3, "description": "Slender Valyrian blade balanced for swift, deadly strikes."},
   {"name": "Valyrian Greatsword", "category": "Weapon", "world": "got", "weightKg": 2.4, "valueGp": 4200, "rarity": "Legendary", "dmg": "2d6+3 slashing", "ability": "str", "rangeType": "melee", "twoHanded": true, "magicBonus": 3, "description": "Rippled dragon-forged steel capable of cleaving heavy plate and icy wraiths alike."},
   {"name": "Sorcerer's Ember", "category": "Treasure", "world": "kk", "weightKg": 0.3, "valueGp": 3900, "rarity": "Legendary", "description": "A radiant core of pure dreamlight that pushes back the darkest Overtaker shadows."},
-  {"name": "Starlight Aegis", "category": "Armor", "world": "kk", "weightKg": 1.8, "valueGp": 3600, "rarity": "Legendary", "acBonus": 3, "magicBonus": 3, "description": "Shimmering warded shield-cloak humming with castle-born magic."},
-  {"name": "Phoenix Crown", "category": "Armor", "world": "hg", "weightKg": 0.6, "valueGp": 3700, "rarity": "Legendary", "acBonus": 2, "magicBonus": 3, "description": "Burnished golden diadem forged in defiance, bolstering courage under fire."},
+  {"name": "Starlight Aegis", "category": "Shield", "world": "kk", "slot": "shield", "weightKg": 1.8, "valueGp": 3600, "rarity": "Legendary", "acBonus": 3, "magicBonus": 3, "description": "Shimmering warded shield-cloak humming with castle-born magic."},
+  {"name": "Phoenix Crown", "category": "Armor", "world": "hg", "slot": "head", "weightKg": 0.6, "valueGp": 3700, "rarity": "Legendary", "acBonus": 2, "magicBonus": 3, "description": "Burnished golden diadem forged in defiance, bolstering courage under fire."},
   {"name": "Mockingjay Longbow", "category": "Weapon", "world": "hg", "weightKg": 1.1, "valueGp": 3200, "rarity": "Legendary", "dmg": "1d8+3 piercing", "ability": "dex", "rangeType": "ranged", "twoHanded": true, "magicBonus": 3, "description": "Carbon-forged symbol of rebellion whose arrows fly dead true across any arena."},
+  // --- LEGS & EARRINGS (Expanded 5.5e Wearable Slots) ---
+  {"name": "Studded Leather Leggings", "category": "Gear", "weightKg": 1.6, "valueGp": 28, "rarity": "Common", "slot": "legs", "description": "Supple leather leg guards reinforced with riveted bronze studs."},
+  {"name": "Reinforced Steel Cuisses", "category": "Gear", "weightKg": 3.0, "valueGp": 140, "rarity": "Uncommon", "slot": "legs", "acBonus": 1, "description": "Articulated steel thigh and shin plates granting +1 AC."},
+  {"name": "Silver Leaf Earring", "category": "Treasure", "world": "lotr", "weightKg": 0.02, "valueGp": 45, "rarity": "Common", "slot": "earring", "description": "Delicate hammered silver leaf worn on the ear."},
+  {"name": "Runed Ear Stud", "category": "Treasure", "weightKg": 0.02, "valueGp": 180, "rarity": "Uncommon", "slot": "earring", "effect": "Steady poise against startling noise and dread.", "description": "Tiny engraved obsidian stud humming faintly with warding runes."},
+  {"name": "Elven Star-Drop Earrings", "category": "Treasure", "world": "lotr", "weightKg": 0.03, "valueGp": 520, "rarity": "Rare", "slot": "earring", "acBonus": 1, "effect": "+1 AC and sharp twilight awareness.", "description": "Pale moonstone pendants gleaming softly like distant stars."},
 ];
 
 const ITEM_TEMPLATE_MAP = (() => {
@@ -4414,6 +4576,49 @@ const pickThematicDrops = ({ worldId = '', tier = 1, count = 1, exclude = [], is
     chosen.push(item.name);
   }
   return chosen;
+};
+
+const normalizeSlotKey = (s = '') => {
+  const k = String(s || '').trim().toLowerCase();
+  if (k === 'helm' || k === 'helmet' || k === 'headgear') return 'head';
+  if (k === 'gloves' || k === 'glove' || k === 'gauntlets') return 'hands';
+  if (k === 'bracers' || k === 'bracer' || k === 'vambraces') return 'wrists';
+  if (k === 'amulet' || k === 'necklace' || k === 'pendant') return 'neck';
+  if (k === 'feet' || k === 'foot' || k === 'shoes') return 'boots';
+  if (k === 'greaves' || k === 'leggings' || k === 'cuisses') return 'legs';
+  if (k === 'waist' || k === 'girdle') return 'belt';
+  if (k === 'ear' || k === 'ears' || k === 'earrings') return 'earring';
+  if (k === 'ring1' || k === 'ring2') return 'ring';
+  if (k === 'focus' || k === 'artifact') return 'trinket';
+  return k;
+};
+
+const inferWearableSlot = (item) => {
+  if (!item) return '';
+  const obj = typeof item === 'object' ? item : { name: String(item || '') };
+  const explicit = normalizeSlotKey(obj.slot || '');
+  const lowName = String(obj.name || '').trim().toLowerCase();
+  const cat = String(obj.category || '').trim();
+
+  // Explicit normalized slot takes priority (except fix legacy greaves-as-boots / masks)
+  if (/greaves|leggings|trousers|cuisses|pants|breeches|chausses/.test(lowName)) return 'legs';
+  if (/\b(war[-\s]?mask|mask|visor|faceguard|helm|helmet|greathelm|crown|circlet|diadem|tiara|cap|hat|hood|cowl|goggles)\b/.test(lowName)) return 'head';
+  if (explicit && ['weapon', 'shield', 'armor', 'head', 'cloak', 'legs', 'boots', 'belt', 'hands', 'wrists', 'neck', 'earring', 'ring', 'trinket'].includes(explicit)) {
+    return explicit;
+  }
+  if (/\b(earring|earrings|ear[-\s]?stud|ear[-\s]?cuff)\b/.test(lowName)) return 'earring';
+  if (/\b(cloak|mantle|cape|shroud)\b/.test(lowName)) return 'cloak';
+  if (/\b(boots|boot|sandals|slippers|shoes)\b/.test(lowName)) return 'boots';
+  if (/\b(belt|girdle|sash)\b/.test(lowName)) return 'belt';
+  if (/\b(gloves|glove|gauntlets|gauntlet|mitts)\b/.test(lowName)) return 'hands';
+  if (/\b(bracers|bracer|armguards|armguard|vambraces|vambrace|cuffs)\b/.test(lowName)) return 'wrists';
+  if (/\b(amulet|necklace|pendant|brooch|medallion|torque|choker|locket)\b/.test(lowName)) return 'neck';
+  if (/\b(ring|signet|band)\b/.test(lowName)) return 'ring';
+  if (/\b(wand|pin|badge|token|relic|talisman|orb|focus|phial|compass|charm)\b/.test(lowName)) return 'trinket';
+  if (cat === 'Weapon') return 'weapon';
+  if (cat === 'Shield') return 'shield';
+  if (cat === 'Armor') return 'armor';
+  return '';
 };
 
 const hydrateLootItem = (rawItem) => {
@@ -4561,7 +4766,7 @@ const hydrateLootItem = (rawItem) => {
     category,
     qty: Number(orig.qty) > 0 ? Number(orig.qty) : 1,
     equipped: Boolean(orig.equipped),
-    slot: slot || orig.slot || undefined,
+    slot: inferWearableSlot({ name: rawName, category, slot: slot || orig.slot }) || undefined,
     weightKg: Number(weightKg.toFixed ? weightKg.toFixed(2) : weightKg),
     cost,
     valueGp: cost,
@@ -5883,7 +6088,7 @@ const stripHiddenTags = (text = '') =>
   stripTacticalMapLeak(String(text))
     .replace(/\[(HP|XP|GOLD|PET_HP):\s*[+-]?\d+\]/gi, '')
     .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|CHAPTER_ADVANCE|ADVANCE_CHAPTER|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|ENEMY|PET_ADD|COMP_JOIN|COMP_LEAVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|MOVE):[^\]]+\]/gi, '')
+    .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|ENEMY|PET_ADD|COMP_JOIN|COMP_LEAVE|COMPANION_JOIN|COMPANION_LEAVE|COMPANION_DEPART|COMPANION_SEPARATE|PARTY_LEAVE|COMPANION_RETURN|COMPANION_REJOIN|COMPANION_ARRIVE|COMPANION_EVOLVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|MOVE):[^\]]+\]/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -6689,6 +6894,11 @@ export default function App() {
   const [screen, setScreen] = useState('title'); // 'title' | 'builder' | 'game'
   const [activeTab, setActiveTab] = useState('story'); // 'story' | 'sheet' | 'gear' | 'dice' | 'saves'
   const [toast, setToast] = useState(null);
+  const [dramaticArrival, setDramaticArrival] = useState(null);
+  const triggerDramaticArrival = (label, flashType = 'radiant') => {
+    setDramaticArrival({ id: Date.now(), label, flashType });
+    setTimeout(() => setDramaticArrival(prev => (prev && prev.label === label ? null : prev)), flashType === 'radiant' ? 1250 : 950);
+  };
 
   const [campaign, setCampaign] = useState(() => {
     try {
@@ -8826,8 +9036,12 @@ COMBAT NARRATION RULE (HIDDEN ROLLS — CLIENT-RESOLVED):
 - When combat concludes, include [BATTLE_END].
 COMPANION BALANCE & TRADE RULES:
 - Companions have extra plot-armor HP so they aren't easily killed early, but they MUST act in support/flanking roles at the player's level—NEVER overshadow or one-shot encounters.
-- If a canonical character (e.g., Bilbo Baggins, Thorin, Balin, Kili, Fili, etc.) joins the traveling party in the story, emit [COMP_JOIN: FullName | ShortRole] (e.g., [COMP_JOIN: Bilbo Baggins | Burglar • Hobbit]) so the Companions tab updates automatically.
-- If a companion leaves, separates, or falls in the story, emit [COMP_LEAVE: FullName] to remove them from the active party.
+- CANON COMPANION PRESENCE & EVOLUTION (honor novel departures, rescues & transformations!):
+  - If a canonical character joins fresh, emit [COMP_JOIN: FullName | ShortRole] (e.g., [COMP_JOIN: Bilbo Baggins | Burglar • Hobbit]).
+  - If a companion departs or separates temporarily (e.g., Gandalf leaving before Mirkwood in The Hobbit), emit [COMPANION_LEAVE: FullName | brief reason] so their saved level/XP are preserved under "Elsewhere in the Story".
+  - If a departed companion rejoins quietly in the story, emit [COMPANION_RETURN: FullName].
+  - If a companion bursts in for a dramatic mid-battle rescue (e.g., Gandalf rescuing the party against the Great Goblin), emit [COMPANION_ARRIVE: FullName | heal=N | flash] (or omit heal if none) — triggers a blazing white-gold flash and drops them straight into battle!
+  - If a companion canonically transforms/evolves (e.g., Gandalf the Grey -> Gandalf the White after the Balrog), emit [COMPANION_EVOLVE: Old Name -> New Name | brief note] — updates them in place with radiant power and a bright flash.
 - If the player gives or trades an item/gold with a companion, include [COMP_GEAR_ADD: CompanionName | ItemName], [COMP_GEAR_REMOVE: CompanionName | ItemName], or [COMP_GOLD: CompanionName | +/-amount].
 - LOCATION & CHAPTER TRACKING: Whenever the party arrives at a new town, building, landmark, or area, emit [LOCATION: LocationName | Short 1-2 sentence description]. Whenever the party enters a new chapter region of the book, also emit [CHAPTER: N] (1-based chapter number matching the book's chapter path) so the header, World Atlas pin, and Chronicle stay in sync.
 AUTO-SHEET SYNC RULES:
@@ -9156,18 +9370,59 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       const addGearMatches = [...reply.matchAll(/\[COMP_GEAR_ADD:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/g)];
       const remGearMatches = [...reply.matchAll(/\[COMP_GEAR_REMOVE:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/g)];
       const goldMatches = [...reply.matchAll(/\[COMP_GOLD:\s*([^|\]]+?)\s*\|\s*([+-]?\d+)\s*\]/g)];
-      if (parsedActions.companionsJoined.length || parsedActions.companionsLeft.length) {
+      if (
+        parsedActions.companionsJoined.length ||
+        parsedActions.companionsLeft.length ||
+        parsedActions.companionsReturned.length ||
+        parsedActions.companionsArrived.length ||
+        parsedActions.companionsEvolved.length
+      ) {
+        const pendingArrivals = [];
         setCampaign(prev => {
           let nextComps = [...(prev.companions || [])];
-          parsedActions.companionsJoined.forEach(entry => {
-            const [rawName, rawRole] = entry.split('|').map(s => s.trim());
-            if (!rawName) return;
-            const joinKey = getCanonicalCompanionKey(rawName) || rawName.toLowerCase();
-            const exists = nextComps.some(c => {
+          let nextDeparted = [...(prev.departedCompanions || [])];
+          let nextHistory = [...(prev.history || [])];
+          let nextHeroHp = prev.character?.hp;
+
+          const findByKey = (arr, name) => {
+            const k = getCanonicalCompanionKey(name) || String(name || '').toLowerCase();
+            return arr.findIndex(c => {
               const nm = typeof c === 'string' ? c : c.name;
-              return (getCanonicalCompanionKey(nm) || nm.toLowerCase()) === joinKey;
+              return (getCanonicalCompanionKey(nm) || nm.toLowerCase()) === k;
             });
-            if (!exists) {
+          };
+
+          // Departures -> archive in departedCompanions preserving XP, level, HP, stance & reason
+          parsedActions.companionsLeft.forEach(entry => {
+            const [rawName, rawReason] = String(entry || '').split('|').map(s => s.trim());
+            if (!rawName) return;
+            const idx = findByKey(nextComps, rawName);
+            if (idx >= 0) {
+              const leaving = getRichCompanion(nextComps[idx]);
+              nextComps.splice(idx, 1);
+              const depIdx = findByKey(nextDeparted, leaving.name);
+              const archived = { ...leaving, reason: rawReason || 'Parted ways in the story' };
+              if (depIdx >= 0) nextDeparted[depIdx] = archived;
+              else nextDeparted.push(archived);
+              nextHistory.unshift(`${leaving.name} departed (${archived.reason}).`);
+              showToast(`${leaving.name} left the party (saved under Elsewhere in the Story).`);
+            }
+          });
+
+          // Fresh joins (checks departedCompanions first to avoid losing XP or duplicating)
+          parsedActions.companionsJoined.forEach(entry => {
+            const [rawName, rawRole] = String(entry || '').split('|').map(s => s.trim());
+            if (!rawName) return;
+            if (findByKey(nextComps, rawName) >= 0) return;
+            const depIdx = findByKey(nextDeparted, rawName);
+            if (depIdx >= 0) {
+              const restored = { ...nextDeparted[depIdx] };
+              delete restored.reason;
+              nextDeparted.splice(depIdx, 1);
+              nextComps.push(restored);
+              nextHistory.unshift(`${restored.name} rejoined the party.`);
+              pendingArrivals.push({ label: `✦ ${restored.name} Returns! ✦`, flashType: shouldTriggerRadiantFlash(restored.name) });
+            } else {
               nextComps.push(getRichCompanion({
                 id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                 name: rawName,
@@ -9176,21 +9431,76 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               showToast(`${rawName} joined your party!`);
             }
           });
-          parsedActions.companionsLeft.forEach(rawName => {
-            const name = rawName.trim().toLowerCase();
-            if (!name) return;
-            const leaveKey = getCanonicalCompanionKey(rawName) || name;
-            const before = nextComps.length;
-            nextComps = nextComps.filter(c => {
-              const nm = typeof c === 'string' ? c : c.name;
-              return (getCanonicalCompanionKey(nm) || nm.toLowerCase()) !== leaveKey;
-            });
-            if (nextComps.length < before) {
-              showToast(`${rawName.trim()} left your party.`);
+
+          // Returns -> restore exact saved XP, level, kit from departedCompanions
+          parsedActions.companionsReturned.forEach(entry => {
+            const rawName = String(entry || '').split('|')[0].trim();
+            if (!rawName) return;
+            if (findByKey(nextComps, rawName) >= 0) return;
+            const depIdx = findByKey(nextDeparted, rawName);
+            const restored = depIdx >= 0
+              ? (() => { const r = { ...nextDeparted[depIdx] }; delete r.reason; nextDeparted.splice(depIdx, 1); return r; })()
+              : getRichCompanion({ id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: rawName });
+            nextComps.push(restored);
+            nextHistory.unshift(`${restored.name} returned to the company.`);
+            pendingArrivals.push({ label: `✦ ${restored.name} Returns! ✦`, flashType: shouldTriggerRadiantFlash(restored.name) });
+          });
+
+          // Mid-battle dramatic rescues
+          parsedActions.companionsArrived.forEach(entry => {
+            const { name: rawName, heal, forceFlash } = parseCompanionArrivalPayload(entry);
+            if (!rawName) return;
+            if (findByKey(nextComps, rawName) < 0) {
+              const depIdx = findByKey(nextDeparted, rawName);
+              const restored = depIdx >= 0
+                ? (() => { const r = { ...nextDeparted[depIdx] }; delete r.reason; nextDeparted.splice(depIdx, 1); return r; })()
+                : getRichCompanion({ id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: rawName });
+              nextComps.push(restored);
+            }
+            if (heal > 0) {
+              nextHeroHp = Math.min(prev.character.maxHp, (prev.character.hp || 0) + heal);
+              nextComps = nextComps.map(c => ({ ...c, hp: Math.min(c.maxHp ?? 28, (c.hp ?? 28) + heal) }));
+            }
+            nextHistory.unshift(`${rawName} arrived dramatically${heal > 0 ? ` (+${heal} HP to allies)` : ''}!`);
+            pendingArrivals.push({ label: `✦ ${rawName} Arrives! ✦`, flashType: shouldTriggerRadiantFlash(rawName, { isArrive: true, forceFlash }) });
+          });
+
+          // Canon evolutions (e.g., Gandalf the Grey -> Gandalf the White)
+          parsedActions.companionsEvolved.forEach(entry => {
+            const ev = parseCompanionEvolvePayload(entry);
+            if (!ev) return;
+            const idx = findByKey(nextComps, ev.oldName);
+            if (idx >= 0) {
+              const cur = getRichCompanion(nextComps[idx]);
+              const boostHp = Math.round((cur.maxHp || 36) * 0.25);
+              const nextMaxHp = (cur.maxHp || 36) + boostHp;
+              nextComps[idx] = {
+                ...cur,
+                name: ev.newName,
+                maxHp: nextMaxHp,
+                hp: nextMaxHp,
+                ac: (cur.ac || 13) + 1,
+                evolvedNote: ev.note || `Evolved from ${ev.oldName}`,
+                stats: { ...(cur.stats || {}), wis: Math.min(20, (cur.stats?.wis || 14) + 2), cha: Math.min(20, (cur.stats?.cha || 14) + 2) }
+              };
+              nextHistory.unshift(`${ev.oldName} returned as ${ev.newName}!`);
+              pendingArrivals.push({ label: `✦ ${ev.newName} Returns! ✦`, flashType: 'radiant' });
             }
           });
-          return { ...prev, companions: nextComps };
+
+          nextComps = dedupeCompanions(nextComps);
+          return {
+            ...prev,
+            character: { ...prev.character, hp: nextHeroHp },
+            companions: nextComps,
+            departedCompanions: nextDeparted,
+            history: nextHistory
+          };
         });
+        if (pendingArrivals.length > 0) {
+          const top = pendingArrivals[pendingArrivals.length - 1];
+          triggerDramaticArrival(top.label, top.flashType);
+        }
       }
       if (addGearMatches.length || remGearMatches.length || goldMatches.length) {
         setCampaign(prev => ({
@@ -9430,13 +9740,57 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
   };
 
   const toggleEquip = (id) => {
-    setCampaign(prev => ({
-      ...prev,
-      character: {
-        ...prev.character,
-        inventory: prev.character.inventory.map(i => i.id === id ? { ...i, equipped: !i.equipped } : i)
+    setCampaign(prev => {
+      const inv = prev.character.inventory || [];
+      const targetRaw = inv.find(i => i.id === id);
+      if (!targetRaw) return prev;
+      const target = hydrateLootItem(targetRaw);
+      const targetSlot = inferWearableSlot(target);
+      const turningOn = !targetRaw.equipped;
+
+      if (!turningOn) {
+        return {
+          ...prev,
+          character: {
+            ...prev.character,
+            inventory: inv.map(i => i.id === id ? { ...i, equipped: false, equippedSlot: undefined } : i)
+          }
+        };
       }
-    }));
+
+      if (targetSlot === 'ring') {
+        const ring1Taken = inv.some(i => i.id !== id && i.equipped && (i.equippedSlot === 'ring1' || (!i.equippedSlot && inferWearableSlot(hydrateLootItem(i)) === 'ring')));
+        const ring2Taken = inv.some(i => i.id !== id && i.equipped && i.equippedSlot === 'ring2');
+        const nextRingSlot = !ring1Taken ? 'ring1' : (!ring2Taken ? 'ring2' : 'ring1');
+        return {
+          ...prev,
+          character: {
+            ...prev.character,
+            inventory: inv.map(i => {
+              if (i.id === id) return { ...i, slot: 'ring', equipped: true, equippedSlot: nextRingSlot };
+              if (i.equipped && (i.equippedSlot === nextRingSlot || (nextRingSlot === 'ring1' && !i.equippedSlot && inferWearableSlot(hydrateLootItem(i)) === 'ring'))) {
+                return { ...i, equipped: false, equippedSlot: undefined };
+              }
+              return i;
+            })
+          }
+        };
+      }
+
+      return {
+        ...prev,
+        character: {
+          ...prev.character,
+          inventory: inv.map(i => {
+            if (i.id === id) return { ...i, ...(targetSlot ? { slot: targetSlot } : {}), equipped: true, ...(targetSlot ? { equippedSlot: targetSlot } : {}) };
+            if (targetSlot && i.equipped && inferWearableSlot(hydrateLootItem(i)) === targetSlot) {
+              return { ...i, equipped: false, equippedSlot: undefined };
+            }
+            return i;
+          })
+        }
+      };
+    });
   };
 
   const removeItem = (id) => {
@@ -10786,6 +11140,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
   return (
     <div className={`h-screen overflow-hidden flex flex-col ${readTheme === 'parchment' ? 'bg-amber-50 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
       {/* Toast */}
+      <DramaticArrivalOverlay arrival={dramaticArrival} />
       {toast && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-amber-500 text-slate-950 font-bold text-xs shadow-lg">
           {toast}
@@ -12625,12 +12980,25 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         {/* ================= GEAR & EQUIPMENT TAB ================= */}
         {activeTab === 'gear' && (() => {
           const inv = (char.inventory || []).map(hydrateLootItem);
-          const equippedArmor = inv.find(i => i.equipped && i.category === 'Armor');
-          const equippedWeapon = inv.find(i => i.equipped && i.category === 'Weapon');
-          const equippedShield = inv.find(i => i.equipped && i.category === 'Shield');
-          const equippedCloak = inv.find(i => i.equipped && (i.slot === 'cloak' || /cloak|mantle|cape/i.test(i.name || '')));
-          const equippedRing = inv.find(i => i.equipped && (i.slot === 'ring' || i.name?.toLowerCase().includes('ring')));
-          const equippedAmulet = inv.find(i => i.equipped && (i.slot === 'amulet' || i.name?.toLowerCase().includes('amulet') || i.name?.toLowerCase().includes('wand')));
+          const slotOf = (it) => inferWearableSlot(it);
+          const equippedBySlot = (s) => inv.find(i => i.equipped && slotOf(i) === s);
+          const equippedWeapon = equippedBySlot('weapon');
+          const equippedShield = equippedBySlot('shield');
+          const equippedHead = equippedBySlot('head');
+          const equippedArmor = equippedBySlot('armor');
+          const equippedCloak = equippedBySlot('cloak');
+          const equippedLegs = equippedBySlot('legs');
+          const equippedBoots = equippedBySlot('boots');
+          const equippedBelt = equippedBySlot('belt');
+          const equippedHands = equippedBySlot('hands');
+          const equippedWrists = equippedBySlot('wrists');
+          const equippedNeck = equippedBySlot('neck');
+          const equippedEarring = equippedBySlot('earring');
+          const equippedRings = inv.filter(i => i.equipped && slotOf(i) === 'ring');
+          const equippedRing1 = equippedRings.find(i => i.equippedSlot === 'ring1') || equippedRings[0] || null;
+          const equippedRing2 = equippedRings.find(i => i.equippedSlot === 'ring2' && i.id !== equippedRing1?.id) || equippedRings.find(i => i.id !== equippedRing1?.id) || null;
+          const equippedTrinket = equippedBySlot('trinket');
+          const attunedCount = inv.filter(i => i.equipped && (i.rarity === 'Rare' || i.rarity === 'Very Rare' || i.rarity === 'Legendary' || (i.magicBonus || 0) > 0)).length;
           const selectedItem = inv.find(i => i.id === selectedGearId) || GEAR_CATALOG.find(i => i.id === selectedGearId) || null;
 
           const SlotSvg = ({ type }) => {
@@ -12653,6 +13021,41 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             if (type === 'cloak') return (
               <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M9 3h6l4 18H5L9 3z" /><path d="M9 3c1.5 2 4.5 2 6 0" />
+              </svg>
+            );
+            if (type === 'head') return (
+              <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5 13a7 7 0 0 1 14 0v4l-2 2h-3l-2-3-2 3H7l-2-2v-4z" /><path d="M9 12h6" />
+              </svg>
+            );
+            if (type === 'legs') return (
+              <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M7 4h10l-1 16h-3l-1-9-1 9H8L7 4z" />
+              </svg>
+            );
+            if (type === 'boots') return (
+              <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M7 4h5v9l5 3v4H6v-4l1-2V4z" />
+              </svg>
+            );
+            if (type === 'belt') return (
+              <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="9" width="18" height="6" rx="1.5" /><rect x="9.5" y="8" width="5" height="8" rx="1" />
+              </svg>
+            );
+            if (type === 'hands') return (
+              <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M8 11V5a1.5 1.5 0 0 1 3 0v5m0-4a1.5 1.5 0 0 1 3 0v4m0-3a1.5 1.5 0 0 1 3 0v6a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5v-3a1.5 1.5 0 0 1 3 0" />
+              </svg>
+            );
+            if (type === 'wrists') return (
+              <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="5" y="7" width="14" height="10" rx="3" /><path d="M9 7v10M15 7v10" />
+              </svg>
+            );
+            if (type === 'earring') return (
+              <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="7" r="2.5" /><path d="M12 9.5v3" /><path d="M12 12.5l3 4.5-3 3.5-3-3.5 3-4.5z" />
               </svg>
             );
             if (type === 'ring') return (
@@ -12724,13 +13127,42 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               </div>
 
               {gearSubTab === 'loadout' && (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <SlotCard label="Main Hand" item={equippedWeapon} type="weapon" />
-                  <SlotCard label="Off Hand / Shield" item={equippedShield} type="shield" />
-                  <SlotCard label="Chest / Armor" item={equippedArmor} type="armor" />
-                  <SlotCard label="Cloak / Back" item={equippedCloak} type="cloak" />
-                  <SlotCard label="Ring" item={equippedRing} type="ring" />
-                  <SlotCard label="Amulet / Focus" item={equippedAmulet} type="amulet" />
+                <div className="space-y-3">
+                  {attunedCount > 0 && (
+                    <div className="flex items-center justify-end px-1 text-[10px] font-bold uppercase tracking-wider text-violet-300/90">
+                      Attuned: {Math.min(3, attunedCount)} / 3
+                    </div>
+                  )}
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1">Weapons &amp; Hands</div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <SlotCard label="Main Hand" item={equippedWeapon} type="weapon" />
+                      <SlotCard label="Off Hand / Shield" item={equippedShield} type="shield" />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1">Armor &amp; Body</div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <SlotCard label="Helmet / Head" item={equippedHead} type="head" />
+                      <SlotCard label="Armor / Chest" item={equippedArmor} type="armor" />
+                      <SlotCard label="Cloak / Back" item={equippedCloak} type="cloak" />
+                      <SlotCard label="Legs / Greaves" item={equippedLegs} type="legs" />
+                      <SlotCard label="Boots / Feet" item={equippedBoots} type="boots" />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1">Accessories</div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <SlotCard label="Belt / Waist" item={equippedBelt} type="belt" />
+                      <SlotCard label="Gloves / Hands" item={equippedHands} type="hands" />
+                      <SlotCard label="Bracers / Wrists" item={equippedWrists} type="wrists" />
+                      <SlotCard label="Amulet / Neck" item={equippedNeck} type="neck" />
+                      <SlotCard label="Earring / Ears" item={equippedEarring} type="earring" />
+                      <SlotCard label="Ring 1" item={equippedRing1} type="ring" />
+                      <SlotCard label="Ring 2" item={equippedRing2} type="ring" />
+                      <SlotCard label="Trinket / Focus" item={equippedTrinket} type="trinket" />
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -13443,6 +13875,24 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       </div>
                     )}
                   </>
+                )}
+                {Array.isArray(campaign.departedCompanions) && campaign.departedCompanions.length > 0 && (
+                  <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">
+                      Elsewhere in the Story ({campaign.departedCompanions.length})
+                    </div>
+                    <div className="space-y-1.5">
+                      {campaign.departedCompanions.map(dc => (
+                        <div key={dc.id || dc.name} className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80 flex items-center justify-between gap-2 text-xs opacity-80">
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-300 truncate">{dc.name}</div>
+                            <div className="text-[10px] text-slate-500 truncate">{dc.reason || 'Parted ways in the story'}</div>
+                          </div>
+                          <span className="text-[10px] font-semibold text-slate-400 shrink-0">Lv. {dc.level || 1}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
               )}
@@ -14719,7 +15169,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         const allFoes = mapTokens.filter(t => t.type === 'enemy');
         const equippedWeapons = (char.inventory || []).filter(i => i.equipped && i.category === 'Weapon');
         const equippedWeapon = equippedWeapons[0] || null;
-        const offhandWeapon = equippedWeapons[1] || null;
+        const offhandWeapon = getOffhandWeapon(char, equippedWeapon);
         const consumables = (char.inventory || []).filter(i => i.category === 'Consumable' && (i.qty ?? 1) > 0);
         const heroCantrips = (char.cantrips || []).map(sp => ({
           name: typeof sp === 'string' ? sp : sp?.name || 'Cantrip',
