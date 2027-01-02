@@ -190,6 +190,70 @@ const getSkillModCore = (skillName, actor, fallbackSkillRanks = {}) => {
   return base + (profLevel === 'expert' ? pb * 2 : profLevel === 'proficient' ? pb : 0);
 };
 
+// Automatic Silent Client-Side Skill Check Detector & Roller (all 18 5.5e skills)
+const SKILL_CHECK_PATTERNS = [
+  ['Sleight of Hand', /\b(?:pickpocket|pick\s+lock|lockpick|pick\s+the\s+lock|disarm\s+(?:the\s+)?trap|palm\s+(?:the|a|an)|steal\s+(?:the|a|an|his|her|their)|snatch\s+(?:the|a|an))\b/i],
+  ['Stealth', /\b(?:sneak|sneaking|creep|creeping|hide|hiding|tiptoe|slip\s+past|move\s+quietly|stay\s+hidden|in\s+the\s+shadows|stealthily|stealth)\b/i],
+  ['Intimidation', /\b(?:intimidate|threaten|scare|menace|glare\s+at|roar\s+at|demand\s+they|cow\s+them|bluster|coerce)\b/i],
+  ['Persuasion', /\b(?:persuade|convince|negotiate|plead|reason\s+with|bargain|diplomacy|diplomatic|sweet[- ]talk|appeal\s+to)\b/i],
+  ['Deception', /\b(?:lie\s+to|bluff|deceive|pretend|disguise|trick\s+them|forge\s+(?:a|the)|mislead|con\s+them|lie\s+about)\b/i],
+  ['Investigation', /\b(?:search\s+(?:the|for)|inspect|examine|investigate|study\s+(?:the|this)|clues?|secret\s+door|hidden\s+(?:door|switch|compartment|latch)|loot\s+(?:the\s+)?body|deduce|check\s+for\s+(?:clues|traps))\b/i],
+  ['Insight', /\b(?:read\s+(?:them|him|her|his|their)|sense\s+motive|tell\s+if\s+.*\blying|discern|true\s+intentions?|see\s+through|trust\s+(?:them|him|her)|gauge\s+their)\b/i],
+  ['Perception', /\b(?:look\s+around|keep\s+watch|spot\s+(?:any|the|a)|eavesdrop|listen\s+(?:closely|at|for)|scan\s+(?:the|for)|notice\s+(?:any|if)|peer\s+into|watch\s+for\s+ambush|traps?)\b/i],
+  ['Athletics', /\b(?:climb|jump\s+(?:over|across|onto)|leap\s+(?:over|across)|swim|lift\s+(?:the|a)|shove|grapple|pry\s+open|break\s+down|force\s+open|sprint\s+past)\b/i],
+  ['Acrobatics', /\b(?:vault|flip|balance\s+(?:on|across)|tumble|squeeze\s+through|parkour|acrobatic|tightrope|dodge\s+past)\b/i],
+  ['Arcana', /\b(?:detect\s+magic|arcane|spell\s+rune|enchantment|magical\s+aura|identify\s+(?:the\s+)?spell|magical\s+symbol|eldritch)\b/i],
+  ['History', /\b(?:recall\s+history|ancient\s+history|lore\s+of|historical|remember\s+.*\blegend|heraldry|lineage)\b/i],
+  ['Nature', /\b(?:identify\s+(?:the\s+)?plant|poisonous\s+plant|beast\s+tracks|natural\s+lore|weather\s+sign|flora|fauna)\b/i],
+  ['Religion', /\b(?:pray\s+to|religious\s+symbol|unholy|sacred\s+rite|divine\s+lore|gods?\s+of|shrine\s+meaning)\b/i],
+  ['Medicine', /\b(?:stabilize|tend\s+(?:to|the)\s+wounds?|diagnose|first\s+aid|treat\s+(?:the\s+)?(?:poison|wound|injury)|stitch\s+up)\b/i],
+  ['Survival', /\b(?:track\s+(?:the|them|it)|forage|follow\s+(?:the\s+)?trail|navigate|wilderness|find\s+shelter|find\s+water|read\s+the\s+tracks)\b/i],
+  ['Animal Handling', /\b(?:calm\s+(?:the|a)|soothe\s+(?:the|a)|tame|control\s+(?:the\s+)?(?:horse|mount|beast|hound|wolf)|coax\s+(?:the\s+)?(?:animal|beast))\b/i],
+  ['Performance', /\b(?:perform\s+(?:a|for)|play\s+(?:a\s+)?(?:song|tune|lute)|sing\s+(?:a|for)|entertain|distract\s+the\s+crowd|juggle|recite\s+(?:a|poetry))\b/i]
+];
+
+const detectSkillCheckIntent = (text = '', actionMode = 'do') => {
+  if (actionMode === 'story') return null;
+  const cleaned = String(text || '').trim();
+  if (!cleaned) return null;
+  if (/^\[(?:Dice Roll|Combat Round|Story)/i.test(cleaned)) return null;
+  if (/^(?:hi|hello|hey|greetings|good\s+(?:morning|afternoon|evening)|how\s+are\s+you|what'?s\s+up|thanks|thank\s+you)\b/i.test(cleaned) && cleaned.split(/\s+/).length <= 8) {
+    return null;
+  }
+  for (const [skill, rx] of SKILL_CHECK_PATTERNS) {
+    if (rx.test(cleaned)) return skill;
+  }
+  return null;
+};
+
+const rollSilentSkillCheck = (skill, hero, fallbackSkillRanks = {}, rng = Math.random) => {
+  const baseMod = getSkillModCore(skill, hero, fallbackSkillRanks);
+  const featIds = (hero?.feats || []).map(f => String(f || '').toLowerCase());
+  const hasObservant = featIds.some(f => f.includes('observant'));
+  const hasLucky = featIds.some(f => f.includes('lucky'));
+  const observantBonus = hasObservant && (skill === 'Perception' || skill === 'Investigation') ? 5 : 0;
+  const mod = baseMod + observantBonus;
+
+  let rawDie = rollDie(20, rng);
+  let usedLucky = false;
+  if (hasLucky && rawDie <= 2) {
+    const reroll = rollDie(20, rng);
+    if (reroll > rawDie) rawDie = reroll;
+    usedLucky = true;
+  }
+
+  const total = rawDie + mod;
+  let tier = 'Partial / Standard Success';
+  if (rawDie === 1) tier = 'Critical Mishap';
+  else if (rawDie === 20 || total >= 20) tier = 'Remarkable Success';
+  else if (total >= 16) tier = 'Strong Success';
+  else if (total >= 12) tier = 'Partial / Standard Success';
+  else if (total >= 8) tier = 'Struggle / Complication';
+  else tier = 'Clear Failure';
+
+  return { skill, mod, baseMod, observantBonus, rawDie, usedLucky, total, tier };
+};
+
 /**
  * Infers weapon properties (rangeType, ability, twoHanded, light, reach, masteryKey)
  * cleanly from existing GEAR_CATALOG items in src/App.jsx even when optional fields are omitted.
@@ -10703,6 +10767,7 @@ COMBAT NARRATION RULE (HIDDEN ROLLS — CLIENT-RESOLVED):
 - All combat resolution (attacks, damage, AI companions, enemy turns, conditions, and death saves) happens deterministically on the client.
 - When you receive a [Combat Round ... — Narrate Outcomes Only] message, write 2–3 punchy, vivid story sentences describing ONLY the verified outcomes provided.
 - STRICT RULE: NEVER mention dice, die rolls, d20 results, modifiers, saving throws, difficulty numbers, or AC values anywhere in your narration.
+- HIDDEN SKILL CHECKS: When a user message includes [HIDDEN SKILL CHECK: Skill -> OutcomeTier ...], treat that exact outcome as already rolled and strictly binding — narrate it naturally in story prose without mentioning dice, rolls, numbers, modifiers, or DCs.
 - Do NOT emit [HP:] tags during active client-resolved combat (HP is already updated on the client).
 - When combat concludes, include [BATTLE_END].
 COMPANION BALANCE & TRADE RULES:
@@ -10742,10 +10807,42 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           ? `[Story] ${rawText}`
           : rawText;
     const text = (rawUserMessage || rawText.startsWith('[Dice Roll')) ? rawText : `${speakerPrefix}${modeFormatted}`;
+    let autoCheck = null;
+    try {
+      if (!rawUserMessage && !rawText.startsWith('[Dice Roll') && !rawText.startsWith('[Combat Round')) {
+        const detectedSkill = detectSkillCheckIntent(rawText, inputMode);
+        if (detectedSkill) {
+          const heroForCheck = {
+            ...char,
+            feats: [...new Set([...(char?.feats || []), ...(selectedFeats || [])])],
+            skillRanks: { ...(char?.skillRanks || {}), ...(skillRanks || {}) }
+          };
+          const rolled = rollSilentSkillCheck(detectedSkill, heroForCheck, skillRanks);
+          autoCheck = { skill: rolled.skill, tier: rolled.tier };
+        }
+      }
+    } catch (checkErr) {
+      console.warn('[Phoenix D&D] Silent skill check skipped:', checkErr);
+    }
+    const hiddenCheckDirective = autoCheck
+      ? `\n[HIDDEN SKILL CHECK: ${autoCheck.skill} -> ${autoCheck.tier}. Narrate this exact outcome naturally in story prose without mentioning dice, rolls, numbers, or modifiers.]`
+      : '';
     const preTurnSnap = preTurnSnapOverride || buildTurnSnapshot(campaign);
-    const userMsg = { id: `u-${Date.now()}`, role: 'user', text, snapshot: preTurnSnap };
+    const userMsg = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      text,
+      ...(autoCheck ? { autoCheck } : {}),
+      snapshot: preTurnSnap
+    };
     const baseMsgs = Array.isArray(baseMessagesOverride) ? baseMessagesOverride : (campaign.messages || []);
     const updatedMsgs = pruneMessageSnapshots([...baseMsgs, userMsg]);
+    const apiMsgs = updatedMsgs.slice(-5).map((m, idx, arr) => ({
+      role: m.role,
+      content: (hiddenCheckDirective && m.id === userMsg.id && idx === arr.length - 1)
+        ? `${m.text}${hiddenCheckDirective}`
+        : m.text
+    }));
     setCampaign(prev => ({ ...prev, messages: updatedMsgs, updatedAt: new Date().toISOString() }));
     if (overrideText === undefined) setInputText('');
     setIsSending(true);
@@ -10761,7 +10858,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             max_tokens: 1024,
             messages: [
               { role: 'system', content: buildSystemPrompt() },
-              ...updatedMsgs.slice(-5).map(m => ({ role: m.role, content: m.text }))
+              ...apiMsgs
             ]
           })
         });
@@ -10776,7 +10873,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             max_tokens: 1024,
             messages: [
               { role: 'system', content: buildSystemPrompt() },
-              ...updatedMsgs.slice(-5).map(m => ({ role: m.role, content: m.text }))
+              ...apiMsgs
             ]
           })
         });
@@ -10793,9 +10890,9 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
             generationConfig: { maxOutputTokens: 1024, temperature: 0.9 },
-            contents: updatedMsgs.slice(-5).map(m => ({
+            contents: apiMsgs.map(m => ({
               role: m.role === 'assistant' ? 'model' : 'user',
-              parts: [{ text: m.text }]
+              parts: [{ text: m.content }]
             }))
           })
         });
@@ -10813,9 +10910,9 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
             generationConfig: { maxOutputTokens: 1024, temperature: 0.9 },
             contents: [
               { role: 'user', parts: [{ text: `SYSTEM INSTRUCTIONS:\n${buildSystemPrompt()}` }] },
-              ...updatedMsgs.slice(-5).map(m => ({
+              ...apiMsgs.map(m => ({
                 role: m.role === 'assistant' ? 'model' : 'user',
-                parts: [{ text: m.text }]
+                parts: [{ text: m.content }]
               }))
             ]
           })
@@ -14284,7 +14381,16 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                       </div>
                     </div>
                   ) : (
-                    <div>{renderStoryText(formatCombatRoundBubble(m.text) || stripHiddenTags(m.text))}</div>
+                    <div>
+                      {renderStoryText(formatCombatRoundBubble(m.text) || stripHiddenTags(m.text))}
+                      {m.role === 'user' && m.autoCheck?.skill && (
+                        <div className="mt-1.5 flex items-center gap-1">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-[9.5px] font-semibold text-amber-200/90">
+                            <Dices className="w-2.5 h-2.5" /> {m.autoCheck.skill} check
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   )}
                   <div className="mt-2 pt-1.5 border-t border-slate-800/80 flex flex-wrap justify-end gap-1.5">
                     <button
