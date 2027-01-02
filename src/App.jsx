@@ -209,7 +209,8 @@ const SKILL_CHECK_PATTERNS = [
   ['Medicine', /\b(?:stabilize|tend\s+(?:to|the)\s+wounds?|diagnose|first\s+aid|treat\s+(?:the\s+)?(?:poison|wound|injury)|stitch\s+up)\b/i],
   ['Survival', /\b(?:track\s+(?:the|them|it)|forage|follow\s+(?:the\s+)?trail|navigate|wilderness|find\s+shelter|find\s+water|read\s+the\s+tracks)\b/i],
   ['Animal Handling', /\b(?:calm\s+(?:the|a)|soothe\s+(?:the|a)|tame|control\s+(?:the\s+)?(?:horse|mount|beast|hound|wolf)|coax\s+(?:the\s+)?(?:animal|beast))\b/i],
-  ['Performance', /\b(?:perform\s+(?:a|for)|play\s+(?:a\s+)?(?:song|tune|lute)|sing\s+(?:a|for)|entertain|distract\s+the\s+crowd|juggle|recite\s+(?:a|poetry))\b/i]
+  ['Performance', /\b(?:perform\s+(?:a|for)|play\s+(?:a\s+)?(?:song|tune|lute)|sing\s+(?:a|for)|entertain|distract\s+the\s+crowd|juggle|recite\s+(?:a|poetry))\b/i],
+  ['Constitution', /\b(?:hold\s+(?:my|your|their|his|her)?\s*breath|endure|withstand|brace(?:\s+(?:myself|yourself|for))?|resist\s+(?:the\s+)?(?:poison|cold|heat|pain|toxin|sleep)|poison|exhaustion|cold\s+water|freezing|stay\s+conscious|grit\s+(?:my|your)?\s*teeth|tough\s+it\s+out)\b/i]
 ];
 
 const detectSkillCheckIntent = (text = '', actionMode = 'do') => {
@@ -255,7 +256,13 @@ const SKILL_CHECK_DESCRIPTIONS = {
   Deception: { ability: 'Charisma', desc: 'Covers convincing lies, bluffs, disguises, misdirection, and keeping a steady face when hiding the truth.' },
   Intimidation: { ability: 'Charisma', desc: 'Uses commanding presence, menace, or sheer resolve to unsettle foes, press guards back, or force reluctant cooperation.' },
   Performance: { ability: 'Charisma', desc: 'Measures how well you captivate or distract a crowd through song, music, storytelling, acting, or dramatic flair.' },
-  Persuasion: { ability: 'Charisma', desc: 'Uses tact, warmth, logic, and diplomacy to negotiate bargains, rally allies, or sway hesitant minds.' }
+  Persuasion: { ability: 'Charisma', desc: 'Uses tact, warmth, logic, and diplomacy to negotiate bargains, rally allies, or sway hesitant minds.' },
+  Strength: { ability: 'Strength', desc: 'Measures raw bodily power and forceful resistance against pushing, pulling, crushing, or physically overwhelming hazards.' },
+  Dexterity: { ability: 'Dexterity', desc: 'Measures quick reflexes, balance, and dodging sudden traps, falling debris, or sweeping dangers.' },
+  Constitution: { ability: 'Constitution', desc: 'Tests grit, stamina, and bodily resilience—holding your breath, enduring freezing water, resisting poison or exhaustion, and bracing against shock.' },
+  Intelligence: { ability: 'Intelligence', desc: 'Measures sharp memory, analytical thinking, and resisting illusions or mental puzzles.' },
+  Wisdom: { ability: 'Wisdom', desc: 'Measures willpower, intuition, and resisting fear, charms, or disorienting magic.' },
+  Charisma: { ability: 'Charisma', desc: 'Measures force of personality, presence, and resisting banishment or dominating wills.' }
 };
 
 const getAutoCheckKind = (autoCheck) => {
@@ -300,7 +307,25 @@ const getAutoCheckVisual = (autoCheck) => {
 };
 
 const rollSilentSkillCheck = (skill, hero, fallbackSkillRanks = {}, rng = Math.random) => {
-  const baseMod = getSkillModCore(skill, hero, fallbackSkillRanks);
+  const CORE_ABILITY_MAP = { Strength: 'str', Dexterity: 'dex', Constitution: 'con', Intelligence: 'int', Wisdom: 'wis', Charisma: 'cha' };
+  const CLASS_SAVE_PROFS = {
+    fighter: ['str', 'con'], barbarian: ['str', 'con'], sorcerer: ['con', 'cha'],
+    wizard: ['int', 'wis'], cleric: ['wis', 'cha'], druid: ['int', 'wis'],
+    rogue: ['dex', 'int'], ranger: ['str', 'dex'], bard: ['dex', 'cha'],
+    paladin: ['wis', 'cha'], warlock: ['wis', 'cha'], monk: ['str', 'dex']
+  };
+  let baseMod;
+  if (CORE_ABILITY_MAP[skill]) {
+    const abKey = CORE_ABILITY_MAP[skill];
+    const abMod = calcMod(hero?.stats?.[abKey] ?? 10);
+    const pb = getProfBonus(hero?.level || 1);
+    const clsKey = String(hero?.charClass || '').toLowerCase();
+    const saveProfs = CLASS_SAVE_PROFS[clsKey] || [];
+    const hasSaveProf = saveProfs.includes(abKey) || (hero?.feats || []).some(f => String(f || '').toLowerCase().includes('resilient') && abKey === 'con');
+    baseMod = abMod + (hasSaveProf ? pb : 0);
+  } else {
+    baseMod = getSkillModCore(skill, hero, fallbackSkillRanks);
+  }
   const featIds = (hero?.feats || []).map(f => String(f || '').toLowerCase());
   const hasObservant = featIds.some(f => f.includes('observant'));
   const hasLucky = featIds.some(f => f.includes('lucky'));
@@ -3449,6 +3474,7 @@ const DramaticArrivalOverlay = ({ arrival }) => {
 
 const stripStoryTags = (text = '') =>
   stripCombatPromptLeak(stripTacticalMapLeak(String(text || '')))
+    .replace(/\[(?:HIDDEN\s+)?SKILL\s+CHECK\s*:[^\]]*\]\s*/gi, '')
     .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|CHAPTER_ADVANCE|ADVANCE_CHAPTER|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
     .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|ENEMY|HP|XP|GOLD|MOVE|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMPANION_JOIN|COMPANION_LEAVE|COMPANION_DEPART|COMPANION_SEPARATE|PARTY_LEAVE|COMPANION_RETURN|COMPANION_REJOIN|COMPANION_ARRIVE|COMPANION_EVOLVE|RESOLVE|HEROIC_RESOLVE|SURGE_RESOLVE|HEROIC_SURGE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
     .replace(/\s{2,}/g, ' ')
@@ -7603,6 +7629,7 @@ const FEAT_STAT_BONUSES = {
 const stripHiddenTags = (text = '') =>
   stripTacticalMapLeak(String(text))
     .replace(/\[(HP|XP|GOLD|PET_HP):\s*[+-]?\d+\]/gi, '')
+    .replace(/\[(?:HIDDEN\s+)?SKILL\s+CHECK\s*:[^\]]*\]\s*/gi, '')
     .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|CHAPTER_ADVANCE|ADVANCE_CHAPTER|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
     .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|ENEMY|PET_ADD|COMP_JOIN|COMP_LEAVE|COMPANION_JOIN|COMPANION_LEAVE|COMPANION_DEPART|COMPANION_SEPARATE|PARTY_LEAVE|COMPANION_RETURN|COMPANION_REJOIN|COMPANION_ARRIVE|COMPANION_EVOLVE|RESOLVE|HEROIC_RESOLVE|SURGE_RESOLVE|HEROIC_SURGE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|MOVE):[^\]]+\]/gi, '')
     .replace(/\n{3,}/g, '\n\n')
@@ -10881,7 +10908,7 @@ COMBAT NARRATION RULE (HIDDEN ROLLS — CLIENT-RESOLVED):
 - All combat resolution (attacks, damage, AI companions, enemy turns, conditions, and death saves) happens deterministically on the client.
 - When you receive a [Combat Round ... — Narrate Outcomes Only] message, write 2–3 punchy, vivid story sentences describing ONLY the verified outcomes provided.
 - STRICT RULE: NEVER mention dice, die rolls, d20 results, modifiers, saving throws, difficulty numbers, or AC values anywhere in your narration.
-- HIDDEN SKILL CHECKS: When a user message includes [HIDDEN SKILL CHECK: Skill -> OutcomeTier ...], treat that exact outcome as already rolled and strictly binding — narrate it naturally in story prose without mentioning dice, rolls, numbers, modifiers, or DCs.
+- HIDDEN SKILL CHECKS: When a user message includes [HIDDEN SKILL CHECK: Skill -> OutcomeTier ...], treat that exact outcome as already rolled and strictly binding — narrate it naturally in story prose without mentioning dice, rolls, numbers, modifiers, or DCs. NEVER print [HIDDEN SKILL CHECK...] or any bracketed check line in your reply.
 - Do NOT emit [HP:] tags during active client-resolved combat (HP is already updated on the client).
 - When combat concludes, include [BATTLE_END].
 COMPANION BALANCE & TRADE RULES:
@@ -10950,7 +10977,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       console.warn('[Phoenix D&D] Silent skill check skipped:', checkErr);
     }
     const hiddenCheckDirective = autoCheck
-      ? `\n[HIDDEN SKILL CHECK: ${autoCheck.skill} -> ${autoCheck.tier}. Narrate this exact outcome naturally in story prose without mentioning dice, rolls, numbers, or modifiers.]`
+      ? `\n[HIDDEN SKILL CHECK: ${autoCheck.skill} -> ${autoCheck.tier}. Narrate this exact outcome naturally in story prose. Do NOT echo this bracketed tag or mention dice, rolls, numbers, or modifiers in your reply.]`
       : '';
     const preTurnSnap = preTurnSnapOverride || buildTurnSnapshot(campaign);
     const userMsg = {
