@@ -2358,10 +2358,12 @@ const resolveCombatRound = ({
 };
 
 const finalizeResult = ({ state, nextHero, nextCompanions, nextTokens, nextRows, nextSpellSlots, nextResources, roundNumber, heroToken }) => {
-  const livingEnemies = nextTokens.filter((t) => t.type === 'enemy' && (t.hp ?? 1) > 0);
+  const allEnemyTokens = (nextTokens || []).filter((t) => t.type === 'enemy');
+  const livingEnemies = allEnemyTokens.filter((t) => (t.hp ?? 1) > 0);
+  const hadEnemies = allEnemyTokens.length > 0;
   const heroAlive = nextHero.hp > 0;
-  const battleEnded = livingEnemies.length === 0 || (!heroAlive && state.deathSaves.fail >= 3);
-  const victory = livingEnemies.length === 0;
+  const victory = hadEnemies && livingEnemies.length === 0;
+  const battleEnded = victory || (!heroAlive && state.deathSaves.fail >= 3);
 
   // Compute initiative / speed order (DEX mod + Alert +5 for party; speed bonus for foes)
   const initRng = state?.rng || Math.random;
@@ -4773,6 +4775,75 @@ const partitionAlliedCompany = (rawCompanions = [], innerLimit = 3, companyName 
     stance: 'Protect Hero'
   };
   return { innerCircle, alliedSquad, combatList: [...innerCircle, alliedSquad] };
+};
+
+const HOBBIT_DWARF_COMPANY_NAMES = [
+  'Balin', 'Dwalin', 'Kili', 'Fili', 'Dori', 'Nori',
+  'Ori', 'Oin', 'Gloin', 'Bifur', 'Bofur', 'Bombur'
+];
+
+const shouldIncludeHobbitDwarfCompany = (campObj) => {
+  if (!campObj) return false;
+  if (campObj.worldId !== 'lotr' || String(campObj.title || '').trim() !== 'The Hobbit') return false;
+  const comps = Array.isArray(campObj.companions) ? campObj.companions : [];
+  if (comps.some(c => c && c.unitType === 'allied_squad')) return false;
+  const hasCoreParty = comps.some(c => {
+    const nm = (typeof c === 'string' ? c : (c?.name || '')).toLowerCase();
+    return nm.includes('thorin') || nm.includes('bilbo') || nm.includes('gandalf');
+  });
+  const recentText = (campObj.messages || []).slice(-6).map(m => String(m?.text || '')).join(' ').toLowerCase();
+  const proseMentionsDwarves = /\b(?:thorin(?:'s|’s)?\s+company|company\s+of\s+dwarves|the\s+dwarves|remaining\s+dwarves|dwarven\s+company)\b/i.test(recentText);
+  return hasCoreParty || proseMentionsDwarves;
+};
+
+const ensureAlliedCompanySquad = (rawCompanions = [], campObj = null) => {
+  const isHobbit = campObj?.worldId === 'lotr' && String(campObj?.title || '').trim() === 'The Hobbit';
+  const companyLabel = isHobbit ? 'Company of Dwarves' : 'Allied Company';
+  const partitioned = partitionAlliedCompany(rawCompanions, 3, companyLabel);
+  if (partitioned.alliedSquad) return partitioned;
+  if (!shouldIncludeHobbitDwarfCompany(campObj)) return partitioned;
+
+  const innerKeys = new Set(partitioned.innerCircle.map(c => getCanonicalCompanionKey(typeof c === 'string' ? c : (c?.name || ''))));
+  const members = HOBBIT_DWARF_COMPANY_NAMES
+    .filter(n => !innerKeys.has(getCanonicalCompanionKey(n)))
+    .map((n, i) => ({
+      id: `dwarf-${i + 1}`,
+      name: n,
+      role: 'Thorin’s Company',
+      archetype: 'Tank',
+      level: Math.max(1, Number(campObj?.character?.level) || 1),
+      hp: 18,
+      maxHp: 18
+    }));
+  if (members.length === 0) return partitioned;
+
+  const avgLevel = Math.max(1, Number(campObj?.character?.level) || 1);
+  const hpPerUnit = 8;
+  const maxCount = members.length;
+  const totalHp = hpPerUnit * maxCount;
+  const alliedSquad = {
+    id: 'allied-squad',
+    name: companyLabel,
+    role: 'Thorin’s Company',
+    archetype: 'Tank',
+    unitType: 'allied_squad',
+    members,
+    count: maxCount,
+    maxCount,
+    hpPerUnit,
+    hp: totalHp,
+    maxHp: totalHp,
+    ac: 14,
+    level: avgLevel,
+    stats: { str: 14, dex: 11, con: 14, int: 10, wis: 10, cha: 10 },
+    gear: [{ name: 'Dwarven Axes & Shields', category: 'Weapon', equipped: true, dmg: '1d8 slashing' }],
+    stance: 'Protect Hero'
+  };
+  return {
+    innerCircle: partitioned.innerCircle,
+    alliedSquad,
+    combatList: [...partitioned.innerCircle, alliedSquad]
+  };
 };
 
 const resolveEnemyTemplate = (rawName, options = {}) => {
@@ -8236,7 +8307,8 @@ export default function App() {
       feats: [...new Set([...(char.feats || []), ...(selectedFeats || [])])]
     };
 
-    const activeComps = (companions || []).map(getRichCompanion);
+    const baseRichComps = dedupeCompanions((companions || []).map(getRichCompanion));
+    const activeComps = ensureAlliedCompanySquad(baseRichComps, campaign).combatList;
     const activeTurnRes = overrideTurnRes || turnResources || getInitialTurnResources(char);
     const ecoCost = getActionEconomyCost(heroCommand.action);
     const ecoCheck = applyTurnResourceSpend(activeTurnRes, ecoCost);
@@ -8629,10 +8701,16 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         setSelectedMainAction(null);
         setStorybookEntries([{ id: `start-${Date.now()}`, round: 0, isOpening: true, lines: [{ tone: 'dm', text: 'The moment breaks into open conflict. Choose your next move below.' }] }]);
       } else if (parsedActions.battleEnd) {
-        setInBattle(false);
-        setBattleModalMinimized(false);
-        setMapMode('world');
-        resetBattleTransientState(true);
+        const clientLivingEnemies = (mapTokens || []).filter(t => t.type === 'enemy' && (t.hp ?? 0) > 0);
+        if (inBattle && clientLivingEnemies.length > 0) {
+          // Client combat engine is sole authority on battle completion — ignore premature AI [BATTLE_END]
+          console.warn('[Phoenix_DnD] Ignored premature [BATTLE_END]; living enemies remain:', clientLivingEnemies.length);
+        } else {
+          setInBattle(false);
+          setBattleModalMinimized(false);
+          setMapMode('world');
+          resetBattleTransientState(true);
+        }
       }
       if (parsedActions.shopOpen) {
         setShopOpen(true);
@@ -14387,7 +14465,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         const isRagingNow = hasCondition(conditions, 'hero', 'raging');
 
         const latestAiMsg = [...(campaign.messages || [])].reverse().find(m => m && m.role === 'assistant' && !isCombatPromptLeak(m.text) && stripStoryTags(m.text).length > 0);
-        const richComps = dedupeCompanions((companions || []).map(getRichCompanion));
+        const richComps = ensureAlliedCompanySquad(dedupeCompanions((companions || []).map(getRichCompanion)), campaign).combatList;
 
         const heroRow = partyRows.hero || 'front';
         const heroDefaultAct = equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack';
