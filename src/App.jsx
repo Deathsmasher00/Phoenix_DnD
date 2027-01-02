@@ -2025,7 +2025,7 @@ const resolveCombatRound = ({
             makeOutcome(nextHero, 'error', `${nextHero.name} cannot reach ${target.name} with a melee strike this turn.`, { blocked: true })
           );
           syncEnemyToken(target);
-          return finalizeResult({ state, nextHero, nextCompanions, nextTokens, nextRows, nextSpellSlots, nextResources, roundNumber, heroToken });
+          return finalizeResult({ state, nextHero, nextCompanions, nextTokens, nextRows, nextSpellSlots, nextResources, roundNumber, heroToken, reactionRemaining: nextResources?.reactionRemaining ?? 1 });
         }
       }
 
@@ -2675,10 +2675,10 @@ const resolveCombatRound = ({
     state.conditions = ticked.next;
   }
 
-  return finalizeResult({ state, nextHero, nextCompanions, nextTokens, nextRows, nextSpellSlots, nextResources, roundNumber, heroToken });
+  return finalizeResult({ state, nextHero, nextCompanions, nextTokens, nextRows, nextSpellSlots, nextResources, roundNumber, heroToken, reactionRemaining: heroReactionRemaining });
 };
 
-const finalizeResult = ({ state, nextHero, nextCompanions, nextTokens, nextRows, nextSpellSlots, nextResources, roundNumber, heroToken }) => {
+const finalizeResult = ({ state, nextHero, nextCompanions, nextTokens, nextRows, nextSpellSlots, nextResources, roundNumber, heroToken, reactionRemaining }) => {
   const allEnemyTokens = (nextTokens || []).filter((t) => t.type === 'enemy');
   const livingEnemies = allEnemyTokens.filter((t) => (t.hp ?? 1) > 0);
   const hadEnemies = allEnemyTokens.length > 0;
@@ -2717,7 +2717,8 @@ const finalizeResult = ({ state, nextHero, nextCompanions, nextTokens, nextRows,
   const summaryLines = orderedOutcomes.map((o) => o.text);
   const dmPrompt = buildNarrationPrompt({ summaryLines, roundNumber, battleEnded, victory });
 
-  nextResources.reactionRemaining = heroReactionRemaining;
+  const resolvedReaction = (typeof reactionRemaining === 'number') ? reactionRemaining : (nextResources?.reactionRemaining ?? 1);
+  nextResources.reactionRemaining = resolvedReaction;
   return {
     hero: nextHero,
     companions: nextCompanions,
@@ -2725,7 +2726,7 @@ const finalizeResult = ({ state, nextHero, nextCompanions, nextTokens, nextRows,
     partyRows: nextRows,
     spellSlots: nextSpellSlots,
     resources: nextResources,
-    reactionRemaining: heroReactionRemaining,
+    reactionRemaining: resolvedReaction,
     conditions: state.conditions,
     deathSaves: state.deathSaves,
     turnMoveUsed: state.turnMoveUsed,
@@ -8382,9 +8383,17 @@ const narrateOutcomeProse = (outcomes = [], roundNumber = 1) => {
   return outcomes.map((o, idx) => {
     const seed = roundNumber * 17 + idx * 7 + (o.actorName || '').length;
     if (o.type === 'crit') {
+      const actorEsc = String(o.actorName || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const cleanedTail = String(o.text || '')
+        .replace(new RegExp('^' + actorEsc + '\\s+', 'i'), '')
+        .replace(/^(?:lands a devastating critical blow on|delivers a devastating strike across|strikes|hits|slashes|pierces|crushes)\s+/i, '')
+        .replace(/\.$/, '')
+        .trim();
       return {
         tone: 'crit',
-        text: `${o.actorName} ${pickProse(critVerbs, seed)} ${o.text.replace(/^[^ ]+\s+/, '').replace(/\.$/, '')}.`
+        text: cleanedTail
+          ? `${o.actorName} ${pickProse(critVerbs, seed)} ${cleanedTail}.`
+          : (o.text || `${o.actorName} ${pickProse(critVerbs, seed)} the foe.`)
       };
     }
     if (o.type === 'hit') {
@@ -10447,7 +10456,9 @@ export default function App() {
       return { battleEnded: false, turnEnded: false, error: ecoCheck.error, nextTurnRes: activeTurnRes, nextState: overrideState };
     }
     const shouldEndTurnNow = ecoCheck.shouldAutoEndTurn;
-    const result = resolveCombatRound({
+    let result;
+    try {
+      result = resolveCombatRound({
       hero: heroWithFeats,
       companions: activeComps,
       companionStances,
@@ -10462,7 +10473,12 @@ export default function App() {
       bestiary: BESTIARY,
       roundNumber: liveRound,
       skipPhase2And3: !shouldEndTurnNow
-    });
+      });
+    } catch (combatErr) {
+      console.error('[Phoenix D&D] Combat round error:', combatErr);
+      showToast(`Combat error: ${combatErr?.message || 'Unexpected error resolving turn.'}`);
+      return { battleEnded: false, turnEnded: false, error: combatErr?.message || 'Combat error', nextTurnRes: activeTurnRes, nextState: overrideState };
+    }
 
     // Snapshot pre-round HP so Formation Rectangles step down per hit during playback
     const preRoundHpMap = { hero: liveHero.hp ?? liveHero.maxHp ?? 10 };
