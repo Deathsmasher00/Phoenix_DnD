@@ -8340,17 +8340,12 @@ export default function App() {
     });
 
     if (removedNames.length > 0) {
-      setBattle(prev => {
-        if (!prev || !Array.isArray(prev.mapTokens)) return prev;
-        return {
-          ...prev,
-          mapTokens: prev.mapTokens.filter(t => {
-            if (!t || t.side !== 'ally' || t.isHero) return true;
-            const tk = getCanonicalCompanionKey(t.name || '') || String(t.name || '').toLowerCase();
-            return !depKeySet.has(tk);
-          })
-        };
-      });
+      setMapTokens(prev => (prev || []).filter(t => {
+        if (!t || t.id === 'hero' || t.type === 'enemy') return true;
+        const nm = String(t.name || t.label || '');
+        const tk = getCanonicalCompanionKey(nm) || nm.toLowerCase();
+        return !depKeySet.has(tk);
+      }));
       showToast(`${removedNames.join(', ')} left the party.`);
     }
   }, [campaign?.messages?.length, campaign?.id]);
@@ -10610,25 +10605,30 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       const remGearMatches = [...reply.matchAll(/\[COMP_GEAR_REMOVE:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/g)];
       const goldMatches = [...reply.matchAll(/\[COMP_GOLD:\s*([^|\]]+?)\s*\|\s*([+-]?\d+)\s*\]/g)];
       // Fallback: auto-detect unmistakable departure/fall prose when the AI DM omitted [COMPANION_LEAVE:]
-      const explicitReturnKeys = new Set([
-        ...parsedActions.companionsReturned,
-        ...parsedActions.companionsArrived,
-        ...parsedActions.companionsJoined
-      ].map(e => {
-        const nm = String(e || '').split('|')[0].trim();
-        return getCanonicalCompanionKey(nm) || nm.toLowerCase();
-      }));
-      const inferredDepartures = inferDeparturesFromProse(cleanReply || reply, campaign.companions || []);
-      inferredDepartures.forEach(dep => {
-        if (explicitReturnKeys.has(dep.key)) return;
-        const alreadyTagged = parsedActions.companionsLeft.some(e => {
+      try {
+        const explicitReturnKeys = new Set([
+          ...parsedActions.companionsReturned,
+          ...parsedActions.companionsArrived,
+          ...parsedActions.companionsJoined
+        ].map(e => {
           const nm = String(e || '').split('|')[0].trim();
-          return (getCanonicalCompanionKey(nm) || nm.toLowerCase()) === dep.key;
+          return getCanonicalCompanionKey(nm) || nm.toLowerCase();
+        }));
+        const proseOnly = typeof stripStoryTags === 'function' ? stripStoryTags(reply) : reply;
+        const inferredDepartures = inferDeparturesFromProse(proseOnly || reply, campaign.companions || []);
+        inferredDepartures.forEach(dep => {
+          if (explicitReturnKeys.has(dep.key)) return;
+          const alreadyTagged = parsedActions.companionsLeft.some(e => {
+            const nm = String(e || '').split('|')[0].trim();
+            return (getCanonicalCompanionKey(nm) || nm.toLowerCase()) === dep.key;
+          });
+          if (!alreadyTagged) {
+            parsedActions.companionsLeft.push(`${dep.name} | ${dep.reason}`);
+          }
         });
-        if (!alreadyTagged) {
-          parsedActions.companionsLeft.push(`${dep.name} | ${dep.reason}`);
-        }
-      });
+      } catch (depErr) {
+        console.warn('Departure inference skipped:', depErr);
+      }
       if (
         parsedActions.companionsJoined.length ||
         parsedActions.companionsLeft.length ||
@@ -10973,10 +10973,12 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       }
 
       speakText(reply);
-    } catch {
+    } catch (err) {
+      console.error('sendStoryMessage error:', err);
+      const errDetail = err && err.message ? ` (${String(err.message).slice(0, 140)})` : '';
       setCampaign(prev => ({
         ...prev,
-        messages: [...prev.messages, { id: `e-${Date.now()}`, role: 'assistant', text: 'Connection error reaching the AI DM. Check your API key or switch back to Built-in mode.' }]
+        messages: [...prev.messages, { id: `e-${Date.now()}`, role: 'assistant', text: `Connection error reaching the AI DM.${errDetail} Check your API key or switch back to Built-in mode.` }]
       }));
     } finally {
       setIsSending(false);
@@ -11064,10 +11066,12 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         updatedAt: new Date().toISOString()
       }));
       speakText(reply);
-    } catch {
+    } catch (err) {
+      console.error('startCanonOpening error:', err);
+      const errDetail = err && err.message ? ` (${String(err.message).slice(0, 140)})` : '';
       setCampaign(prev => ({
         ...prev,
-        messages: [{ id: `e-${Date.now()}`, role: 'assistant', text: 'Connection error reaching the AI DM. Check your API key or switch back to Built-in mode.' }]
+        messages: [{ id: `e-${Date.now()}`, role: 'assistant', text: `Connection error reaching the AI DM.${errDetail} Check your API key or switch back to Built-in mode.` }]
       }));
     } finally {
       setIsSending(false);
