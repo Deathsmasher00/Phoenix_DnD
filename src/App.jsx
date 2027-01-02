@@ -3692,6 +3692,15 @@ const inferDeparturesFromProse = (rawText = '', activeCompanions = []) => {
     }
   }
 
+  const hasDwarfSquad = activeCompanions.some(c => {
+    const nm = String(typeof c === 'string' ? c : (c?.name || '')).toLowerCase();
+    return c?.unitType === 'allied_squad' || nm.includes('company of dwarves');
+  });
+  const groupCaptureRx = /\b(?:(?:remaining|the)?\s*dwarves|company\s+of\s+dwarves|allies)\b[^.?!]{0,45}?\b(?:are\s+captured|were\s+captured|are\s+imprisoned|were\s+imprisoned|locked\s+in\s+(?:the\s+)?(?:elvenking'?s?\s+)?cells?|taken\s+away|leaves?\s+the\s+party|departs?|stays?\s+(?:behind|outside|back)|waits?\s+outside|retreat(?:s|ed)?\s+(?:slightly|outside|back))\b/i;
+  if ((hasDwarfSquad || /\bcompany\s+of\s+dwarves\b/i.test(text)) && groupCaptureRx.test(text) && !seenKeys.has('company of dwarves')) {
+    seenKeys.add('company of dwarves');
+    results.push({ name: 'Company of Dwarves', reason: 'Captured or remained behind in canon' });
+  }
   return results;
 };
 
@@ -4816,6 +4825,39 @@ const getPovShiftForChapter = (worldId, bookTitle, chapterNum) => {
   const bookShifts = key ? POV_CHAPTER_SHIFTS[key] : null;
   if (!bookShifts) return null;
   return bookShifts[Number(chapterNum)] || null;
+};
+
+const buildPovLeadCompanion = (povName = 'Ally', heroLevel = 1) => {
+  const nm = String(povName || 'Ally').trim();
+  const lvl = Math.max(1, Number(heroLevel) || 1);
+  const maxHp = Math.max(24, 24 + (lvl - 1) * 7);
+  const low = nm.toLowerCase();
+  const isArcher = /bowman|bard|archer|legolas|katniss/.test(low);
+  const isMage = /gandalf|snape|dumbledore|wizard|hermione/.test(low);
+  const isRogue = /frodo|sam|arya|bilbo/.test(low);
+  const role = isArcher ? 'Ranger • POV Lead' : isMage ? 'Wizard • POV Lead' : isRogue ? 'Scout • POV Lead' : 'Champion • POV Lead';
+  const archetype = isArcher ? 'Skirmisher' : isMage ? 'Caster' : isRogue ? 'Skirmisher' : 'Tank';
+  const slug = nm.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24);
+  return {
+    id: `pov-lead-${slug || 'ally'}`,
+    name: nm,
+    role,
+    archetype,
+    isPovTemp: true,
+    level: lvl,
+    hp: maxHp,
+    maxHp,
+    ac: isArcher ? 15 : isMage ? 13 : 15,
+    stats: isArcher
+      ? { str: 12, dex: 17, con: 14, int: 11, wis: 14, cha: 13 }
+      : isMage
+        ? { str: 10, dex: 12, con: 13, int: 17, wis: 15, cha: 14 }
+        : { str: 13, dex: 15, con: 14, int: 12, wis: 13, cha: 13 },
+    gear: isArcher
+      ? [{ name: 'Great Bow', category: 'Weapon', equipped: true, dmg: '1d8 piercing' }]
+      : [{ name: 'Traveler Blade', category: 'Weapon', equipped: true, dmg: '1d8 slashing' }],
+    stance: 'Aggressive'
+  };
 };
 
 // Compact [chapterTitle, atlasPinIdx, canonMilestone] specs for every sequel/prequel in WORLD_PACKS.
@@ -6856,8 +6898,27 @@ const HOBBIT_DWARF_COMPANY_NAMES = [
   'Ori', 'Oin', 'Gloin', 'Bifur', 'Bofur', 'Bombur'
 ];
 
+const isDwarfCompanyDeparted = (campObj) => {
+  const dep = Array.isArray(campObj?.departedCompanions) ? campObj.departedCompanions : [];
+  return dep.some(d => {
+    const nm = String(typeof d === 'string' ? d : (d?.name || d?.id || '')).toLowerCase();
+    return nm.includes('company of dwarves') || nm.includes('allied-squad') || nm === 'dwarves';
+  });
+};
+
+const isSoloTunnelScene = (campObj) => {
+  const recentText = (campObj?.messages || []).slice(-4).map(m => String(m?.text || '')).join(' ');
+  const chNum = (Number(campObj?.chapterIndex) || 0) + 1;
+  const isCh12 = chNum === 12 && String(campObj?.title || '').trim() === 'The Hobbit';
+  const soloProse = /\b(?:darkness\s+alone|descen(?:d|t)\s+into\s+the\s+dragon|dwarves\s+(?:retreat|wait|stay|remain)\s+(?:slightly|outside|behind|back)|into\s+the\s+(?:secret\s+)?tunnel\s+alone)\b/i.test(recentText);
+  return isCh12 && soloProse;
+};
+
 const shouldIncludeHobbitDwarfCompany = (campObj) => {
   if (!campObj) return false;
+  if (campObj.activePov) return false;
+  if (isDwarfCompanyDeparted(campObj)) return false;
+  if (isSoloTunnelScene(campObj)) return false;
   if (campObj.worldId !== 'lotr' || String(campObj.title || '').trim() !== 'The Hobbit') return false;
   const comps = Array.isArray(campObj.companions) ? campObj.companions : [];
   if (comps.some(c => c && c.unitType === 'allied_squad')) return false;
@@ -6871,6 +6932,10 @@ const shouldIncludeHobbitDwarfCompany = (campObj) => {
 };
 
 const ensureAlliedCompanySquad = (rawCompanions = [], campObj = null) => {
+  if (campObj?.activePov) {
+    const filtered = (Array.isArray(rawCompanions) ? rawCompanions : []).filter(c => c && c.unitType !== 'allied_squad');
+    return { innerCircle: filtered, alliedSquad: null, combatList: filtered };
+  }
   const isHobbit = campObj?.worldId === 'lotr' && String(campObj?.title || '').trim() === 'The Hobbit';
   const companyLabel = isHobbit ? 'Company of Dwarves' : 'Allied Company';
   const partitioned = partitionAlliedCompany(rawCompanions, 3, companyLabel);
@@ -9146,11 +9211,17 @@ export default function App() {
         fromChapter,
         chapter: chNum
       };
-      setCampaign(prev => ({
-        ...prev,
-        activePov: nextPov,
-        location: shift.location
-      }));
+      setCampaign(prev => {
+        const savedParty = prev.povSavedParty ? prev.povSavedParty : (Array.isArray(prev.companions) ? prev.companions : []);
+        const tempLead = buildPovLeadCompanion(shift.povName, prev.character?.level || 1);
+        return {
+          ...prev,
+          activePov: nextPov,
+          povSavedParty: savedParty,
+          companions: [tempLead],
+          location: shift.location
+        };
+      });
       setPovBannerDismissedKey('');
       setPovShimmerActive(true);
       setTimeout(() => setPovShimmerActive(false), 1400);
@@ -9160,6 +9231,8 @@ export default function App() {
       setCampaign(prev => ({
         ...prev,
         activePov: null,
+        companions: Array.isArray(prev.povSavedParty) ? prev.povSavedParty : prev.companions,
+        povSavedParty: null,
         location: restoreLoc
       }));
       setPovShimmerActive(true);
@@ -11059,7 +11132,9 @@ export default function App() {
     return `You are the Dungeon Master for Phoenix D&D, faithfully running the canonical novel "${campaign.title}" using the **2024 D&D 5.5e ruleset** across the board.
 STRICT 5.5E RULESET:
 - Apply 2024 D&D 5.5e rules strictly: Weapon Masteries (Sap, Vex, Graze, Topple, Push, Cleave, Nick, Slow), Origin Feats at Lv.1 (General Feats unlock at Lv.4+), updated Exhaustion (-2 per level), and Short/Long Rest recovery.
-STRICT CANON RULES:
+STRICT CANON LOCK (NO SKIPPING OR WORKAROUNDS):
+- Major canonical events, destinations, captures, separations, solo scouting beats (e.g., Bilbo entering Smaug's tunnel alone in The Hobbit Ch. 12 while the dwarves wait outside), and POV shifts (e.g., Ch. 14 Fire and Water -> Bard the Bowman @ Lake-town) MUST occur regardless of player choices.
+- Player choices shape HOW the hero approaches, fights, speaks, and survives INSIDE the current chapter's real book events — never let player workarounds skip a chapter, bypass a canon capture/separation, or invent an alternate timeline.
 - Stay tightly anchored to the original novel's plot, characters, locations, and tone.
 - ${(() => { const chMeta = getBookChapterMeta(campaign.worldId, campaign.title, campaign.chapterIndex || 0, 1); return `CURRENT BOOK CHAPTER: ${currentChapter} (${chMeta.chapterIndex + 1} / ${chMeta.total})${chMeta.nextChapter ? ` | NEXT CHAPTER: ${chMeta.nextChapter}` : ' | FINAL CHAPTER'}.${chMeta.milestone ? ` CANON MILESTONE: ${chMeta.milestone}` : ''} Stay tightly anchored to this chapter's events — do NOT skip ahead or blend future chapters together!`; })()}
 - Do NOT invent contradictory facts, resurrect dead characters, or ignore the Chronicle below.
@@ -11345,18 +11420,24 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         const ps = parsedActions.povShift;
         const fromLocation = campaign?.activePov?.fromLocation || campaign?.location || 'the main party camp';
         const chNum = (Number(campaign?.chapterIndex) || 0) + 1;
-        setCampaign(prev => ({
-          ...prev,
-          activePov: {
-            povName: ps.povName,
-            location: ps.location,
-            reason: ps.reason,
-            fromLocation,
-            fromChapter: prev?.activePov?.fromChapter || chNum,
-            chapter: chNum
-          },
-          location: ps.location || prev.location
-        }));
+        setCampaign(prev => {
+          const savedParty = prev.povSavedParty ? prev.povSavedParty : (Array.isArray(prev.companions) ? prev.companions : []);
+          const tempLead = buildPovLeadCompanion(ps.povName, prev.character?.level || 1);
+          return {
+            ...prev,
+            activePov: {
+              povName: ps.povName,
+              location: ps.location,
+              reason: ps.reason,
+              fromLocation,
+              fromChapter: prev?.activePov?.fromChapter || chNum,
+              chapter: chNum
+            },
+            povSavedParty: savedParty,
+            companions: [tempLead],
+            location: ps.location || prev.location
+          };
+        });
         setPovBannerDismissedKey('');
         setPovShimmerActive(true);
         setTimeout(() => setPovShimmerActive(false), 1400);
@@ -11366,6 +11447,8 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         setCampaign(prev => ({
           ...prev,
           activePov: null,
+          companions: Array.isArray(prev.povSavedParty) ? prev.povSavedParty : prev.companions,
+          povSavedParty: null,
           location: restoreLoc
         }));
         setPovShimmerActive(true);
