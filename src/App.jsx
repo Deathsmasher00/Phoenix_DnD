@@ -2958,6 +2958,93 @@ const buildFreshEnemyToken = (name, idx = 0, options = {}) => {
   };
 };
 
+const ProjectileFlightOverlay = ({ proj }) => {
+  if (!proj || typeof proj.fromX !== 'number' || typeof proj.toX !== 'number') return null;
+  const dx = proj.toX - proj.fromX;
+  const dy = proj.toY - proj.fromY;
+  const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const type = proj.type || 'arcane';
+  const isBeam = type === 'lightning' || type === 'radiant';
+
+  // Compute jagged lightning polyline between start and end
+  const boltPoints = (() => {
+    if (type !== 'lightning') return '';
+    const steps = 6;
+    const pts = [`${proj.fromX},${proj.fromY}`];
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const jitter = (i % 2 === 0 ? -1 : 1) * 10;
+      const nx = -dy / Math.max(1, Math.hypot(dx, dy));
+      const ny = dx / Math.max(1, Math.hypot(dx, dy));
+      pts.push(`${Math.round(proj.fromX + dx * t + nx * jitter)},${Math.round(proj.fromY + dy * t + ny * jitter)}`);
+    }
+    pts.push(`${proj.toX},${proj.toY}`);
+    return pts.join(' ');
+  })();
+
+  const colorMap = {
+    fire: { main: '#f97316', glow: '#fef08a' },
+    cold: { main: '#38bdf8', glow: '#e0f2fe' },
+    lightning: { main: '#fef08a', glow: '#7dd3fc' },
+    radiant: { main: '#fde047', glow: '#ffffff' },
+    arcane: { main: '#818cf8', glow: '#e0e7ff' },
+    necrotic: { main: '#7e22ce', glow: '#d8b4fe' },
+    poison: { main: '#10b981', glow: '#a7f3d0' },
+    arrow: { main: '#e2e8f0', glow: '#f59e0b' }
+  };
+  const pal = colorMap[type] || colorMap.arcane;
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-[90] overflow-hidden">
+      {isBeam ? (
+        <svg className="w-full h-full animate-proj-beam">
+          {type === 'lightning' ? (
+            <>
+              <polyline points={boltPoints} fill="none" stroke={pal.glow} strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" opacity="0.55" />
+              <polyline points={boltPoints} fill="none" stroke={pal.main} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+            </>
+          ) : (
+            <>
+              <line x1={proj.fromX} y1={proj.fromY} x2={proj.toX} y2={proj.toY} stroke={pal.main} strokeWidth="7" strokeLinecap="round" opacity="0.45" />
+              <line x1={proj.fromX} y1={proj.fromY} x2={proj.toX} y2={proj.toY} stroke={pal.glow} strokeWidth="2.6" strokeLinecap="round" />
+            </>
+          )}
+        </svg>
+      ) : (
+        <div
+          className="absolute animate-proj-fly"
+          style={{
+            left: proj.fromX,
+            top: proj.fromY,
+            '--pdx': `${dx}px`,
+            '--pdy': `${dy}px`,
+            marginLeft: '-14px',
+            marginTop: '-14px',
+            width: '28px',
+            height: '28px'
+          }}
+        >
+          <svg viewBox="0 0 28 28" className="w-full h-full overflow-visible" style={{ transform: `rotate(${angleDeg}deg)` }}>
+            {type === 'arrow' ? (
+              <>
+                <line x1="2" y1="14" x2="23" y2="14" stroke={pal.main} strokeWidth="2.2" strokeLinecap="round" />
+                <polygon points="26,14 20,10.5 20,17.5" fill={pal.glow} />
+                <path d="M 4,14 L 1,10.5 M 4,14 L 1,17.5" stroke={pal.glow} strokeWidth="1.4" strokeLinecap="round" />
+              </>
+            ) : (
+              <>
+                <ellipse cx="10" cy="14" rx="10" ry="4" fill={pal.main} opacity="0.45" />
+                <circle cx="16" cy="14" r={type === 'fire' ? 7.5 : 5.8} fill={pal.main} opacity="0.9" />
+                <circle cx="17" cy="14" r={type === 'fire' ? 4 : 3} fill={pal.glow} />
+              </>
+            )}
+          </svg>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const BattleFxOverlay = ({ fx }) => {
   if (!fx || (!fx.effect && !fx.critFlash)) return null;
   const eff = fx.effect;
@@ -6647,7 +6734,8 @@ export default function App() {
     slamState: null,
     impactState: null,
     pulseState: null,
-    effectState: null
+    effectState: null,
+    projectileState: null
   });
   const [battleCat, setBattleCat] = useState('strike');
   const [turnResources, setTurnResources] = useState(() => getInitialTurnResources(campaign?.character));
@@ -6711,7 +6799,7 @@ export default function App() {
   const resetBattleTransientState = (clearEnemies = true) => {
     setDisplayHpById(null);
     playbackHpRef.current = null;
-    setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null, effectState: null });
+    setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null, effectState: null, projectileState: null });
     setCombatOutcomes([]);
     setTurnMoveUsed(0);
     setRoundNumber(1);
@@ -8079,21 +8167,35 @@ export default function App() {
       const isCrit = t === 'crit' || Boolean(outcome.isCrit);
       const isHeavy = dmg >= Math.max(12, Math.ceil(targetMaxHp * 0.25)) || Boolean(outcome.isHeavy);
       const critFlash = isCrit;
-      const extraDelayMs = isCrit ? 320 : (isHeavy ? 260 : 0);
+      const extraDelayMs = isCrit ? 380 : (isHeavy ? 300 : 0);
 
       let effect = 'slash';
-      if (/\b(?:lightning|thunder|bolt|storm|spark|shock)\b/i.test(actionText)) effect = 'lightning';
-      else if (/\b(?:cold|frost|ice|freezing|blizzard|chill)\b/i.test(actionText)) effect = 'cold';
-      else if (/\b(?:radiant|holy|anor|smite|sunbeam|sunlight|dawn|luminous)\b/i.test(actionText)) effect = 'radiant';
-      else if (/\b(?:fire|flame|ember|burn|inferno|meteor|scorching|ignition|flare)\b/i.test(actionText)) effect = 'fire';
-      else if (/\b(?:necrotic|shadow|wither|blight|dark|soul|drain)\b/i.test(actionText)) effect = 'necrotic';
-      else if (/\b(?:poison|acid|venom|toxic|corrod)\b/i.test(actionText)) effect = 'poison';
-      else if (/\b(?:force|psychic|arcane|magic missile|eldritch|telekin)\b/i.test(actionText)) effect = 'arcane';
-      else if (/\b(?:pierc|rapier|dagger|spear|lance|pike|bow|arrow|crossbow|stiletto|sting|fang|bite|dart|thrust|stab)\b/i.test(actionText)) effect = 'pierce';
+      if (/\b(?:lightning|thunder|witch bolt|storm|spark|shock|lightning bolt)\b/i.test(actionText)) effect = 'lightning';
+      else if (/\b(?:cold|frost|ice|freezing|blizzard|chill|ray of frost|cone of cold|ice knife)\b/i.test(actionText)) effect = 'cold';
+      else if (/\b(?:radiant|holy|anor|smite|sunbeam|sunlight|dawn|luminous|sacred flame|guiding bolt)\b/i.test(actionText)) effect = 'radiant';
+      else if (/\b(?:fire|fireball|fire bolt|flame|ember|burn|inferno|meteor|scorching|burning hands|ignition|flare)\b/i.test(actionText)) effect = 'fire';
+      else if (/\b(?:necrotic|shadow|wither|blight|toll the dead|chill touch|soul|drain)\b/i.test(actionText)) effect = 'necrotic';
+      else if (/\b(?:poison|acid|venom|toxic|corrod|acid splash|poison spray)\b/i.test(actionText)) effect = 'poison';
+      else if (/\b(?:force|psychic|arcane|magic missile|eldritch|eldritch blast|chaos bolt|telekin)\b/i.test(actionText)) effect = 'arcane';
+      else if (/\b(?:pierc|rapier|dagger|spear|lance|pike|bow|longbow|shortbow|arrow|crossbow|sling|javelin|stiletto|sting|fang|bite|dart|thrust|stab)\b/i.test(actionText)) effect = 'pierce';
       else if (/\b(?:bludgeon|club|hammer|warhammer|mace|maul|flail|boulder|rock|fist|slam|crush|stomp|bash|quarterstaff|tree-branch|branch|cudgel)\b/i.test(actionText)) effect = 'blunt';
       else if (/\b(?:slash|sword|longsword|shortsword|greatsword|scimitar|blade|axe|handaxe|battleaxe|greataxe|cleaver|halberd|glaive|claw|talon|reap|rend|slice)\b/i.test(actionText)) effect = 'slash';
 
-      return { kind: 'damage', effect, label: isCrit ? 'CRIT!' : null, isHeavy, critFlash, extraDelayMs };
+      const isEchoMelee = Boolean(outcome.isEcho) || outcome.actorId === 'echo';
+      const isRangedWeapon = !isEchoMelee && (
+        opts.actorWeaponRangeType === 'ranged'
+        || /\b(?:longbow|shortbow|crossbow|bow|arrow|sling|dart|javelin|thrown\s+(?:dagger|handaxe|spear))\b/i.test(actionText)
+      );
+      const isSpellProjectile = !isEchoMelee && (
+        ['fire', 'cold', 'lightning', 'radiant', 'arcane', 'necrotic', 'poison'].includes(effect)
+        || /\b(?:fireball|fire bolt|flame of anor|scorching ray|burning hands|ice knife|ray of frost|cone of cold|lightning bolt|witch bolt|thunderwave|eldritch blast|magic missile|sacred flame|guiding bolt|chill touch|toll the dead|acid splash|poison spray|chaos bolt)\b/i.test(actionText)
+      );
+      const delivery = (isSpellProjectile || isRangedWeapon) ? 'projectile' : 'melee';
+      const projectileType = delivery === 'projectile'
+        ? (isRangedWeapon && !isSpellProjectile ? 'arrow' : effect)
+        : null;
+
+      return { kind: 'damage', effect, delivery, projectileType, label: isCrit ? 'CRIT!' : null, isHeavy, critFlash, extraDelayMs };
     }
 
     return { kind: 'neutral', effect: null, label: null, isHeavy: false, critFlash: false, extraDelayMs: 0 };
@@ -8192,11 +8294,13 @@ export default function App() {
       const hpChange = extractOutcomeHpDelta(o);
       const targetMaxHp = (targetId && maxHpMap && typeof maxHpMap[targetId] === 'number') ? maxHpMap[targetId] : 30;
       const heroEquippedWep = actorId === 'hero' ? (char?.inventory || []).find(it => it && it.equipped && it.category === 'Weapon') : null;
+      const heroWepProps = heroEquippedWep ? getWeaponProperties(heroEquippedWep) : null;
       const beatFx = classifyBeatEffect(o, {
         targetMaxHp,
         targetHasShield: hasShieldEquipped(targetId),
         actorWeaponType: heroEquippedWep?.damageType || '',
-        actorWeaponName: heroEquippedWep?.name || ''
+        actorWeaponName: heroEquippedWep?.name || '',
+        actorWeaponRangeType: heroWepProps?.rangeType || ''
       });
       const fxPayload = beatFx.effect || beatFx.critFlash
         ? { targetId: targetId || actorId, effect: beatFx.effect, label: beatFx.label, isHeavy: beatFx.isHeavy, critFlash: beatFx.critFlash }
@@ -8204,9 +8308,45 @@ export default function App() {
       const actorEl = actorId ? formationRectRefs.current[actorId] : null;
       const targetEl = targetId ? formationRectRefs.current[targetId] : null;
 
-      setTurnPlayback({ active: true, activeActorId: actorId || null, slamState: null, impactState: null, pulseState: null, effectState: null });
+      setTurnPlayback({ active: true, activeActorId: actorId || null, slamState: null, impactState: null, pulseState: null, effectState: null, projectileState: null });
 
-      if (beatKind === 'slam' && actorEl && targetEl && !reducedMotion) {
+      if (beatKind === 'slam' && beatFx.delivery === 'projectile' && actorEl && targetEl && !reducedMotion) {
+        // Spell / ranged projectile: caster stays planted, emits glowing projectile/beam over 420ms, HP drops on arrival!
+        const aRect = actorEl.getBoundingClientRect();
+        const tRect = targetEl.getBoundingClientRect();
+        const fromX = aRect.left + aRect.width / 2;
+        const fromY = aRect.top + aRect.height / 2;
+        const toX = tRect.left + tRect.width / 2;
+        const toY = tRect.top + tRect.height / 2;
+        setTurnPlayback({
+          active: true,
+          activeActorId: actorId,
+          slamState: null,
+          impactState: null,
+          pulseState: { actorId, tone: 'buff' },
+          effectState: null,
+          projectileState: { fromX, fromY, toX, toY, type: beatFx.projectileType || 'arcane' }
+        });
+        await sleepMs(420);
+        if (!playbackSkipRef.current) {
+          const impactTone = (beatFx.critFlash || o.type === 'crit') ? 'crit' : (beatFx.isHeavy ? 'heavy' : 'hit');
+          applyHpStep(hpChange);
+          setTurnPlayback({
+            active: true,
+            activeActorId: actorId,
+            slamState: null,
+            impactState: { targetId, tone: impactTone },
+            pulseState: null,
+            effectState: fxPayload,
+            projectileState: null
+          });
+          appendLineToRound(lineObj);
+          await sleepMs(480 + (beatFx.extraDelayMs || 0));
+        } else {
+          appendLineToRound(lineObj);
+        }
+      } else if (beatKind === 'slam' && actorEl && targetEl && !reducedMotion) {
+        // Slower, weightier melee lunge-and-slam (~900ms base + hitstop/crit pause)
         const aRect = actorEl.getBoundingClientRect();
         const tRect = targetEl.getBoundingClientRect();
         const rawDx = (tRect.left + tRect.width / 2) - (aRect.left + aRect.width / 2);
@@ -8214,25 +8354,25 @@ export default function App() {
         const dx = Math.round(Math.max(-280, Math.min(280, rawDx * 0.82)));
         const dy = Math.round(Math.max(-220, Math.min(220, rawDy * 0.82)));
 
-        setTurnPlayback({ active: true, activeActorId: actorId, slamState: { actorId, dx, dy }, impactState: null, pulseState: null, effectState: null });
-        await sleepMs(160);
+        setTurnPlayback({ active: true, activeActorId: actorId, slamState: { actorId, dx, dy }, impactState: null, pulseState: null, effectState: null, projectileState: null });
+        await sleepMs(240);
         if (!playbackSkipRef.current) {
           const impactTone = (beatFx.critFlash || o.type === 'crit') ? 'crit' : (beatFx.isHeavy ? 'heavy' : 'hit');
           applyHpStep(hpChange);
-          setTurnPlayback({ active: true, activeActorId: actorId, slamState: { actorId, dx, dy }, impactState: { targetId, tone: impactTone }, pulseState: null, effectState: fxPayload });
+          setTurnPlayback({ active: true, activeActorId: actorId, slamState: { actorId, dx, dy }, impactState: { targetId, tone: impactTone }, pulseState: null, effectState: fxPayload, projectileState: null });
           appendLineToRound(lineObj);
-          await sleepMs(140 + (beatFx.isHeavy || beatFx.critFlash ? 90 : 0));
-          setTurnPlayback({ active: true, activeActorId: actorId, slamState: null, impactState: { targetId, tone: impactTone }, pulseState: null, effectState: fxPayload });
-          await sleepMs(220 + (beatFx.extraDelayMs || 0));
+          await sleepMs(240 + (beatFx.isHeavy || beatFx.critFlash ? 100 : 0));
+          setTurnPlayback({ active: true, activeActorId: actorId, slamState: null, impactState: { targetId, tone: impactTone }, pulseState: null, effectState: fxPayload, projectileState: null });
+          await sleepMs(420 + (beatFx.extraDelayMs || 0));
         } else {
           appendLineToRound(lineObj);
         }
       } else if (beatKind === 'slam') {
         const impactTone = (beatFx.critFlash || o.type === 'crit') ? 'crit' : (beatFx.isHeavy ? 'heavy' : 'hit');
         applyHpStep(hpChange);
-        setTurnPlayback({ active: true, activeActorId: actorId || null, slamState: null, impactState: targetId ? { targetId, tone: impactTone } : null, pulseState: null, effectState: fxPayload });
+        setTurnPlayback({ active: true, activeActorId: actorId || null, slamState: null, impactState: targetId ? { targetId, tone: impactTone } : null, pulseState: null, effectState: fxPayload, projectileState: null });
         appendLineToRound(lineObj);
-        await sleepMs(reducedMotion ? 80 : (320 + (beatFx.extraDelayMs || 0)));
+        await sleepMs(reducedMotion ? 90 : (620 + (beatFx.extraDelayMs || 0)));
       } else if (beatKind === 'whiff') {
         const isBlocked = beatFx.effect === 'shieldBlock';
         setTurnPlayback({
@@ -8241,10 +8381,11 @@ export default function App() {
           slamState: null,
           impactState: targetId ? { targetId, tone: isBlocked ? 'block' : 'whiff' } : null,
           pulseState: actorId ? { actorId, tone: 'whiff' } : null,
-          effectState: isBlocked ? { targetId, effect: 'shieldBlock', label: 'Blocked', isHeavy: false, critFlash: false } : null
+          effectState: isBlocked ? { targetId, effect: 'shieldBlock', label: 'Blocked', isHeavy: false, critFlash: false } : null,
+          projectileState: null
         });
         appendLineToRound(lineObj);
-        await sleepMs(reducedMotion ? 70 : (280 + (beatFx.extraDelayMs || 0)));
+        await sleepMs(reducedMotion ? 80 : (520 + (beatFx.extraDelayMs || 0)));
       } else if (beatKind === 'heal') {
         const healTarget = hpChange?.targetId || targetId || actorId;
         applyHpStep(hpChange);
@@ -8254,10 +8395,11 @@ export default function App() {
           slamState: null,
           impactState: null,
           pulseState: healTarget ? { actorId: healTarget, tone: 'heal' } : null,
-          effectState: healTarget ? { targetId: healTarget, effect: 'healSparkle', label: null, isHeavy: false, critFlash: false } : null
+          effectState: healTarget ? { targetId: healTarget, effect: 'healSparkle', label: null, isHeavy: false, critFlash: false } : null,
+          projectileState: null
         });
         appendLineToRound(lineObj);
-        await sleepMs(reducedMotion ? 80 : 360);
+        await sleepMs(reducedMotion ? 90 : 580);
       } else if (beatKind === 'buff') {
         const buffTarget = targetId || actorId;
         setTurnPlayback({
@@ -8266,13 +8408,14 @@ export default function App() {
           slamState: null,
           impactState: null,
           pulseState: buffTarget ? { actorId: buffTarget, tone: 'buff' } : null,
-          effectState: buffTarget ? { targetId: buffTarget, effect: 'protectSparkle', label: null, isHeavy: false, critFlash: false } : null
+          effectState: buffTarget ? { targetId: buffTarget, effect: 'protectSparkle', label: null, isHeavy: false, critFlash: false } : null,
+          projectileState: null
         });
         appendLineToRound(lineObj);
-        await sleepMs(reducedMotion ? 70 : 280);
+        await sleepMs(reducedMotion ? 80 : 480);
       } else {
         appendLineToRound(lineObj);
-        await sleepMs(reducedMotion ? 60 : 210);
+        await sleepMs(reducedMotion ? 70 : 380);
       }
     }
 
@@ -8281,7 +8424,7 @@ export default function App() {
     }
     playbackHpRef.current = null;
     setDisplayHpById(null);
-    setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null, effectState: null });
+    setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null, effectState: null, projectileState: null });
   };
 
   const executeCombatRound = async (override = null, overrideTurnRes = null) => {
@@ -8697,7 +8840,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         setMapTokens(prev => [...prev.filter(t => t.type !== 'enemy'), ...freshEnemies]);
         setDisplayHpById(null);
         playbackHpRef.current = null;
-        setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null, effectState: null });
+        setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null, effectState: null, projectileState: null });
         setPartyCommands(prev => ({
           ...prev,
           hero: { ...(prev?.hero || {}), targetId: freshEnemies[0]?.id || null, target: freshEnemies[0]?.name || '' }
@@ -14835,7 +14978,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 {turnPlayback.active && (
                   <button
                     type="button"
-                    onClick={() => { playbackSkipRef.current = true; cancelPlaybackTimer(); playbackHpRef.current = null; setDisplayHpById(null); setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null, effectState: null }); }}
+                    onClick={() => { playbackSkipRef.current = true; cancelPlaybackTimer(); playbackHpRef.current = null; setDisplayHpById(null); setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null, effectState: null, projectileState: null }); }}
                     className="px-2 py-1 rounded-md bg-amber-500/20 border border-amber-400/70 text-[10px] font-bold text-amber-200 hover:bg-amber-500/35"
                   >
                     Skip
@@ -14858,6 +15001,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               </div>
             </header>
 
+            <ProjectileFlightOverlay proj={turnPlayback.projectileState} />
             {/* Book-Margin Formation Map (Top: Enemies back↑/front↓ | Bottom: Party front↑/back↓) */}
             <section className="shrink-0 max-w-2xl w-full mx-auto px-3 py-2.5 border-b border-stone-800/90 space-y-1.5 overflow-visible relative z-20">
               <style>{`
@@ -14934,6 +15078,19 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 .animate-fx-lightning { animation: fxLightning 320ms linear forwards; }
                 .animate-fx-shield { animation: fxShield 420ms ease-out forwards; }
                 .animate-fx-sparkle { animation: fxSparkle 420ms ease-out forwards; }
+                @keyframes projFly {
+                  0% { opacity: 0.9; transform: translate(0, 0) scale(0.8); }
+                  80% { opacity: 1; transform: translate(calc(var(--pdx) * 0.95), calc(var(--pdy) * 0.95)) scale(1.1); }
+                  100% { opacity: 0; transform: translate(var(--pdx), var(--pdy)) scale(1.3); }
+                }
+                @keyframes projBeam {
+                  0% { opacity: 0; }
+                  20% { opacity: 1; }
+                  65% { opacity: 0.9; }
+                  100% { opacity: 0; }
+                }
+                .animate-proj-fly { animation: projFly 420ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards; }
+                .animate-proj-beam { animation: projBeam 420ms ease-out forwards; }
                 .animate-fx-float { animation: fxFloat 420ms ease-out forwards; }
                 .rect-impact-heavy { animation: rectShake 360ms ease-out; border-color: rgba(244,63,94,0.95) !important; box-shadow: 0 0 20px rgba(244,63,94,0.6); }
                 .rect-pulse-buff { animation: rectPulseBuff 340ms ease-out; border-color: rgba(251,191,36,0.85) !important; }
@@ -14967,8 +15124,8 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   const impactTone = turnPlayback.impactState?.targetId === foe.id ? turnPlayback.impactState.tone : null;
                   const pulseTone = turnPlayback.pulseState?.actorId === foe.id ? turnPlayback.pulseState.tone : null;
                   const rectStyle = isSlamming
-                    ? { transform: `translate(${turnPlayback.slamState.dx}px, ${turnPlayback.slamState.dy}px) scale(1.06)`, transition: 'transform 155ms cubic-bezier(0.32, 0, 0.2, 1)', zIndex: 40, position: 'relative' }
-                    : { transform: `translateY(${shiftPx}px)${isActiveTurn ? ' scale(1.04)' : ''}`, transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)', zIndex: isActiveTurn ? 30 : 1, position: 'relative' };
+                    ? { transform: `translate(${turnPlayback.slamState.dx}px, ${turnPlayback.slamState.dy}px) scale(1.06)`, transition: 'transform 240ms cubic-bezier(0.32, 0, 0.2, 1)', zIndex: 40, position: 'relative' }
+                    : { transform: `translateY(${shiftPx}px)${isActiveTurn ? ' scale(1.04)' : ''}`, transition: 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)', zIndex: isActiveTurn ? 30 : 1, position: 'relative' };
                   const fxClass = impactTone === 'crit' ? 'rect-impact-crit' : impactTone === 'heavy' ? 'rect-impact-heavy' : impactTone === 'hit' ? 'rect-impact-hit' : impactTone === 'block' ? 'ring-2 ring-amber-300/80' : impactTone === 'whiff' ? 'ring-1 ring-slate-400/50' : pulseTone === 'heal' ? 'rect-pulse-heal' : pulseTone === 'buff' ? 'rect-pulse-buff' : pulseTone === 'whiff' ? 'opacity-90' : isActiveTurn ? 'ring-1 ring-amber-400/80' : '';
                   return (
                     <button
@@ -15093,8 +15250,8 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   const impactTone = turnPlayback.impactState?.targetId === u.id ? turnPlayback.impactState.tone : null;
                   const pulseTone = turnPlayback.pulseState?.actorId === u.id ? turnPlayback.pulseState.tone : null;
                   const partyRectStyle = isSlamming
-                    ? { transform: `translate(${turnPlayback.slamState.dx}px, ${turnPlayback.slamState.dy}px) scale(1.06)`, transition: 'transform 155ms cubic-bezier(0.32, 0, 0.2, 1)', zIndex: 40, position: 'relative' }
-                    : { transform: `translateY(${shiftPx}px)${isActiveTurn ? ' scale(1.04)' : ''}`, transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)', zIndex: isActiveTurn ? 30 : 1, position: 'relative' };
+                    ? { transform: `translate(${turnPlayback.slamState.dx}px, ${turnPlayback.slamState.dy}px) scale(1.06)`, transition: 'transform 240ms cubic-bezier(0.32, 0, 0.2, 1)', zIndex: 40, position: 'relative' }
+                    : { transform: `translateY(${shiftPx}px)${isActiveTurn ? ' scale(1.04)' : ''}`, transition: 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)', zIndex: isActiveTurn ? 30 : 1, position: 'relative' };
                   const partyFxClass = impactTone === 'crit' ? 'rect-impact-crit' : impactTone === 'heavy' ? 'rect-impact-heavy' : impactTone === 'hit' ? 'rect-impact-hit' : impactTone === 'block' ? 'ring-2 ring-amber-300/80' : impactTone === 'whiff' ? 'ring-1 ring-slate-400/50' : pulseTone === 'heal' ? 'rect-pulse-heal' : pulseTone === 'buff' ? 'rect-pulse-buff' : pulseTone === 'whiff' ? 'opacity-90' : isActiveTurn ? 'ring-1 ring-amber-400/80' : '';
                   if (u.isHero) {
                     return (
@@ -15216,6 +15373,54 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   );
                 };
 
+                const renderEchoRect = (shiftPx) => {
+                  const isSlamming = turnPlayback.slamState?.actorId === 'echo';
+                  const isActiveTurn = turnPlayback.activeActorId === 'echo';
+                  const impactTone = turnPlayback.impactState?.targetId === 'echo' ? turnPlayback.impactState.tone : null;
+                  const pulseTone = turnPlayback.pulseState?.actorId === 'echo' ? turnPlayback.pulseState.tone : null;
+                  const echoStyle = isSlamming
+                    ? {
+                        transform: `translate(${turnPlayback.slamState.dx}px, ${turnPlayback.slamState.dy}px) scale(1.08)`,
+                        transition: 'transform 240ms cubic-bezier(0.32, 0, 0.2, 1)',
+                        willChange: 'transform',
+                        zIndex: 45,
+                        position: 'relative',
+                        boxShadow: '0 0 20px rgba(129,140,248,0.8)'
+                      }
+                    : {
+                        transform: `translateY(${shiftPx}px)${isActiveTurn ? ' scale(1.05)' : ''}`,
+                        transition: 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
+                        willChange: 'transform',
+                        zIndex: isActiveTurn ? 35 : 1,
+                        position: 'relative'
+                      };
+                  const echoFxClass = impactTone === 'crit'
+                    ? 'rect-impact-crit'
+                    : impactTone === 'hit' || impactTone === 'heavy'
+                      ? 'rect-impact-hit'
+                      : impactTone === 'whiff'
+                        ? 'ring-1 ring-indigo-300/60 opacity-90'
+                        : isSlamming || isActiveTurn
+                          ? 'ring-2 ring-indigo-300/90 bg-indigo-900/80'
+                          : pulseTone === 'buff'
+                            ? 'rect-pulse-buff'
+                            : '';
+                  return (
+                    <div
+                      key="echo"
+                      ref={(el) => { if (el) formationRectRefs.current.echo = el; else delete formationRectRefs.current.echo; }}
+                      data-actor-id="echo"
+                      style={echoStyle}
+                      className={`px-2 py-1 rounded border border-dashed border-indigo-400/80 bg-indigo-950/60 text-indigo-200 text-[10px] font-serif flex flex-col items-center justify-center min-w-[46px] shadow-[0_0_10px_rgba(99,102,241,0.3)] select-none ${echoFxClass}`}
+                      title="Manifested Spectral Echo"
+                    >
+                      {turnPlayback.effectState?.targetId === 'echo' && <BattleFxOverlay fx={turnPlayback.effectState} />}
+                      <span className="font-bold tracking-wide leading-tight">Echo</span>
+                      <span className="text-[8px] text-indigo-300/80 uppercase tracking-wider">Spectral</span>
+                    </div>
+                  );
+                };
+
                 return (
                   <div className="space-y-1.5">
                     {/* ENEMIES (Back shifted UP, Front shifted DOWN) */}
@@ -15266,17 +15471,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         {partyFront.length > 0
                           ? partyFront.map(u => renderPartyRect(u, -3))
                           : <span className="text-[9px] italic text-stone-500">Drop here to advance</span>}
-                        {combatResources.echoActive && (combatResources.echoRow || 'front') === 'front' && (
-                          <div
-                            ref={(el) => { if (el) formationRectRefs.current.echo = el; else delete formationRectRefs.current.echo; }}
-                            style={{ transform: 'translateY(-3px)' }}
-                            className="px-2 py-1 rounded border border-dashed border-indigo-400/70 bg-indigo-950/50 text-indigo-200 text-[10px] font-serif flex flex-col items-center justify-center min-w-[46px] shadow-[0_0_8px_rgba(99,102,241,0.2)]"
-                            title="Manifested Spectral Echo"
-                          >
-                            <span className="font-bold tracking-wide leading-tight">Echo</span>
-                            <span className="text-[8px] text-indigo-300/80 uppercase tracking-wider">Spectral</span>
-                          </div>
-                        )}
+                        {combatResources.echoActive && (combatResources.echoRow || 'front') === 'front' && renderEchoRect(-3)}
                       </div>
                       <div
                         data-row-zone="back"
@@ -15297,17 +15492,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         {partyBack.length > 0
                           ? partyBack.map(u => renderPartyRect(u, 4))
                           : <span className="text-[9px] italic text-stone-500">Drop here to fall back</span>}
-                        {combatResources.echoActive && combatResources.echoRow === 'back' && (
-                          <div
-                            ref={(el) => { if (el) formationRectRefs.current.echo = el; else delete formationRectRefs.current.echo; }}
-                            style={{ transform: 'translateY(4px)' }}
-                            className="px-2 py-1 rounded border border-dashed border-indigo-400/70 bg-indigo-950/50 text-indigo-200 text-[10px] font-serif flex flex-col items-center justify-center min-w-[46px] shadow-[0_0_8px_rgba(99,102,241,0.2)]"
-                            title="Manifested Spectral Echo"
-                          >
-                            <span className="font-bold tracking-wide leading-tight">Echo</span>
-                            <span className="text-[8px] text-indigo-300/80 uppercase tracking-wider">Spectral</span>
-                          </div>
-                        )}
+                        {combatResources.echoActive && combatResources.echoRow === 'back' && renderEchoRect(4)}
                       </div>
                     </div>
 
