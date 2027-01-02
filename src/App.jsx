@@ -8620,7 +8620,7 @@ export default function App() {
   const [battleCat, setBattleCat] = useState('strike');
   const [turnResources, setTurnResources] = useState(() => getInitialTurnResources(campaign?.character));
   const [selectedBonusAction, setSelectedBonusAction] = useState(null);
-  const [selectedMainAction, setSelectedMainAction] = useState(null);
+  const [queuedMainActions, setQueuedMainActions] = useState([]);
   const [selectedAtlasChapter, setSelectedAtlasChapter] = useState(null);
 
   // Keep currentLocation, chapterIndex & Atlas pin synced from location OR recent DM story prose (including legacy saves stuck on "Opening Location")
@@ -8761,7 +8761,7 @@ export default function App() {
     setRoundNumber(1);
     setTurnResources(getInitialTurnResources(campaign?.character));
     setSelectedBonusAction(null);
-    setSelectedMainAction(null);
+    setQueuedMainActions([]);
     setPartyCommands(prev => {
       if (!prev?.hero) return prev;
       return { ...prev, hero: { ...prev.hero, targetId: null, target: '' } };
@@ -8774,7 +8774,15 @@ export default function App() {
   // Defensive guard: if battle opens and all candidate enemies are dead (0 HP / Fallen), spawn a fresh living roster
   useEffect(() => {
     if (!inBattle) return;
-    setTurnResources(prev => (prev && prev.attacksMax >= 1 ? prev : getInitialTurnResources(char)));
+    setTurnResources(prev => {
+      const expectedMax = getMaxAttacksPerAction(char);
+      if (!prev || prev.attacksMax < 1) return getInitialTurnResources(char);
+      if (prev.attacksMax !== expectedMax) {
+        const delta = Math.max(0, expectedMax - prev.attacksMax);
+        return { ...prev, attacksMax: expectedMax, attacksRemaining: Math.max(0, (prev.attacksRemaining || 0) + delta) };
+      }
+      return prev;
+    });
     const enemies = (mapTokens || []).filter(t => t.type === 'enemy');
     const allDead = enemies.length > 0 && enemies.every(e => (e.hp ?? 0) <= 0);
     if (!allDead) return;
@@ -10384,9 +10392,19 @@ export default function App() {
     setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null, effectState: null, projectileState: null });
   };
 
-  const executeCombatRound = async (override = null, overrideTurnRes = null) => {
-    const foes = mapTokens.filter(t => t.type === 'enemy' && (t.hp ?? 1) > 0);
-    const equippedWeapon = (char.inventory || []).find(i => i.equipped && i.category === 'Weapon');
+  const executeCombatRound = async (override = null, overrideTurnRes = null, overrideState = null) => {
+    const liveTokens = overrideState?.mapTokens || mapTokens;
+    const liveHero = overrideState?.hero || char;
+    const liveCompsRaw = overrideState?.companions || companions;
+    const livePartyRows = overrideState?.partyRows || partyRows;
+    const liveSpellSlots = overrideState?.spellSlots || spellSlots;
+    const liveCombatRes = overrideState?.resources || combatResources;
+    const liveConditions = overrideState?.conditions || conditions;
+    const liveDeathSaves = overrideState?.deathSaves || deathSaves;
+    const liveRound = overrideState?.roundNumber || roundNumber;
+
+    const foes = liveTokens.filter(t => t.type === 'enemy' && (t.hp ?? 1) > 0);
+    const equippedWeapon = (liveHero.inventory || []).find(i => i.equipped && i.category === 'Weapon');
     const defaultAction = equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack';
     const baseCmd = partyCommands.hero || {
       action: defaultAction,
@@ -10404,29 +10422,29 @@ export default function App() {
     };
 
     const mergedSkills = [...new Set([
-      ...(char.skills || []),
+      ...(liveHero.skills || []),
       ...Object.keys(skillRanks || {}).filter(k => (skillRanks[k] || 0) > 0)
     ])];
     const mergedExpertise = [...new Set([
-      ...(char.rogueExpertise || []),
+      ...(liveHero.rogueExpertise || []),
       ...Object.keys(skillRanks || {}).filter(k => (skillRanks[k] || 0) >= 2)
     ])];
     const heroWithFeats = {
-      ...char,
+      ...liveHero,
       skills: mergedSkills,
       rogueExpertise: mergedExpertise,
-      skillRanks: { ...(char.skillRanks || {}), ...(skillRanks || {}) },
-      feats: [...new Set([...(char.feats || []), ...(selectedFeats || [])])]
+      skillRanks: { ...(liveHero.skillRanks || {}), ...(skillRanks || {}) },
+      feats: [...new Set([...(liveHero.feats || []), ...(selectedFeats || [])])]
     };
 
-    const baseRichComps = dedupeCompanions((companions || []).map(getRichCompanion));
+    const baseRichComps = dedupeCompanions((liveCompsRaw || []).map(getRichCompanion));
     const activeComps = ensureAlliedCompanySquad(baseRichComps, campaign).combatList;
-    const activeTurnRes = overrideTurnRes || turnResources || getInitialTurnResources(char);
+    const activeTurnRes = overrideTurnRes || turnResources || getInitialTurnResources(liveHero);
     const ecoCost = getActionEconomyCost(heroCommand.action);
     const ecoCheck = applyTurnResourceSpend(activeTurnRes, ecoCost);
     if (ecoCheck.error) {
       showToast(ecoCheck.error);
-      return;
+      return { battleEnded: false, turnEnded: false, error: ecoCheck.error, nextTurnRes: activeTurnRes, nextState: overrideState };
     }
     const shouldEndTurnNow = ecoCheck.shouldAutoEndTurn;
     const result = resolveCombatRound({
@@ -10434,28 +10452,28 @@ export default function App() {
       companions: activeComps,
       companionStances,
       heroCommand,
-      mapTokens,
-      partyRows,
-      spellSlots,
-      resources: { ...combatResources, reactionRemaining: turnResources?.reactionRemaining ?? 1 },
-      conditions,
-      deathSaves,
+      mapTokens: liveTokens,
+      partyRows: livePartyRows,
+      spellSlots: liveSpellSlots,
+      resources: { ...liveCombatRes, reactionRemaining: activeTurnRes?.reactionRemaining ?? liveCombatRes?.reactionRemaining ?? 1 },
+      conditions: liveConditions,
+      deathSaves: liveDeathSaves,
       moveRemainingFt,
       bestiary: BESTIARY,
-      roundNumber,
+      roundNumber: liveRound,
       skipPhase2And3: !shouldEndTurnNow
     });
 
     // Snapshot pre-round HP so Formation Rectangles step down per hit during playback
-    const preRoundHpMap = { hero: char.hp ?? char.maxHp ?? 10 };
-    const maxHpMap = { hero: char.maxHp ?? 10 };
-    (campaign.companions || []).forEach(c => {
+    const preRoundHpMap = { hero: liveHero.hp ?? liveHero.maxHp ?? 10 };
+    const maxHpMap = { hero: liveHero.maxHp ?? 10 };
+    (liveCompsRaw || []).forEach(c => {
       if (c && c.id) {
         preRoundHpMap[c.id] = c.hp ?? c.maxHp ?? 28;
         maxHpMap[c.id] = c.maxHp ?? 28;
       }
     });
-    (mapTokens || []).filter(t => t.type === 'enemy').forEach(f => {
+    (liveTokens || []).filter(t => t.type === 'enemy').forEach(f => {
       preRoundHpMap[f.id] = f.hp ?? f.maxHp ?? 20;
       maxHpMap[f.id] = f.maxHp ?? 20;
     });
@@ -10571,30 +10589,44 @@ export default function App() {
       }
     }
 
+    const nextBattleState = {
+      hero: result.hero || liveHero,
+      companions: result.companions || liveCompsRaw,
+      mapTokens: result.mapTokens || liveTokens,
+      partyRows: result.partyRows || livePartyRows,
+      spellSlots: result.spellSlots || liveSpellSlots,
+      resources: result.resources || liveCombatRes,
+      conditions: result.conditions || liveConditions,
+      deathSaves: result.deathSaves || liveDeathSaves,
+      roundNumber: liveRound
+    };
+    const nextReaction = Math.max(0, result.resources?.reactionRemaining ?? ecoCheck.next.reactionRemaining ?? 1);
+    const syncedNextTurnRes = { ...ecoCheck.next, reactionRemaining: nextReaction };
+
     if (result.battleEnded) {
       setRoundNumber(1);
-      setTurnResources(getInitialTurnResources(result.hero || char));
+      setTurnResources(getInitialTurnResources(result.hero || liveHero));
       setSelectedBonusAction(null);
-      setSelectedMainAction(null);
+      setQueuedMainActions([]);
       setInBattle(false);
       setBattleModalMinimized(false);
       setMapMode('world');
       resetBattleTransientState(true);
       await sendStoryMessage(result.dmPrompt, preVictorySnap ? { preTurnSnapOverride: preVictorySnap } : undefined);
-      return { battleEnded: true, nextTurnRes: null };
+      return { battleEnded: true, turnEnded: true, nextTurnRes: null, nextState: nextBattleState };
     }
     if (result.turnPartial || result.grantExtraAction) {
-      setTurnResources(ecoCheck.next);
-      return { battleEnded: false, turnEnded: false, nextTurnRes: ecoCheck.next };
+      setTurnResources(syncedNextTurnRes);
+      return { battleEnded: false, turnEnded: false, nextTurnRes: syncedNextTurnRes, nextState: nextBattleState };
     }
-    const freshNext = getInitialTurnResources(result.hero || char);
+    const freshNext = getInitialTurnResources(result.hero || liveHero);
     setTurnResources(freshNext);
     setSelectedBonusAction(null);
-    setSelectedMainAction(null);
+    setQueuedMainActions([]);
     setRoundNumber(r => r + 1);
     // Send ONLY semantic outcomes (zero dice, d20s, modifiers, or AC numbers) to AI DM
     await sendStoryMessage(result.dmPrompt, preVictorySnap ? { preTurnSnapOverride: preVictorySnap } : undefined);
-    return { battleEnded: false, turnEnded: true, nextTurnRes: freshNext };
+    return { battleEnded: false, turnEnded: true, nextTurnRes: freshNext, nextState: nextBattleState };
   };
 
   // ============================================================
@@ -10828,7 +10860,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         setCombatOutcomes([]);
         setTurnResources(getInitialTurnResources(char));
         setSelectedBonusAction(null);
-        setSelectedMainAction(null);
+        setQueuedMainActions([]);
         setStorybookEntries([{ id: `start-${Date.now()}`, round: 0, isOpening: true, lines: [{ tone: 'dm', text: 'The moment breaks into open conflict. Choose your next move below.' }] }]);
       } else if (parsedActions.battleEnd) {
         const clientLivingEnemies = (mapTokens || []).filter(t => t.type === 'enemy' && (t.hp ?? 0) > 0);
@@ -18262,26 +18294,46 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 ))}
               </div>
 
-              {/* Queued Two-Slot Summary + Execute Button */}
-              {(selectedBonusAction || selectedMainAction) && (() => {
-                const execLabel = (selectedBonusAction && selectedMainAction)
-                  ? `Execute (${selectedBonusAction.shortLabel} + ${selectedMainAction.shortLabel})`
+              {/* Queued Multi-Attack + Bonus Summary + Execute Button */}
+              {(selectedBonusAction || queuedMainActions.length > 0) && (() => {
+                const atkQueueLen = queuedMainActions.length;
+                const atkCap = Math.max(0, turnResources?.attacksRemaining ?? 1);
+                const atkSummary = atkQueueLen > 1
+                  ? `${atkQueueLen} Attacks`
+                  : atkQueueLen === 1
+                    ? queuedMainActions[0].shortLabel
+                    : '';
+                const execLabel = (selectedBonusAction && atkQueueLen > 0)
+                  ? `Execute (Bonus + ${atkSummary})`
                   : selectedBonusAction
                     ? `Execute Bonus: ${selectedBonusAction.shortLabel}`
-                    : `Execute: ${selectedMainAction.shortLabel}`;
+                    : atkQueueLen > 1
+                      ? `Execute (${atkQueueLen} Attacks)`
+                      : `Execute: ${queuedMainActions[0].shortLabel}`;
                 const runQueued = async () => {
-                  let latestRes = turnResources;
-                  if (selectedBonusAction) {
-                    const b = selectedBonusAction;
-                    setSelectedBonusAction(null);
-                    const bOut = await executeCombatRound(b.cmd, latestRes);
-                    if (bOut?.battleEnded || bOut?.turnEnded) return;
-                    if (bOut?.nextTurnRes) latestRes = bOut.nextTurnRes;
+                  if (isSending || turnPlayback.active) return;
+                  let latestRes = turnResources || getInitialTurnResources(char);
+                  let latestState = null;
+                  const bonusToRun = selectedBonusAction;
+                  const attacksToRun = [...queuedMainActions];
+                  setSelectedBonusAction(null);
+                  setQueuedMainActions([]);
+                  if (bonusToRun) {
+                    const bOut = await executeCombatRound(bonusToRun.cmd, latestRes, latestState);
+                    if (!bOut || bOut.error || bOut.battleEnded || bOut.turnEnded) return;
+                    if (bOut.nextTurnRes) latestRes = bOut.nextTurnRes;
+                    if (bOut.nextState) latestState = bOut.nextState;
                   }
-                  if (selectedMainAction) {
-                    const m = selectedMainAction;
-                    setSelectedMainAction(null);
-                    await executeCombatRound(m.cmd, latestRes);
+                  for (const m of attacksToRun) {
+                    const currentTokens = latestState?.mapTokens || mapTokens;
+                    const livingFoes = currentTokens.filter(t => t.type === 'enemy' && (t.hp ?? 1) > 0);
+                    if (livingFoes.length === 0) break;
+                    const desiredFoe = livingFoes.find(f => f.id === m.cmd?.targetId || f.name === m.cmd?.target) || livingFoes[0];
+                    const nextCmd = { ...m.cmd, targetId: desiredFoe.id, target: desiredFoe.name };
+                    const mOut = await executeCombatRound(nextCmd, latestRes, latestState);
+                    if (!mOut || mOut.error || mOut.battleEnded || mOut.turnEnded) break;
+                    if (mOut.nextTurnRes) latestRes = mOut.nextTurnRes;
+                    if (mOut.nextState) latestState = mOut.nextState;
                   }
                 };
                 return (
@@ -18297,21 +18349,25 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                           Bonus: {selectedBonusAction.shortLabel} ×
                         </button>
                       )}
-                      {selectedMainAction && (
+                      {queuedMainActions.map((qa, qIdx) => (
                         <button
+                          key={qa.id || `qa-${qIdx}`}
                           type="button"
-                          onClick={() => setSelectedMainAction(null)}
+                          onClick={() => setQueuedMainActions(prev => prev.filter((_, i) => i !== qIdx))}
                           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 font-semibold hover:bg-emerald-500/30 truncate"
-                          title="Tap to clear queued Attack / Action"
+                          title="Tap to remove this queued attack"
                         >
-                          <span className="truncate">Action: {selectedMainAction.shortLabel}</span>
-                          {combatResources.echoActive && /^weapon:|^attack$/i.test(String(selectedMainAction.cmd?.action || '')) && (
+                          <span className="truncate">{atkQueueLen > 1 ? `${qIdx + 1}. ` : 'Action: '}{qa.shortLabel}</span>
+                          {combatResources.echoActive && /^weapon:|^attack$/i.test(String(qa.cmd?.action || '')) && (
                             <span className="px-1 rounded bg-indigo-500/30 border border-indigo-300/50 text-[8px] font-bold uppercase text-indigo-100 shrink-0">
                               {heroRow === 'front' ? '+ECHO' : 'VIA ECHO'}
                             </span>
                           )}
                           <span className="shrink-0">×</span>
                         </button>
+                      ))}
+                      {atkCap > 1 && atkQueueLen > 0 && (
+                        <span className="text-[9.5px] text-emerald-300/80 font-semibold shrink-0">{atkQueueLen}/{atkCap}</span>
                       )}
                     </div>
                     <button
@@ -18334,7 +18390,8 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   const isFree = /free/i.test(hintStr) || /action surge|unleash incarnation/i.test(labelStr);
                   const isBonus = !isFree && (/\bbonus\b/i.test(hintStr) || /second wind|manifest echo|echo swap|rage|bardic inspiration|off-hand/i.test(labelStr));
                   const isQueuedBonus = isBonus && selectedBonusAction?.label === labelStr;
-                  const isQueuedMain = !isFree && !isBonus && selectedMainAction?.label === labelStr;
+                  const queuedMainCount = !isFree && !isBonus ? queuedMainActions.filter(q => q.label === labelStr).length : 0;
+                  const isQueuedMain = queuedMainCount > 0;
                   const shortLabel = labelStr
                     .replace(/^(?:Attack with|Off-hand Strike \(|All-out blow with|Aimed shot with|Catch your breath \(|Push beyond your limits \(|Unleash primal fury \(|Manifest |Swap Places with )/, '')
                     .replace(/\)$/, '')
@@ -18372,7 +18429,14 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     if (isBonus) {
                       setSelectedBonusAction(prev => (prev?.label === labelStr ? null : { label: labelStr, shortLabel, cmd }));
                     } else {
-                      setSelectedMainAction(prev => (prev?.label === labelStr ? null : { label: labelStr, shortLabel, cmd }));
+                      const atkCap = Math.max(0, turnResources?.attacksRemaining ?? 1);
+                      setQueuedMainActions(prev => {
+                        if (prev.length >= atkCap) {
+                          showToast(atkCap > 0 ? `Queue full (${prev.length}/${atkCap}) — tap a pill to remove or press Execute.` : 'No Attacks remaining this turn.');
+                          return prev;
+                        }
+                        return [...prev, { id: `qa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, label: labelStr, shortLabel, cmd }];
+                      });
                     }
                   };
 
@@ -18398,6 +18462,11 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                           </span>
                           {ch.label}
                         </span>
+                        {queuedMainCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/30 border border-emerald-300/60 text-[9px] font-sans font-bold text-emerald-100 shrink-0">
+                            ×{queuedMainCount}
+                          </span>
+                        )}
                         {ch.echoBadge && (
                           <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/50 text-[8.5px] font-sans font-bold uppercase tracking-wider text-indigo-200 shrink-0">
                             {ch.echoBadge}
