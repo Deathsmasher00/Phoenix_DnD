@@ -3165,6 +3165,78 @@ const getCanonicalCompanionKey = (rawName = '') => {
   return noThe;
 };
 
+const DEPARTURE_TITLE_STOPWORDS = new Set(['king', 'lord', 'lady', 'captain', 'prince', 'princess', 'master', 'sir', 'ser', 'uncle', 'aunt', 'professor', 'doctor', 'chief', 'queen']);
+
+const inferDeparturesFromProse = (rawText = '', activeCompanions = []) => {
+  const text = String(rawText || '').trim();
+  if (!text || !Array.isArray(activeCompanions) || activeCompanions.length === 0) return [];
+
+  const NEG_OR_HYP_RE = /\b(?:if|unless|should|would|could|might|may|whether|never|not|won['’]?t|will\s+not|can['’]?t|cannot|don['’]?t|do\s+not|didn['’]?t|did\s+not|doesn['’]?t|does\s+not|refuses?\s+to|refused\s+to|vows?\s+never\s+to|swears?\s+never\s+to)\s+(?:\w+\s+){0,3}$/i;
+  const ESC_RE = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  const results = [];
+  const seenKeys = new Set();
+
+  for (const comp of activeCompanions) {
+    const fullName = String(typeof comp === 'string' ? comp : (comp?.name || '')).trim();
+    if (!fullName) continue;
+    const canonKey = getCanonicalCompanionKey(fullName) || fullName.toLowerCase();
+    if (seenKeys.has(canonKey)) continue;
+
+    const aliases = new Set([fullName]);
+    const firstWord = fullName.split(/\s+/)[0] || '';
+    if (firstWord.length >= 4 && !DEPARTURE_TITLE_STOPWORDS.has(firstWord.toLowerCase())) {
+      aliases.add(firstWord);
+    }
+    if (canonKey && canonKey.length >= 4 && !DEPARTURE_TITLE_STOPWORDS.has(canonKey)) {
+      aliases.add(canonKey);
+    }
+    const namePat = [...aliases].sort((a, b) => b.length - a.length).map(ESC_RE).join('|');
+
+    const patterns = [
+      {
+        reason: 'Parted ways in the story',
+        re: new RegExp(`\\b(?:parting\\s+ways\\s+with|parted\\s+ways\\s+with|bid(?:ding)?\\s+farewell\\s+to|say(?:ing|s)?\\s+goodbye\\s+to|said\\s+goodbye\\s+to)\\s+(?:${namePat})\\b`, 'ig')
+      },
+      {
+        reason: 'Departed from the company',
+        re: new RegExp(`\\b(?:${namePat})\\b[^.?!]{0,40}?\\b(?:must\\s+leave|has\\s+to\\s+leave|leaves?\\s+the\\s+(?:company|party|group|fellowship)|left\\s+the\\s+(?:company|party|group|fellowship)|departs?(?:\\s+from\\s+the\\s+(?:company|party|group|fellowship))?|departed(?:\\s+from\\s+the\\s+(?:company|party|group|fellowship))?|rides?\\s+(?:off|away)|rode\\s+(?:off|away)|goes?\\s+(?:his|her|their)\\s+own\\s+way|went\\s+(?:his|her|their)\\s+own\\s+way)\\b`, 'ig')
+      },
+      {
+        reason: 'Separated from the group',
+        re: new RegExp(`\\b(?:${namePat})\\b[^.?!]{0,35}?\\b(?:is\\s+left\\s+behind|was\\s+left\\s+behind|is\\s+captured|was\\s+captured|is\\s+swept\\s+away|was\\s+swept\\s+away|is\\s+separated\\s+from|was\\s+separated\\s+from|separated\\s+from\\s+the\\s+(?:company|party|group|fellowship)|vanishes?|vanished|disappears?|disappeared)\\b`, 'ig')
+      },
+      {
+        reason: 'Fell into the chasm',
+        re: new RegExp(`\\b(?:${namePat})\\b[^.?!]{0,30}?\\b(?:slips?\\s+and\\s+falls?\\s+into|falls?\\s+into|fell\\s+into|tumbles?\\s+down)\\s+(?:the\\s+)?(?:[a-z]+\\s+){0,2}(?:chasm|abyss|pit|dark|darkness|gorge)\\b`, 'ig')
+      }
+    ];
+
+    let matchedReason = null;
+    for (const pat of patterns) {
+      let m;
+      while ((m = pat.re.exec(text)) !== null) {
+        const beforeMatch = text.slice(Math.max(0, m.index - 40), m.index);
+        // Check inside the matched segment right before the verb too (handles "Gandalf refuses to leave" / "Gandalf never leaves")
+        const insideBeforeVerb = m[0].replace(/\b(?:must\s+leave|has\s+to\s+leave|leaves?|left|departs?|departed|rides?|rode|goes?|went|is\s+left|was\s+left|is\s+captured|was\s+captured|is\s+swept|was\s+swept|is\s+separated|was\s+separated|separated|vanishes?|vanished|disappears?|disappeared|slips?|falls?|fell|tumbles?)[\s\S]*$/i, '');
+        if (NEG_OR_HYP_RE.test(beforeMatch) || NEG_OR_HYP_RE.test(insideBeforeVerb)) {
+          continue;
+        }
+        matchedReason = pat.reason;
+        break;
+      }
+      if (matchedReason) break;
+    }
+
+    if (matchedReason) {
+      seenKeys.add(canonKey);
+      results.push({ name: fullName, key: canonKey, reason: matchedReason });
+    }
+  }
+
+  return results;
+};
+
 const scoreCompanionEntry = (entry) => {
   if (!entry) return 0;
   const name = typeof entry === 'string' ? entry : (entry.name || '');
@@ -8204,6 +8276,85 @@ export default function App() {
       setSelectedAtlasChapter(null);
     }
   }, [currentLocation?.name, currentLocation?.desc, campaign?.worldId, campaign?.title, campaign?.chapterIndex, campaign?.messages?.length]);
+  // Existing-save catch-up: scan the latest DM assistant message ONCE per message id for missed departures (e.g. Gandalf parting ways before Mirkwood)
+  const processedDepartureMsgIdsRef = useRef(new Set());
+  useEffect(() => {
+    const msgs = campaign?.messages;
+    const activeComps = campaign?.companions;
+    if (!Array.isArray(msgs) || msgs.length === 0 || !Array.isArray(activeComps) || activeComps.length === 0) return;
+
+    let lastIdx = -1;
+    let lastAssistant = null;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i] && msgs[i].role === 'assistant' && typeof msgs[i].text === 'string' && msgs[i].text.trim()) {
+        lastIdx = i;
+        lastAssistant = msgs[i];
+        break;
+      }
+    }
+    if (!lastAssistant) return;
+
+    const msgId = lastAssistant.id || `${lastIdx}:${lastAssistant.text.slice(0, 60)}`;
+    if (processedDepartureMsgIdsRef.current.has(msgId) || campaign?.processedDepartureMsgId === msgId) return;
+    processedDepartureMsgIdsRef.current.add(msgId);
+
+    const inferred = inferDeparturesFromProse(lastAssistant.text, activeComps);
+    if (inferred.length === 0) {
+      setCampaign(prev => prev.processedDepartureMsgId === msgId ? prev : { ...prev, processedDepartureMsgId: msgId });
+      return;
+    }
+
+    const depKeySet = new Set(inferred.map(d => d.key));
+    const removedNames = [];
+    setCampaign(prev => {
+      if (prev.processedDepartureMsgId === msgId) return prev;
+      const nextComps = [];
+      const nextDeparted = [...(prev.departedCompanions || [])];
+      const nextHistory = [...(prev.history || [])];
+
+      (prev.companions || []).forEach(c => {
+        const nm = typeof c === 'string' ? c : c?.name;
+        const k = getCanonicalCompanionKey(nm) || String(nm || '').toLowerCase();
+        const match = inferred.find(d => d.key === k);
+        if (match) {
+          const rich = getRichCompanion(c);
+          removedNames.push(rich.name);
+          const depIdx = nextDeparted.findIndex(dc => (getCanonicalCompanionKey(dc?.name || '') || '').toLowerCase() === k);
+          const archived = { ...rich, reason: match.reason };
+          if (depIdx >= 0) nextDeparted[depIdx] = archived;
+          else nextDeparted.push(archived);
+          const logLine = `${rich.name} departed (${match.reason}).`;
+          if (!nextHistory.includes(logLine)) nextHistory.unshift(logLine);
+        } else {
+          nextComps.push(c);
+        }
+      });
+
+      return {
+        ...prev,
+        companions: nextComps,
+        departedCompanions: nextDeparted,
+        history: nextHistory,
+        processedDepartureMsgId: msgId
+      };
+    });
+
+    if (removedNames.length > 0) {
+      setBattle(prev => {
+        if (!prev || !Array.isArray(prev.mapTokens)) return prev;
+        return {
+          ...prev,
+          mapTokens: prev.mapTokens.filter(t => {
+            if (!t || t.side !== 'ally' || t.isHero) return true;
+            const tk = getCanonicalCompanionKey(t.name || '') || String(t.name || '').toLowerCase();
+            return !depKeySet.has(tk);
+          })
+        };
+      });
+      showToast(`${removedNames.join(', ')} left the party.`);
+    }
+  }, [campaign?.messages?.length, campaign?.id]);
+
   // Auto-deduplicate canonical companion aliases in existing saves (e.g. Gandalf + Gandalf the Grey)
   useEffect(() => {
     const rawComps = campaign?.companions;
@@ -10458,6 +10609,26 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       const addGearMatches = [...reply.matchAll(/\[COMP_GEAR_ADD:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/g)];
       const remGearMatches = [...reply.matchAll(/\[COMP_GEAR_REMOVE:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/g)];
       const goldMatches = [...reply.matchAll(/\[COMP_GOLD:\s*([^|\]]+?)\s*\|\s*([+-]?\d+)\s*\]/g)];
+      // Fallback: auto-detect unmistakable departure/fall prose when the AI DM omitted [COMPANION_LEAVE:]
+      const explicitReturnKeys = new Set([
+        ...parsedActions.companionsReturned,
+        ...parsedActions.companionsArrived,
+        ...parsedActions.companionsJoined
+      ].map(e => {
+        const nm = String(e || '').split('|')[0].trim();
+        return getCanonicalCompanionKey(nm) || nm.toLowerCase();
+      }));
+      const inferredDepartures = inferDeparturesFromProse(cleanReply || reply, campaign.companions || []);
+      inferredDepartures.forEach(dep => {
+        if (explicitReturnKeys.has(dep.key)) return;
+        const alreadyTagged = parsedActions.companionsLeft.some(e => {
+          const nm = String(e || '').split('|')[0].trim();
+          return (getCanonicalCompanionKey(nm) || nm.toLowerCase()) === dep.key;
+        });
+        if (!alreadyTagged) {
+          parsedActions.companionsLeft.push(`${dep.name} | ${dep.reason}`);
+        }
+      });
       if (
         parsedActions.companionsJoined.length ||
         parsedActions.companionsLeft.length ||
