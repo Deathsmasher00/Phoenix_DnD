@@ -1400,15 +1400,34 @@ const getMaxAttacksPerAction = (hero) => {
   const cls = String(hero?.charClass || hero?.role || '').toLowerCase();
   const sub = String(hero?.subclass || '').toLowerCase();
   const lvl = Math.max(1, Number(hero?.level) || 1);
-  if (cls === 'fighter') {
+  if (cls.includes('fighter')) {
     if (lvl >= 20) return 4;
     if (lvl >= 11) return 3;
     if (lvl >= 5) return 2;
     return 1;
   }
-  if (['barbarian', 'paladin', 'ranger', 'monk'].includes(cls) && lvl >= 5) return 2;
+  if (/barbarian|paladin|ranger|monk/.test(cls) && lvl >= 5) return 2;
   if ((sub.includes('bladesinger') || sub.includes('valor') || sub.includes('swords')) && lvl >= 6) return 2;
   return 1;
+};
+
+const getActionEconomySummary = (actor) => {
+  const cls = String(actor?.charClass || actor?.role || '').toLowerCase();
+  const sub = String(actor?.subclass || '').toLowerCase();
+  const lvl = Math.max(1, Number(actor?.level) || 1);
+  const attacksPerAction = getMaxAttacksPerAction(actor);
+  const notes = [];
+  if (cls.includes('fighter') && lvl >= 2) notes.push('Action Surge');
+  if (sub.includes('echo knight') && lvl >= 3) notes.push('Echo Strike');
+  if (cls.includes('rogue') && lvl >= 2) notes.push('Cunning Action');
+  if (cls.includes('rogue')) notes.push('Sneak Attack');
+  if (/wizard|cleric|druid|sorcerer|bard|warlock/.test(cls)) notes.push('Spellcasting');
+  return {
+    attacksPerAction,
+    bonusActions: 1,
+    reactions: 1,
+    notes
+  };
 };
 
 const getInitialTurnResources = (hero) => {
@@ -5614,7 +5633,51 @@ const ITEM_TEMPLATES = [
   {"name": "Silver Leaf Earring", "category": "Treasure", "world": "lotr", "weightKg": 0.02, "valueGp": 45, "rarity": "Common", "slot": "earring", "description": "Delicate hammered silver leaf worn on the ear."},
   {"name": "Runed Ear Stud", "category": "Treasure", "weightKg": 0.02, "valueGp": 180, "rarity": "Uncommon", "slot": "earring", "effect": "Steady poise against startling noise and dread.", "description": "Tiny engraved obsidian stud humming faintly with warding runes."},
   {"name": "Elven Star-Drop Earrings", "category": "Treasure", "world": "lotr", "weightKg": 0.03, "valueGp": 520, "rarity": "Rare", "slot": "earring", "acBonus": 1, "effect": "+1 AC and sharp twilight awareness.", "description": "Pale moonstone pendants gleaming softly like distant stars."},
+  { name: "Wanderer's Rucksack", category: 'Gear', rarity: 'Common', valueGp: 18, weightKg: 1.5, carryBonusKg: 15, effect: 'Expands carry capacity by +15 kg while in your bag.', desc: 'Sturdy oiled-canvas backpack with buckled side straps and balanced shoulder pads.' },
+  { name: 'Reinforced Saddlebags', category: 'Gear', rarity: 'Common', valueGp: 35, weightKg: 2.0, carryBonusKg: 25, effect: 'Expands carry capacity by +25 kg while in your bag.', desc: 'Riveted leather travel packs built to haul heavy camp supplies and salvage.' },
+  { name: 'Potion Bandolier', category: 'Gear', rarity: 'Uncommon', valueGp: 55, weightKg: 0.4, carryBonusKg: 10, effect: 'Expands carry capacity by +10 kg while keeping vials padded and organized.', desc: 'Fitted leather chest strap with cushioned loops for healing potions and salves.' },
+  { name: 'Bottomless Coin Pouch', category: 'Gear', rarity: 'Uncommon', valueGp: 75, weightKg: 0.2, carryBonusKg: 8, effect: 'Expands carry capacity by +8 kg with featherlight extradimensional coin storage.', desc: 'Small velvet drawstring pouch that stays light no matter how many coins slip inside.' },
+  { name: 'Efficiency Quiver', category: 'Gear', rarity: 'Uncommon', valueGp: 120, weightKg: 0.8, carryBonusKg: 15, effect: 'Expands carry capacity by +15 kg by stowing ammunition and spare shafts weightlessly.', desc: 'Three-compartment enchanted quiver keeping arrows, bolts, and rods featherlight.' },
+  { name: "Heward's Handy Haversack", category: 'Gear', rarity: 'Uncommon', valueGp: 240, weightKg: 1.0, carryBonusKg: 55, effect: 'Expands carry capacity by +55 kg with extradimensional side pouches.', desc: 'Compact travel pack whose inner chambers hold far more than their modest frame suggests.' },
+  { name: 'Bag of Holding', category: 'Gear', rarity: 'Uncommon', valueGp: 350, weightKg: 2.0, carryBonusKg: 225, effect: 'Expands carry capacity by +225 kg (500 lb) via an extradimensional satchel.', desc: 'Classic enchanted satchel larger on the inside than the outside; light to carry even when packed full.' },
+  { name: 'Portable Hole', category: 'Gear', rarity: 'Rare', valueGp: 1200, weightKg: 0.1, carryBonusKg: 450, effect: 'Expands carry capacity by +450 kg when folded into your pack.', desc: 'Fine silken cloth woven with astral magic that unfolds into a deep extradimensional vault.' },
 ];
+
+const isQolMerchantItem = (item) => {
+  if (!item) return false;
+  const cat = String(item.category || '').toLowerCase();
+  const rar = String(item.rarity || 'Common').toLowerCase();
+  if (!['consumable', 'gear', 'tools', 'tool', 'supplies'].includes(cat)) return false;
+  if (!['common', 'uncommon'].includes(rar)) return false;
+  if (Number(item.carryBonusKg) > 0) return true;
+  if (item.slot && /head|neck|chest|armor|cloak|back|legs|feet|boots|waist|belt|hands|gloves|wrist|bracer|earring|ring|mainhand|offhand|shield|weapon|trinket/i.test(String(item.slot))) return false;
+  const hay = `${item.name || ''} ${item.effect || ''} ${item.desc || ''}`.toLowerCase();
+  if (/trophy|fang|claw|pelt|skull|horn|hide|scale|bone|essence|blade|sword|dagger|axe|bow|spear|shield|armor|helm|mask|crown|circlet|ring|amulet|necklace|pendant|earring|cloak|mantle|greaves|boots|gloves|gauntlet|bracer|belt|girdle|sash/i.test(hay)) return false;
+  return /potion|healing|salve|bandage|poultice|antidote|ration|bread|lembas|water|tea|tonic|elixir|rope|torch|lantern|bedroll|tinder|camp|whetstone|oil|healer|thieves|lockpick|spyglass|compass|pouch|pack|chalk|piton|kit|flint|meal|herb|snare|stew|athelas/i.test(hay);
+};
+
+// Sums carryBonusKg from distinct owned storage items (prevents duplicate-bag stacking exploits).
+const getCarryBonusKg = (inventory = []) => {
+  if (!Array.isArray(inventory) || inventory.length === 0) return 0;
+  const bestByName = new Map();
+  for (const raw of inventory) {
+    if (!raw || typeof raw !== 'object') continue;
+    const nm = String(raw.name || '').trim().toLowerCase();
+    if (!nm) continue;
+    let bonus = Number(raw.carryBonusKg) || 0;
+    if (!bonus && typeof ITEM_TEMPLATES !== 'undefined') {
+      const tpl = ITEM_TEMPLATES.find(t => t && String(t.name || '').toLowerCase() === nm);
+      bonus = Number(tpl?.carryBonusKg) || 0;
+    }
+    if (bonus > 0) {
+      const prev = bestByName.get(nm) || 0;
+      if (bonus > prev) bestByName.set(nm, bonus);
+    }
+  }
+  let total = 0;
+  for (const v of bestByName.values()) total += v;
+  return total;
+};
 
 const ITEM_TEMPLATE_MAP = (() => {
   const m = new Map();
@@ -5961,6 +6024,10 @@ const buildLootInspectorPayload = (rawItem, inventoryList = []) => {
 
   if (magicBonus > 0) {
     stats.push({ label: 'Magic Bonus', value: `+${magicBonus}` });
+  }
+  const carryBonusVal = Number(baseObj.carryBonusKg) || Number(ITEM_TEMPLATES.find(t => String(t.name || '').toLowerCase() === lowName)?.carryBonusKg) || 0;
+  if (carryBonusVal > 0) {
+    stats.push({ label: 'Carry Bonus', value: `+${carryBonusVal} kg` });
   }
 
   if (category === 'Weapon' || baseObj.dmg) {
@@ -7776,6 +7843,119 @@ const COMPANION_KITS = {
 };
 
 
+const COMPANION_ASI_LEVELS = [4, 8, 12, 16, 19];
+
+const COMPANION_CLASS_FEATS = {
+  fighter: ['Tough', 'Heavy Armor Master', 'Sentinel', 'Resilient', 'Alert'],
+  barbarian: ['Great Weapon Master', 'Tough', 'Savage Attacker', 'Sentinel', 'Alert'],
+  paladin: ['Sentinel', 'Inspiring Leader', 'Tough', 'Heavy Armor Master', 'Resilient'],
+  ranger: ['Sharpshooter', 'Alert', 'Observant', 'Resilient', 'Tough'],
+  rogue: ['Alert', 'Lucky', 'Skulker', 'Piercer', 'Mobile'],
+  monk: ['Mobile', 'Alert', 'Tough', 'Sentinel', 'Resilient'],
+  wizard: ['War Caster', 'Alert', 'Resilient', 'Lucky', 'Observant'],
+  cleric: ['War Caster', 'Resilient', 'Inspiring Leader', 'Tough', 'Alert'],
+  druid: ['War Caster', 'Resilient', 'Alert', 'Observant', 'Tough'],
+  sorcerer: ['War Caster', 'Lucky', 'Alert', 'Resilient', 'Inspiring Leader'],
+  bard: ['Inspiring Leader', 'War Caster', 'Lucky', 'Alert', 'Resilient'],
+  warlock: ['War Caster', 'Alert', 'Lucky', 'Resilient', 'Tough'],
+  default: ['Tough', 'Alert', 'Resilient', 'Lucky', 'Observant']
+};
+
+const COMPANION_CLASS_PERKS = {
+  fighter: [
+    { lvl: 1, name: 'Fighting Style', desc: 'Mastered combat stance boosting offense or defense.' },
+    { lvl: 1, name: 'Second Wind', desc: 'Bonus Action recovery of stamina and HP mid-battle.' },
+    { lvl: 2, name: 'Action Surge', desc: 'Take an extra action once per Short/Long Rest.' },
+    { lvl: 3, name: 'Martial Archetype', desc: 'Unlocks signature subclass combat maneuvers.' },
+    { lvl: 5, name: 'Extra Attack', desc: 'Make 2 attacks whenever taking the Attack action.' },
+    { lvl: 9, name: 'Indomitable', desc: 'Reroll a failed saving throw once per Long Rest.' },
+    { lvl: 11, name: 'Extra Attack (3)', desc: 'Make 3 attacks whenever taking the Attack action.' },
+    { lvl: 20, name: 'Extra Attack (4)', desc: 'Make 4 attacks whenever taking the Attack action.' }
+  ],
+  barbarian: [
+    { lvl: 1, name: 'Rage', desc: 'Bonus Action battle-fury granting extra melee damage & grit.' },
+    { lvl: 2, name: 'Reckless Attack', desc: 'Gain Advantage on melee attacks at higher risk.' },
+    { lvl: 5, name: 'Extra Attack', desc: 'Make 2 attacks whenever taking the Attack action.' },
+    { lvl: 7, name: 'Feral Instinct', desc: 'Advantage on Initiative and impossible to surprise while alert.' }
+  ],
+  paladin: [
+    { lvl: 1, name: 'Lay on Hands', desc: 'Pool of restorative healing touch per Long Rest.' },
+    { lvl: 2, name: 'Divine Smite', desc: 'Channel radiant power into melee weapon hits.' },
+    { lvl: 3, name: 'Sacred Oath', desc: 'Unlocks subclass vow powers and aura synergy.' },
+    { lvl: 5, name: 'Extra Attack', desc: 'Make 2 attacks whenever taking the Attack action.' },
+    { lvl: 6, name: 'Aura of Protection', desc: 'Adds Charisma bonus to nearby allies’ saving throws.' }
+  ],
+  ranger: [
+    { lvl: 1, name: 'Favored Enemy', desc: 'Keen tracking and combat edge against chosen foes.' },
+    { lvl: 2, name: 'Fighting Style', desc: 'Specialized ranged or skirmish combat training.' },
+    { lvl: 5, name: 'Extra Attack', desc: 'Make 2 attacks whenever taking the Attack action.' },
+    { lvl: 10, name: 'Tireless', desc: 'Shake off exhaustion and draw temporary grit on rests.' }
+  ],
+  rogue: [
+    { lvl: 1, name: 'Sneak Attack', desc: 'Extra precision damage when striking with Advantage or an ally nearby.' },
+    { lvl: 2, name: 'Cunning Action', desc: 'Dash, Disengage, or Hide as a Bonus Action.' },
+    { lvl: 3, name: 'Roguish Archetype', desc: 'Unlocks specialized stealth, wit, or skirmish tricks.' },
+    { lvl: 5, name: 'Uncanny Dodge', desc: 'Use a Reaction to halve incoming attack damage.' },
+    { lvl: 7, name: 'Evasion', desc: 'Take zero damage on successful Dexterity saves against blasts.' },
+    { lvl: 11, name: 'Reliable Talent', desc: 'Proficient skill checks never roll below a dependable baseline.' }
+  ],
+  monk: [
+    { lvl: 1, name: 'Martial Arts', desc: 'Quick unarmed follow-up strike as a Bonus Action.' },
+    { lvl: 2, name: 'Flurry of Blows', desc: 'Unleash rapid bonus unarmed strikes.' },
+    { lvl: 5, name: 'Extra Attack', desc: 'Make 2 attacks whenever taking the Attack action.' },
+    { lvl: 7, name: 'Evasion', desc: 'Turn aside area blasts with effortless grace.' }
+  ],
+  wizard: [
+    { lvl: 1, name: 'Spellcasting', desc: 'Prepares arcane spells scaling with level and Intelligence.' },
+    { lvl: 2, name: 'Arcane Tradition', desc: 'Specialized school of magic shaping spells and wards.' },
+    { lvl: 3, name: '2nd-Level Spells', desc: 'Unlocks stronger utility and battle magic.' },
+    { lvl: 5, name: '3rd-Level Spells', desc: 'Unlocks signature area spells and wards.' },
+    { lvl: 9, name: '5th-Level Spells', desc: 'High-tier arcane mastery over the battlefield.' },
+    { lvl: 17, name: '9th-Level Spells', desc: 'Mythic arcana capable of turning whole wars.' }
+  ],
+  cleric: [
+    { lvl: 1, name: 'Spellcasting', desc: 'Channels divine healing and protective prayers.' },
+    { lvl: 2, name: 'Channel Divinity', desc: 'Turn undead or unleash domain grace.' },
+    { lvl: 5, name: '3rd-Level Spells', desc: 'Unlocks radiant beacons and restorative surges.' }
+  ],
+  druid: [
+    { lvl: 1, name: 'Spellcasting', desc: 'Primal magic rooted in earth, wind, and storm.' },
+    { lvl: 2, name: 'Wild Shape', desc: 'Assume beast form for scouting or frontline grit.' },
+    { lvl: 5, name: '3rd-Level Spells', desc: 'Command lightning and entangling growth.' }
+  ],
+  sorcerer: [
+    { lvl: 1, name: 'Spellcasting', desc: 'Innate arcane power surging from within.' },
+    { lvl: 3, name: 'Metamagic', desc: 'Bend spells with quickened or empowered weaves.' },
+    { lvl: 5, name: '3rd-Level Spells', desc: 'Unlocks explosive elemental mastery.' }
+  ],
+  bard: [
+    { lvl: 1, name: 'Bardic Inspiration', desc: 'Bonus Action rally bolstering an ally’s next roll.' },
+    { lvl: 3, name: 'Bard College', desc: 'Unlocks specialized performance or swordcraft.' },
+    { lvl: 5, name: 'Font of Inspiration', desc: 'Inspiration recharges swiftly on Short Rests.' }
+  ],
+  warlock: [
+    { lvl: 1, name: 'Pact Magic', desc: 'Concentrated spell slots returning on Short Rests.' },
+    { lvl: 2, name: 'Eldritch Invocations', desc: 'Permanent patron boons enhancing blasts & senses.' },
+    { lvl: 5, name: '3rd-Level Pact', desc: 'Upgraded pact slots empowering signature magic.' }
+  ]
+};
+
+const getCompanionClassKey = (comp) => {
+  const raw = String(comp?.charClass || comp?.role || '').toLowerCase();
+  const keys = Object.keys(COMPANION_CLASS_PERKS);
+  return keys.find(k => raw.includes(k)) || 'default';
+};
+
+const getCompanionClassPerks = (comp) => {
+  const clsKey = getCompanionClassKey(comp);
+  const lvl = Math.max(1, Number(comp?.level) || 1);
+  const list = COMPANION_CLASS_PERKS[clsKey] || [];
+  return {
+    unlocked: list.filter(p => lvl >= p.lvl),
+    upcoming: list.filter(p => lvl < p.lvl).slice(0, 2)
+  };
+};
+
 const applyCompanionXpToList = (companions = [], amount = 0) => {
   if (!amount || amount <= 0) return { nextCompanions: companions, levelUps: [] };
   const levelUps = [];
@@ -7793,9 +7973,31 @@ const applyCompanionXpToList = (companions = [], amount = 0) => {
       nextLvl += 1;
       bonusHp += avgDie + conMod;
     }
+
+    const clsKey = getCompanionClassKey(rich);
+    const existingFeats = Array.isArray(rich.feats) ? [...rich.feats] : [];
+    const seenFeats = new Set(existingFeats.map(f => String(f || '').toLowerCase().trim()));
+    const newFeats = [];
+    const featPool = COMPANION_CLASS_FEATS[clsKey] || COMPANION_CLASS_FEATS.default;
+
     if (nextLvl > startLvl) {
-      levelUps.push({ name: rich.name, from: startLvl, to: nextLvl, hpGain: bonusHp });
+      // Unlock curated ASI/Feat milestones crossed between startLvl+1 and nextLvl
+      for (const asiLvl of COMPANION_ASI_LEVELS) {
+        if (asiLvl > startLvl && asiLvl <= nextLvl) {
+          const pick = featPool.find(f => !seenFeats.has(f.toLowerCase()));
+          if (pick) {
+            existingFeats.push(pick);
+            seenFeats.add(pick.toLowerCase());
+            newFeats.push(pick);
+          }
+        }
+      }
+      const prevPerks = getCompanionClassPerks({ ...rich, level: startLvl }).unlocked.map(p => p.name);
+      const nextPerks = getCompanionClassPerks({ ...rich, level: nextLvl }).unlocked.map(p => p.name);
+      const newPerks = nextPerks.filter(n => !prevPerks.includes(n));
+      levelUps.push({ name: rich.name, from: startLvl, to: nextLvl, hpGain: bonusHp, newFeats, newPerks });
     }
+
     const nextMaxHp = (rich.maxHp || 28) + bonusHp;
     const nextHp = nextLvl > startLvl ? Math.min(nextMaxHp, (rich.hp ?? rich.maxHp ?? 28) + bonusHp) : (rich.hp ?? rich.maxHp ?? 28);
     return {
@@ -7803,7 +8005,8 @@ const applyCompanionXpToList = (companions = [], amount = 0) => {
       level: nextLvl,
       xp: nextXp,
       maxHp: nextMaxHp,
-      hp: nextHp
+      hp: nextHp,
+      feats: existingFeats
     };
   });
   return { nextCompanions, levelUps };
@@ -8150,7 +8353,7 @@ export default function App() {
   const [visibleMsgCount, setVisibleMsgCount] = useState(40);
   const [showRules, setShowRules] = useState(false);
   const [showFocusMode, setShowFocusMode] = useState(false);
-  const [sheetSubTab, setSheetSubTab] = useState('overview'); // 'overview' | 'achievements'
+  const [sheetSubTab, setSheetSubTab] = useState('overview'); // 'overview' | 'history' | 'achievements' | 'prestige'
   const [gearSubTab, setGearSubTab] = useState('loadout'); // 'loadout' | 'inventory' | 'catalog'
   const [selectedGearId, setSelectedGearId] = useState(null);
   const [builderPreviewItemId, setBuilderPreviewItemId] = useState(null);
@@ -8168,6 +8371,7 @@ export default function App() {
   const [selectedTokenId, setSelectedTokenId] = useState('hero');
   const [turnMoveUsed, setTurnMoveUsed] = useState(0);
   const [shopOpen, setShopOpen] = useState(false);
+  const [shopMode, setShopMode] = useState('story'); // 'story' | 'traveling'
   const [selectedCompanionId, setSelectedCompanionId] = useState(null);
   const [selectedCompItem, setSelectedCompItem] = useState(null);
   const [selectedCompTrait, setSelectedCompTrait] = useState(null); // { type: 'skill'|'feat', name }
@@ -8574,7 +8778,8 @@ export default function App() {
   const totalWeightKg = Number(
     (char.inventory || []).reduce((sum, item) => sum + (item.weightKg || 0) * (item.qty || 1), 0).toFixed(2)
   );
-  const carryCapKg = Number(((char.stats?.str || 10) * 6.8).toFixed(1));
+  const carryBonusKg = getCarryBonusKg(char.inventory || []);
+  const carryCapKg = Number((((char.stats?.str || 10) * 6.8) + carryBonusKg).toFixed(1));
   const isOverencumbered = totalWeightKg > carryCapKg;
 
   const nextLevelXp = XP_TABLE[char.level] || 999999;
@@ -10453,6 +10658,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         }
       }
       if (parsedActions.shopOpen) {
+        setShopMode('story');
         setShopOpen(true);
         showToast('A merchant is now available in the Gear tab!');
       } else if (parsedActions.shopClose) {
@@ -12730,30 +12936,40 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
 
           return (
             <div className="space-y-3">
-              {/* Sub-Tab Toggle */}
-              <div className="flex gap-1.5 bg-slate-900/90 p-1 rounded-2xl border border-slate-800">
+              {/* Sub-Tab Toggle (4 compact tabs, horizontally scrollable on narrow phones) */}
+              <div className="flex gap-1 bg-slate-900/90 p-1 rounded-2xl border border-slate-800 overflow-x-auto no-scrollbar">
                 <button
                   type="button"
                   onClick={() => setSheetSubTab('overview')}
-                  className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition ${sheetSubTab === 'overview' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'}`}
+                  className={`flex-1 min-w-[68px] whitespace-nowrap py-1.5 px-2 rounded-xl text-[11px] font-bold transition ${sheetSubTab === 'overview' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'}`}
                 >
                   Overview
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSheetSubTab('achievements')}
-                  className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition ${sheetSubTab === 'achievements' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'}`}
+                  onClick={() => setSheetSubTab('history')}
+                  className={`flex-1 min-w-[60px] whitespace-nowrap py-1.5 px-2 rounded-xl text-[11px] font-bold transition ${sheetSubTab === 'history' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'}`}
                 >
                   History
                 </button>
                 <button
                   type="button"
+                  onClick={() => setSheetSubTab('achievements')}
+                  className={`flex-1 min-w-[92px] whitespace-nowrap py-1.5 px-2 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1 ${sheetSubTab === 'achievements' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'}`}
+                >
+                  <span>Achieve</span>
+                  <span className={`px-1 py-0.2 rounded-full text-[9px] font-black ${sheetSubTab === 'achievements' ? 'bg-slate-950/20 text-slate-950' : 'bg-amber-500/20 text-amber-300'}`}>
+                    {unlockedAchCount}
+                  </span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSheetSubTab('prestige')}
-                  className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1 ${sheetSubTab === 'prestige' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'}`}
+                  className={`flex-1 min-w-[72px] whitespace-nowrap py-1.5 px-2 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1 ${sheetSubTab === 'prestige' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'}`}
                 >
                   <span>Prestige</span>
                   {(prestige.points > 0 || prestige.runsCompleted > 0 || canPrestige) && (
-                    <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-black ${sheetSubTab === 'prestige' ? 'bg-slate-950/20 text-slate-950' : canPrestige ? 'bg-emerald-500/25 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+                    <span className={`px-1 py-0.2 rounded-full text-[9px] font-black ${sheetSubTab === 'prestige' ? 'bg-slate-950/20 text-slate-950' : canPrestige ? 'bg-emerald-500/25 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
                       {prestige.points || 0}
                     </span>
                   )}
@@ -12996,6 +13212,60 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   {/* Combat Resources */}
                   <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
                     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Combat Resources</div>
+                    {(() => {
+                      const econ = getActionEconomySummary(char);
+                      return (
+                        <div className="flex flex-wrap gap-1.5 text-[11px] pb-1 border-b border-slate-800/80">
+                          <button
+                            type="button"
+                            onClick={() => setSheetInspector({
+                              badge: 'Action Economy • Action',
+                              title: `Attacks / Action: ${econ.attacksPerAction}`,
+                              accent: 'text-emerald-300',
+                              summary: econ.attacksPerAction > 1
+                                ? `Extra Attack lets you make ${econ.attacksPerAction} weapon attacks each time you take the Attack action.`
+                                : 'Make 1 weapon attack or cast 1 action spell on your turn.',
+                              stats: [
+                                { label: 'Attacks / Action', value: `${econ.attacksPerAction}` },
+                                { label: 'Class / Level', value: `${char.charClass || 'Adventurer'} Lv.${curLevel}` }
+                              ],
+                              details: econ.notes.length ? [`Active economy perks: ${econ.notes.join(', ')}.`] : []
+                            })}
+                            className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-bold hover:border-emerald-300 transition cursor-pointer"
+                          >
+                            Attacks / Action: {econ.attacksPerAction}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSheetInspector({
+                              badge: 'Action Economy • Bonus',
+                              title: 'Bonus Action: 1',
+                              accent: 'text-sky-300',
+                              summary: '1 Bonus Action per turn for quick class perks (Second Wind, Cunning Action, Rage, Echo swap, or eligible off-hand strike).',
+                              stats: [{ label: 'Per Turn', value: '1' }],
+                              details: ['Cannot take an off-hand bow shot or off-hand strike while wielding a shield or two-handed weapon.']
+                            })}
+                            className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-500/35 text-sky-300 font-bold hover:border-sky-300 transition cursor-pointer"
+                          >
+                            Bonus Action: {econ.bonusActions}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSheetInspector({
+                              badge: 'Action Economy • Reaction',
+                              title: 'Reaction: 1',
+                              accent: 'text-amber-300',
+                              summary: '1 Reaction per round for Opportunity Attacks, defensive spells (Shield), Uncanny Dodge, or Sentinel triggers.',
+                              stats: [{ label: 'Per Round', value: '1' }],
+                              details: ['Refreshes at the start of your next turn.']
+                            })}
+                            className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-300 font-bold hover:border-amber-300 transition cursor-pointer"
+                          >
+                            Reaction: {econ.reactions}
+                          </button>
+                        </div>
+                      );
+                    })()}
                     <div className="flex flex-wrap gap-1.5 text-xs">
                       {char.charClass === 'Fighter' && (
                         <button
@@ -13315,6 +13585,96 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   </div>
                 </>
               ) : sheetSubTab === 'achievements' ? (
+                <div className="space-y-3">
+                  {/* Achievements Summary */}
+                  <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] font-black uppercase tracking-wider text-amber-400">Progressive Achievements</div>
+                        <div className="text-xs text-slate-300 font-bold">{unlockedAchCount} / {achievements.length} Unlocked</div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-[10px] font-black text-amber-300">
+                        {Math.round((unlockedAchCount / Math.max(1, achievements.length)) * 100)}%
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all duration-300"
+                        style={{ width: `${Math.min(100, Math.round((unlockedAchCount / Math.max(1, achievements.length)) * 100))}%` }}
+                      />
+                    </div>
+                    <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                      {ACHIEVEMENT_CATEGORIES.map(cat => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setAchCategory(cat)}
+                          className={`px-2.5 py-1 rounded-xl border text-[10px] font-bold whitespace-nowrap transition ${
+                            achCategory === cat
+                              ? 'bg-amber-500 text-slate-950 border-amber-400'
+                              : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-600'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Achievement Cards */}
+                  <div className="space-y-2 max-h-[28rem] overflow-y-auto pr-0.5">
+                    {filteredAchievements.map(ach => (
+                      <button
+                        key={ach.id}
+                        type="button"
+                        onClick={() => setSheetInspector({
+                          badge: `${ach.category} • ${ach.isMax ? 'Mastered' : ach.unlocked ? `Tier ${ach.tier}/${ach.maxTier}` : 'Locked'}`,
+                          title: ach.title,
+                          accent: ach.isMax ? 'text-emerald-300' : ach.unlocked ? 'text-amber-300' : 'text-slate-300',
+                          summary: ach.desc,
+                          stats: [
+                            { label: 'Current', value: `${ach.current}` },
+                            { label: 'Next Target', value: `${ach.nextTarget}` },
+                            { label: 'Progress', value: `${ach.progressPct}%` }
+                          ],
+                          details: [`Tier milestones: ${(ach.tiers || []).join(' • ')}`]
+                        })}
+                        className={`w-full text-left p-3 rounded-2xl border space-y-1.5 transition cursor-pointer ${
+                          ach.isMax
+                            ? 'bg-emerald-500/10 border-emerald-500/40'
+                            : ach.unlocked
+                            ? 'bg-slate-900 border-amber-500/35 hover:border-amber-400'
+                            : 'bg-slate-900/70 border-slate-800 hover:border-slate-700 opacity-85'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className={`text-xs font-bold truncate ${ach.isMax ? 'text-emerald-300' : ach.unlocked ? 'text-amber-200' : 'text-slate-300'}`}>
+                              {ach.isMax ? '★ ' : ach.unlocked ? '◆ ' : '○ '}{ach.title}
+                            </div>
+                            <div className="text-[10px] text-slate-400">{ach.desc}</div>
+                          </div>
+                          <span className={`px-1.5 py-0.5 rounded-md text-[9px] font-black shrink-0 ${
+                            ach.isMax
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : ach.unlocked
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-slate-950 text-slate-500 border border-slate-800'
+                          }`}>
+                            {ach.isMax ? 'MAX' : ach.unlocked ? `T${ach.tier}/${ach.maxTier}` : 'LOCKED'}
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-950 overflow-hidden">
+                          <div
+                            className={`h-full transition-all duration-300 ${ach.isMax ? 'bg-emerald-400' : ach.unlocked ? 'bg-amber-400' : 'bg-slate-700'}`}
+                            style={{ width: `${ach.progressPct}%` }}
+                          />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : sheetSubTab === 'history' ? (
                 <div className="space-y-3">
                   {/* Character Notes */}
                   <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
@@ -14462,7 +14822,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               <div className="bg-slate-900 border border-slate-800 rounded-2xl px-3.5 py-2.5 flex items-center justify-between text-xs">
                 <span className="text-slate-400 font-semibold">Weight Carried</span>
                 <span className={`font-black ${isOverencumbered ? 'text-rose-400' : 'text-emerald-400'}`}>
-                  {totalWeightKg} / {carryCapKg} kg
+                  {totalWeightKg} / {carryCapKg} kg{carryBonusKg > 0 ? <span className="ml-1 text-emerald-300 font-bold">(+{carryBonusKg} kg bag)</span> : null}
                 </span>
               </div>
 
@@ -14573,7 +14933,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                     </p>
                     <button
                       type="button"
-                      onClick={() => { setShopOpen(true); showToast('Traveling Merchant opened!'); }}
+                      onClick={() => { setShopMode('traveling'); setShopOpen(true); showToast('Traveling Merchant opened — QoL supplies only!'); }}
                       className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs hover:brightness-105 transition cursor-pointer"
                     >
                       Open Traveling Merchant
@@ -14581,22 +14941,39 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-center justify-between">
-                      <span><strong>Merchant Stock</strong> (Limited Selection)</span>
-                      <span className="font-black text-amber-300">{char.gold} gp</span>
+                    <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-center justify-between gap-2">
+                      <div>
+                        <div><strong>{shopMode === 'traveling' ? 'Traveling Merchant' : 'Merchant Stock'}</strong> {shopMode === 'traveling' ? '' : '(Limited Selection)'}</div>
+                        {shopMode === 'traveling' && (
+                          <div className="text-[10px] text-amber-200/75">Supplies, healing &amp; travel gear only</div>
+                        )}
+                      </div>
+                      <span className="font-black text-amber-300 shrink-0">{char.gold} gp</span>
                     </div>
                     {(() => {
                       const wId = campaign?.worldId || '';
-                      const worldItems = ITEM_TEMPLATES.filter(t => t.world === wId && (t.valueGp || 0) <= 250).slice(0, 3);
-                      const coreItems = ITEM_TEMPLATES.filter(t => !t.world && ['Healing Potion', 'Longsword', 'Shortbow', 'Leather Armor', 'Steel Shield', 'Fur Mantle', 'Thieves’ Tools', 'Lembas Bread'].includes(t.name));
-                      const stockRaw = [...coreItems, ...worldItems];
+                      let stockRaw;
+                      if (shopMode === 'traveling') {
+                        const worldQol = ITEM_TEMPLATES.filter(t => t.world === wId && isQolMerchantItem(t));
+                        const coreQol = ITEM_TEMPLATES.filter(t => !t.world && isQolMerchantItem(t));
+                        const preferred = ['Healing Potion', 'Bag of Holding', "Heward's Handy Haversack", "Wanderer's Rucksack", 'Reinforced Saddlebags', 'Potion Bandolier', 'Efficiency Quiver', 'Bottomless Coin Pouch', 'Field Bandages', 'Herbal Salve', 'Dried Rations', 'Healer’s Kit', 'Rope (50 ft)', 'Lantern', 'Thieves’ Tools', 'Lockpicks', 'Spyglass'];
+                        const orderedCore = [
+                          ...preferred.map(nm => coreQol.find(t => t.name === nm)).filter(Boolean),
+                          ...coreQol
+                        ];
+                        stockRaw = [...worldQol.slice(0, 4), ...orderedCore].filter(isQolMerchantItem);
+                      } else {
+                        const worldItems = ITEM_TEMPLATES.filter(t => t.world === wId && (t.valueGp || 0) <= 250).slice(0, 3);
+                        const coreItems = ITEM_TEMPLATES.filter(t => !t.world && ['Healing Potion', 'Longsword', 'Shortbow', 'Leather Armor', 'Steel Shield', 'Fur Mantle', 'Thieves’ Tools', 'Lembas Bread'].includes(t.name));
+                        stockRaw = [...coreItems, ...worldItems];
+                      }
                       const seen = new Set();
                       return stockRaw.filter(it => {
                         const k = it.name.toLowerCase();
                         if (seen.has(k)) return false;
                         seen.add(k);
                         return true;
-                      }).slice(0, 8).map(it => hydrateLootItem({ ...it, id: `shop-${it.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` }));
+                      }).slice(0, shopMode === 'traveling' ? 16 : 8).map(it => hydrateLootItem({ ...it, id: `shop-${it.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` }));
                     })().map(item => {
                       const price = item.valueGp || item.cost || 5;
                       const canAfford = (char.gold || 0) >= price;
@@ -14963,6 +15340,58 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                               })}
                             </div>
                           </div>
+                          {(() => {
+                            const cEcon = getActionEconomySummary(activeComp);
+                            const cPerks = getCompanionClassPerks(activeComp);
+                            return (
+                              <div className="space-y-1.5 pb-1">
+                                <div className="flex flex-wrap gap-1 text-[10px]">
+                                  <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-bold">
+                                    Attacks / Action: {cEcon.attacksPerAction}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-500/35 text-sky-300 font-bold">
+                                    Bonus: {cEcon.bonusActions}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-300 font-bold">
+                                    Reaction: {cEcon.reactions}
+                                  </span>
+                                </div>
+                                {(cPerks.unlocked.length > 0 || cPerks.upcoming.length > 0) && (
+                                  <div className="space-y-1">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Class Perks</div>
+                                    <div className="flex flex-wrap gap-1">
+                                      {cPerks.unlocked.map(pk => (
+                                        <button
+                                          key={`pk-${pk.name}`}
+                                          type="button"
+                                          onClick={() => setSheetInspector({
+                                            badge: `${activeComp.name} • Class Perk • Lv.${pk.lvl}`,
+                                            title: pk.name,
+                                            accent: 'text-emerald-300',
+                                            summary: pk.desc,
+                                            stats: [{ label: 'Status', value: `Unlocked (Lv.${pk.lvl}+)` }],
+                                            details: ['Scales automatically as this companion gains XP and levels up.']
+                                          })}
+                                          className="px-2 py-0.5 rounded-md border border-emerald-500/35 bg-slate-900 text-emerald-300 hover:border-emerald-300 text-[10px] font-semibold transition cursor-pointer"
+                                        >
+                                          {pk.name}
+                                        </button>
+                                      ))}
+                                      {cPerks.upcoming.map(pk => (
+                                        <span
+                                          key={`pk-up-${pk.name}`}
+                                          title={pk.desc}
+                                          className="px-2 py-0.5 rounded-md border border-slate-800 bg-slate-950/60 text-slate-500 text-[10px] font-semibold"
+                                        >
+                                          {pk.name} (Unlocks Lv.{pk.lvl})
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                           <div className="space-y-1">
                             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Feats (Tap)</div>
                             <div className="flex flex-wrap gap-1">
