@@ -2540,6 +2540,7 @@ const resolveCombatRound = ({
   let heroReactionRemaining = (typeof (nextResources?.reactionRemaining) === 'number') ? nextResources.reactionRemaining : 1;
   const companionReactionUsed = new Set();
   const heroFeatsLower = (nextHero.feats || []).map(f => String(f || '').toLowerCase());
+  const actorHasSentinel = (actor) => (actor?.feats || []).some(f => String(f || '').toLowerCase().includes('sentinel'));
   const heroHasSentinel = heroFeatsLower.some(f => f.includes('sentinel'));
   const heroIsRogueL5 = String(nextHero.charClass || '').toLowerCase().includes('rogue') && (Number(nextHero.level) || 1) >= 5;
   const heroKnowsSpell = (spellName) => {
@@ -2605,16 +2606,19 @@ const resolveCombatRound = ({
     }
 
     if (intendedRow || isDivingBack) {
-      const usedDisengage = isSkirmisher && rng() < 0.25;
+      const heroRowNow = nextRows.hero || 'front';
+      const heroCanOa = (nextHero.hp ?? 0) > 0 && heroRowNow === 'front' && heroReactionRemaining > 0 && heroMeleeReady();
+      const compSentinelOa = livingAllies.find(a => !a.isHero && (nextRows[a.id] || 'front') === 'front' && !companionReactionUsed.has(a.id) && actorHasSentinel(a));
+      const blockedBySentinel = (heroCanOa && heroHasSentinel) || !!compSentinelOa;
+      const usedDisengage = !blockedBySentinel && isSkirmisher && rng() < 0.25;
       if (usedDisengage) {
-        state.outcomes.push(makeOutcome(enemy, 'status', `${enemy.name} disengages cautiously, slipping ${isDivingBack ? 'past the front line' : 'back toward the rear'}!`));
+        state.outcomes.push(makeOutcome(enemy, 'status', `${enemy.name} slips ${isDivingBack ? 'past the front line' : 'back toward the rear'}!`));
         if (intendedRow) enemy.row = intendedRow;
         syncEnemyToken(enemy);
       } else {
-        // Trigger Opportunity Attack (Hero first, then eligible Front-row companion)
+        // Trigger Opportunity Attack (Hero Sentinel first, else Companion Sentinel, else Hero, else Front-row companion)
         let stoppedBySentinel = false;
-        const heroRowNow = nextRows.hero || 'front';
-        if ((nextHero.hp ?? 0) > 0 && heroRowNow === 'front' && heroReactionRemaining > 0 && heroMeleeReady()) {
+        if (heroCanOa && (heroHasSentinel || !compSentinelOa)) {
           heroReactionRemaining = 0;
           const oaRes = resolveAttackRoll({
             attacker: nextHero,
@@ -2631,13 +2635,14 @@ const resolveCombatRound = ({
           applyAttackEffects({ state, attacker: nextHero, target: enemy, result: oaRes, isEnemyTarget: true, targetToken: enemy, allEnemies: enemies });
           if (oaRes.hit && heroHasSentinel && enemy.hp > 0) {
             stoppedBySentinel = true;
+            isDivingBack = false;
             state.conditions = addCondition(state.conditions, { targetId: enemy.id, name: 'pinned', rounds: 1 });
             state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name}'s Sentinel strike halts ${enemy.name} dead in their tracks!`));
           }
           syncEnemyToken(enemy);
           if (enemy.hp <= 0) continue;
         } else {
-          const oaComp = livingAllies.find(a => !a.isHero && (nextRows[a.id] || 'front') === 'front' && !companionReactionUsed.has(a.id));
+          const oaComp = compSentinelOa || livingAllies.find(a => !a.isHero && (nextRows[a.id] || 'front') === 'front' && !companionReactionUsed.has(a.id));
           if (oaComp) {
             companionReactionUsed.add(oaComp.id);
             const oaRes = resolveAttackRoll({
@@ -2653,6 +2658,12 @@ const resolveCombatRound = ({
             });
             state.outcomes.push(makeOutcome(oaComp, 'status', `${oaComp.name} lashes out with an Opportunity Attack as ${enemy.name} breaks away!`));
             applyAttackEffects({ state, attacker: oaComp, target: enemy, result: oaRes, isEnemyTarget: true, targetToken: enemy, allEnemies: enemies });
+            if (oaRes.hit && actorHasSentinel(oaComp) && enemy.hp > 0) {
+              stoppedBySentinel = true;
+              isDivingBack = false;
+              state.conditions = addCondition(state.conditions, { targetId: enemy.id, name: 'pinned', rounds: 1 });
+              state.outcomes.push(makeOutcome(oaComp, 'status', `${oaComp.name}'s Sentinel strike pins ${enemy.name} in place!`));
+            }
             syncEnemyToken(enemy);
             if (enemy.hp <= 0) continue;
           }
@@ -2707,6 +2718,23 @@ const resolveCombatRound = ({
             targetId: 'echo'
           })
         );
+      }
+      if (heroHasSentinel && (nextHero.hp ?? 0) > 0 && (nextRows.hero || 'front') === 'front' && enemy.hp > 0 && heroReactionRemaining > 0 && heroMeleeReady()) {
+        heroReactionRemaining = 0;
+        const sentEchoRes = resolveAttackRoll({
+          attacker: nextHero,
+          defender: enemy,
+          weapon: getWeaponForActor(nextHero),
+          attackerRow: 'front',
+          defenderRow: enemy.row,
+          hasEnemyInFront: true,
+          conditions: state.conditions,
+          roundNumber,
+          rng
+        });
+        state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name}'s Sentinel instinct triggers as ${enemy.name} strikes the spectral Echo!`));
+        applyAttackEffects({ state, attacker: nextHero, target: enemy, result: sentEchoRes, isEnemyTarget: true, targetToken: enemy, allEnemies: enemies });
+        syncEnemyToken(enemy);
       }
       continue;
     }
@@ -2818,6 +2846,28 @@ const resolveCombatRound = ({
       state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name}'s Sentinel instinct triggers as ${enemy.name} strikes ${chosenTarget.name}!`));
       applyAttackEffects({ state, attacker: nextHero, target: enemy, result: sentRes, isEnemyTarget: true, targetToken: enemy, allEnemies: enemies });
       syncEnemyToken(enemy);
+    }
+
+    // Companion Sentinel Guardian: punish an enemy swinging at the hero or another Front-row ally
+    if (targetRow === 'front' && enemy.hp > 0) {
+      const sentComp = livingAllies.find(a => !a.isHero && a.id !== chosenTarget.id && (nextRows[a.id] || 'front') === 'front' && !companionReactionUsed.has(a.id) && actorHasSentinel(a));
+      if (sentComp) {
+        companionReactionUsed.add(sentComp.id);
+        const cSentRes = resolveAttackRoll({
+          attacker: sentComp,
+          defender: enemy,
+          weapon: getWeaponForActor(sentComp),
+          attackerRow: 'front',
+          defenderRow: enemy.row,
+          hasEnemyInFront: true,
+          conditions: state.conditions,
+          roundNumber,
+          rng
+        });
+        state.outcomes.push(makeOutcome(sentComp, 'status', `${sentComp.name}'s Sentinel instinct triggers as ${enemy.name} strikes ${chosenTarget.name}!`));
+        applyAttackEffects({ state, attacker: sentComp, target: enemy, result: cSentRes, isEnemyTarget: true, targetToken: enemy, allEnemies: enemies });
+        syncEnemyToken(enemy);
+      }
     }
 
     if (chosenTarget.id === 'hero' && !res.hit && hasCondition(state.conditions, 'hero', 'riposte') && enemy.hp > 0 && heroReactionRemaining > 0) {
@@ -2991,6 +3041,8 @@ const parseStoryTags = (reply = '', options = {}) => {
     longRest: false,
     shopOpen: false,
     shopClose: false,
+    povShift: null,
+    povReturn: false,
     hpDelta: 0,
     xpDelta: 0,
     goldDelta: 0,
@@ -3064,6 +3116,26 @@ const parseStoryTags = (reply = '', options = {}) => {
         break;
       case 'SHOP_CLOSE':
         actions.shopClose = true;
+        break;
+      case 'POV_SHIFT': {
+        const parts = payload.split('|').map(s => s.trim()).filter(Boolean);
+        if (parts.length >= 2) {
+          actions.povShift = {
+            povName: parts[0],
+            location: parts[1],
+            reason: parts[2] || 'A parallel thread unfolds across the realm'
+          };
+        } else if (parts[0]) {
+          actions.povShift = {
+            povName: parts[0],
+            location: parts[0],
+            reason: 'A parallel thread unfolds across the realm'
+          };
+        }
+        break;
+      }
+      case 'POV_RETURN':
+        actions.povReturn = true;
         break;
 
       case 'HP': {
@@ -3475,6 +3547,8 @@ const DramaticArrivalOverlay = ({ arrival }) => {
 const stripStoryTags = (text = '') =>
   stripCombatPromptLeak(stripTacticalMapLeak(String(text || '')))
     .replace(/\[(?:HIDDEN\s+)?SKILL\s+CHECK\s*:[^\]]*\]\s*/gi, '')
+    .replace(/\[POV_SHIFT\s*:[^\]]*\]\s*/gi, '')
+    .replace(/\[POV_RETURN\]\s*/gi, '')
     .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|CHAPTER_ADVANCE|ADVANCE_CHAPTER|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
     .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|ENEMY|HP|XP|GOLD|MOVE|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMPANION_JOIN|COMPANION_LEAVE|COMPANION_DEPART|COMPANION_SEPARATE|PARTY_LEAVE|COMPANION_RETURN|COMPANION_REJOIN|COMPANION_ARRIVE|COMPANION_EVOLVE|RESOLVE|HEROIC_RESOLVE|SURGE_RESOLVE|HEROIC_SURGE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
     .replace(/\s{2,}/g, ' ')
@@ -4679,6 +4753,69 @@ const BOOK_TITLE_TO_KEY = {
   'Catching Fire': 'cf',
   'Mockingjay': 'mj',
   'The Ballad of Songbirds and Snakes': 'tbosas'
+};
+
+// Canonical multi-POV chapter shifts across the 5 worlds (1-indexed chapter numbers).
+// When the hero enters one of these chapters, they phase in as an omnipresent ally to assist the new POV lead
+// without wiping or losing their main party (who stay safely at the prior location).
+const POV_CHAPTER_SHIFTS = {
+  // Middle-earth
+  hobbit: {
+    14: { povName: 'Bard the Bowman', location: 'Lake-town', reason: 'Smaug descends in fire upon Lake-town' }
+  },
+  ttt: {
+    12: { povName: 'Frodo & Sam', location: 'The Dead Marshes', reason: 'Guided by Gollum through the haunted marshes toward Mordor' },
+    17: { povName: 'Frodo & Sam', location: 'Henneth Annûn', reason: 'Captured by Faramir’s rangers in Ithilien' },
+    20: { povName: 'Frodo & Sam', location: 'Cirith Ungol', reason: 'Climbing the winding stairs toward Shelob’s Lair' }
+  },
+  rotk: {
+    1: { povName: 'Gandalf & Pippin', location: 'Minas Tirith', reason: 'Warning Denethor as the dark shadow gathers over Gondor' },
+    10: { povName: 'Frodo & Sam', location: 'Tower of Cirith Ungol', reason: 'Sam braves the orc-held tower to rescue Frodo' },
+    12: { povName: 'Frodo & Sam', location: 'Mount Doom', reason: 'The final bitter climb across the plain of Gorgoroth' }
+  },
+  // Westeros
+  got: {
+    3: { povName: 'Daenerys Targaryen', location: 'Pentos', reason: 'Across the Narrow Sea, a fateful pact is struck with Khal Drogo' },
+    7: { povName: 'Jon Snow', location: 'Castle Black', reason: 'Life and harsh truths on the Wall of the Night’s Watch' },
+    12: { povName: 'Eddard Stark', location: "King's Landing", reason: 'Court intrigue deepens inside the Red Keep' },
+    16: { povName: 'Bran Stark', location: 'Winterfell', reason: 'Dreams of the three-eyed crow stir beneath Winterfell' }
+  },
+  acok: {
+    2: { povName: 'Tyrion Lannister', location: "King's Landing", reason: 'Acting Hand manoeuvres among vipers in the capital' },
+    6: { povName: 'Jon Snow', location: 'Beyond the Wall', reason: 'The Great Ranging marches into the haunted north' },
+    10: { povName: 'Daenerys Targaryen', location: 'Qarth', reason: 'Mother of Dragons seeks allies in the Greatest City' }
+  },
+  asos: {
+    4: { povName: 'Arya Stark', location: 'The Riverlands', reason: 'Wandering war-torn roads with the Brotherhood Without Banners' },
+    9: { povName: 'Jon Snow', location: 'Beyond the Wall', reason: 'Undercover among Mance Rayder’s wildling host' },
+    14: { povName: 'Daenerys Targaryen', location: 'Astapor', reason: 'Bargaining for the Unsullied across Slaver’s Bay' }
+  },
+  affc: {
+    3: { povName: 'Cersei Lannister', location: "King's Landing", reason: 'Paranoia mounts in the Red Keep after the war' },
+    7: { povName: 'Brienne of Tarth', location: 'The Riverlands', reason: 'Sworn oath drives the search for the Stark daughters' }
+  },
+  adwd: {
+    3: { povName: 'Daenerys Targaryen', location: 'Meereen', reason: 'Ruling a restless conquered city across the sea' },
+    8: { povName: 'Jon Snow', location: 'The Wall', reason: 'Hard choices as Lord Commander of the Night’s Watch' }
+  },
+  // Wizarding World (non-Harry cold-open POVs)
+  hp4: {
+    1: { povName: 'Frank Bryce', location: 'The Riddle House', reason: 'A dark gathering stirs inside the abandoned manor' }
+  },
+  hp6: {
+    1: { povName: 'The Muggle Prime Minister', location: 'London', reason: 'Cornelius Fudge brings grim tidings of the wizarding war' },
+    2: { povName: 'Severus Snape & Narcissa Malfoy', location: "Spinner's End", reason: 'An Unbreakable Vow is sworn in secret' }
+  },
+  hp7: {
+    1: { povName: 'Severus Snape', location: 'Malfoy Manor', reason: 'The Dark Lord holds council with his Death Eaters' }
+  }
+};
+
+const getPovShiftForChapter = (worldId, bookTitle, chapterNum) => {
+  const key = getBookChapterKey(worldId, bookTitle);
+  const bookShifts = key ? POV_CHAPTER_SHIFTS[key] : null;
+  if (!bookShifts) return null;
+  return bookShifts[Number(chapterNum)] || null;
 };
 
 // Compact [chapterTitle, atlasPinIdx, canonMilestone] specs for every sequel/prequel in WORLD_PACKS.
@@ -6968,7 +7105,7 @@ const FEATS_DB = [
   { id: 'resilient', name: 'Resilient', bonus: '+1 chosen stat; gain saving throw proficiency in it' },
   { id: 'ritual_caster', name: 'Ritual Caster', bonus: 'Learn 2 1st-level rituals & copy more into ritual book' },
   { id: 'savage_attacker', name: 'Savage Attacker', origin: true, bonus: '1/turn reroll melee weapon damage dice & use either' },
-  { id: 'sentinel', name: 'Sentinel', bonus: 'Opportunity attacks drop speed to 0; ignore Disengage' },
+  { id: 'sentinel', name: 'Sentinel', bonus: 'Opportunity attacks pin foes in place; react when a foe attacks another Front-row ally.' },
   { id: 'sharpshooter', name: 'Sharpshooter', bonus: 'Ignore cover & long range; -5 hit / +10 ranged dmg' },
   { id: 'shield_master', name: 'Shield Master', bonus: 'Bonus shove with shield; add shield AC to DEX saves' },
   { id: 'skilled', name: 'Skilled', origin: true, bonus: 'Gain proficiency in any 3 skills or tools' },
@@ -7630,6 +7767,8 @@ const stripHiddenTags = (text = '') =>
   stripTacticalMapLeak(String(text))
     .replace(/\[(HP|XP|GOLD|PET_HP):\s*[+-]?\d+\]/gi, '')
     .replace(/\[(?:HIDDEN\s+)?SKILL\s+CHECK\s*:[^\]]*\]\s*/gi, '')
+    .replace(/\[POV_SHIFT\s*:[^\]]*\]\s*/gi, '')
+    .replace(/\[POV_RETURN\]\s*/gi, '')
     .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|CHAPTER_ADVANCE|ADVANCE_CHAPTER|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
     .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|ENEMY|PET_ADD|COMP_JOIN|COMP_LEAVE|COMPANION_JOIN|COMPANION_LEAVE|COMPANION_DEPART|COMPANION_SEPARATE|PARTY_LEAVE|COMPANION_RETURN|COMPANION_REJOIN|COMPANION_ARRIVE|COMPANION_EVOLVE|RESOLVE|HEROIC_RESOLVE|SURGE_RESOLVE|HEROIC_SURGE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|MOVE):[^\]]+\]/gi, '')
     .replace(/\n{3,}/g, '\n\n')
@@ -8749,6 +8888,9 @@ export default function App() {
   const [shopSource, setShopSource] = useState('none'); // 'none' | 'location' | 'ai' | 'traveling'
   const notifiedSettlementRef = useRef('');
   const closedSettlementRef = useRef('');
+  const [povBannerDismissedKey, setPovBannerDismissedKey] = useState('');
+  const [povShimmerActive, setPovShimmerActive] = useState(false);
+  const lastPovKeyRef = useRef('');
   const [selectedCompanionId, setSelectedCompanionId] = useState(null);
   const [selectedCompItem, setSelectedCompItem] = useState(null);
   const [selectedCompTrait, setSelectedCompTrait] = useState(null); // { type: 'skill'|'feat', name }
@@ -8983,6 +9125,48 @@ export default function App() {
       closedSettlementRef.current = '';
     }
   }, [campaign?.location, inBattle]);
+
+  // Omnipresent POV Shift detector when entering/leaving multi-POV canonical chapters
+  useEffect(() => {
+    const chNum = (Number(campaign?.chapterIndex) || 0) + 1;
+    const bookKey = getBookChapterKey(campaign?.worldId, campaign?.title) || String(campaign?.title || '').toLowerCase();
+    const povKey = `${bookKey}:${chNum}`;
+    if (!bookKey || lastPovKeyRef.current === povKey) return;
+    lastPovKeyRef.current = povKey;
+
+    const shift = getPovShiftForChapter(campaign?.worldId, campaign?.title, chNum);
+    if (shift) {
+      const fromLocation = campaign?.activePov?.fromLocation || campaign?.location || 'the previous camp';
+      const fromChapter = campaign?.activePov?.fromChapter || chNum;
+      const nextPov = {
+        povName: shift.povName,
+        location: shift.location,
+        reason: shift.reason,
+        fromLocation,
+        fromChapter,
+        chapter: chNum
+      };
+      setCampaign(prev => ({
+        ...prev,
+        activePov: nextPov,
+        location: shift.location
+      }));
+      setPovBannerDismissedKey('');
+      setPovShimmerActive(true);
+      setTimeout(() => setPovShimmerActive(false), 1400);
+      showToast(`POV Shift: Phasing to ${shift.location} (${shift.povName})`);
+    } else if (campaign?.activePov) {
+      const restoreLoc = campaign.activePov.fromLocation || campaign.location;
+      setCampaign(prev => ({
+        ...prev,
+        activePov: null,
+        location: restoreLoc
+      }));
+      setPovShimmerActive(true);
+      setTimeout(() => setPovShimmerActive(false), 1200);
+      showToast(`POV Return: Phasing back to the main party${restoreLoc ? ` at ${restoreLoc}` : ''}`);
+    }
+  }, [campaign?.worldId, campaign?.title, campaign?.chapterIndex]);
 
   // Defensive guard: if battle opens and all candidate enemies are dead (0 HP / Fallen), spawn a fresh living roster
   useEffect(() => {
@@ -10930,7 +11114,8 @@ AUTO-SHEET SYNC RULES:
 
 STRICT BOOK CANON & POV SHIFTING:
 - Keep the plot, chapter events, locations, timeline, and character voices as faithful to the selected book's canon as possible. Do not veer into unrelated generic fantasy detours or kill off/sideline canon characters early unless the player's direct actions force a major turning point.
-- Whenever the book naturally switches POV (between characters, factions, or distant locations), smoothly trigger a reality-shift narrative bridge that pulls the player's hero straight into the new POV scene (e.g., a flash of shadow, dream-walk, banner horn, or turning page) so the hero always experiences the canonical story firsthand with zero timeline drift.
+- Whenever the book naturally switches POV (between characters, factions, or distant locations), emit [POV_SHIFT: Name | Location] and smoothly trigger an omnipresent phase-in bridge that pulls the player's hero into the new POV scene (without teleporting the entire prior party). When returning to the main party, emit [POV_RETURN].
+${campaign?.activePov ? `- ACTIVE OMNIPRESENT POV SHIFT: The story has shifted to **${campaign.activePov.povName}'s POV at ${campaign.activePov.location}** (${campaign.activePov.reason}). Treat ${char.name} as omnipresent — describe them phasing/transitioning seamlessly into the scene to fight alongside or advise ${campaign.activePov.povName}. Keep the rest of ${char.name}'s main party safely back at ${campaign.activePov.fromLocation}; do NOT teleport or erase them.` : ''}
 - PETS, FAMILIARS & CLASS COMPANIONS: If the player buys, tames, or summons a pet/familiar/animal companion (e.g., Find Familiar, Ranger Beast Master, Warlock Pact of the Chain), emit [PET_ADD: Name | Type] (e.g., [PET_ADD: Fang | Wolf] or [PET_ADD: Pip | Imp]). To damage/heal it emit [PET_HP: -4] or [PET_HP: +4]. To dismiss/lose it emit [PET_REMOVE].
 UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${char.name}'s class (${char.charClass}), ancestry (${char.ancestry}), backstory, and past choices—introduce fresh encounters, personal dialogue, and dynamic side-moments while still keeping the novel's core canonical plot, locations, and major outcomes faithful.`;
   };
@@ -11155,6 +11340,37 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         if (locKey) closedSettlementRef.current = locKey;
         setShopOpen(false);
         setShopSource('none');
+      }
+      if (parsedActions.povShift) {
+        const ps = parsedActions.povShift;
+        const fromLocation = campaign?.activePov?.fromLocation || campaign?.location || 'the main party camp';
+        const chNum = (Number(campaign?.chapterIndex) || 0) + 1;
+        setCampaign(prev => ({
+          ...prev,
+          activePov: {
+            povName: ps.povName,
+            location: ps.location,
+            reason: ps.reason,
+            fromLocation,
+            fromChapter: prev?.activePov?.fromChapter || chNum,
+            chapter: chNum
+          },
+          location: ps.location || prev.location
+        }));
+        setPovBannerDismissedKey('');
+        setPovShimmerActive(true);
+        setTimeout(() => setPovShimmerActive(false), 1400);
+        showToast(`POV Shift: Phasing to ${ps.location} (${ps.povName})`);
+      } else if (parsedActions.povReturn && campaign?.activePov) {
+        const restoreLoc = campaign.activePov.fromLocation || campaign.location;
+        setCampaign(prev => ({
+          ...prev,
+          activePov: null,
+          location: restoreLoc
+        }));
+        setPovShimmerActive(true);
+        setTimeout(() => setPovShimmerActive(false), 1200);
+        showToast(`POV Return: Phasing back to the main party${restoreLoc ? ` at ${restoreLoc}` : ''}`);
       }
 
       const aiRestType = !inBattle
@@ -14657,6 +14873,26 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 </button>
               </div>
             )}
+            {campaign?.activePov && povBannerDismissedKey !== `${campaign.activePov.chapter}:${campaign.activePov.povName}` && (
+              <div
+                className="w-full py-1.5 px-3 rounded-xl border border-violet-400/45 bg-gradient-to-r from-violet-950/60 via-indigo-950/50 to-amber-950/40 text-[11px] text-violet-100 flex items-center justify-between gap-2 shadow-[0_0_12px_rgba(139,92,246,0.2)]"
+                title={campaign.activePov.reason || 'Omnipresent POV Shift'}
+              >
+                <div className="flex items-center gap-1.5 min-w-0 truncate">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="font-bold text-amber-200 shrink-0">POV Shift</span>
+                  <span className="text-violet-200/90 truncate">• {campaign.activePov.povName} @ {campaign.activePov.location}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPovBannerDismissedKey(`${campaign.activePov.chapter}:${campaign.activePov.povName}`)}
+                  aria-label="Dismiss POV shift banner"
+                  className="p-0.5 rounded hover:bg-violet-500/25 text-violet-200/80 shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            )}
             {shopOpen && shopMode === 'story' && !inBattle && (
               <button
                 type="button"
@@ -16548,6 +16784,16 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
       </nav>
 
       {/* Dice Overlay */}
+      {povShimmerActive && (
+        <div
+          className="fixed inset-0 z-[70] pointer-events-none transition-opacity duration-700"
+          style={{
+            background: 'radial-gradient(circle at 50% 42%, rgba(251,191,36,0.22), rgba(139,92,246,0.24) 48%, rgba(15,23,42,0.12) 100%)',
+            backdropFilter: 'blur(2px)'
+          }}
+        />
+      )}
+
       {inspectedSkillCheck && (() => {
         const info = SKILL_CHECK_DESCRIPTIONS[inspectedSkillCheck.skill] || {
           ability: SKILL_ABILITY_MAP[inspectedSkillCheck.skill] ? String(SKILL_ABILITY_MAP[inspectedSkillCheck.skill]).toUpperCase() : 'Skill',
