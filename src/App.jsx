@@ -733,6 +733,12 @@ const resolveAttackRoll = ({
     dmgBonus += atkLevel >= 16 ? 4 : atkLevel >= 9 ? 3 : 2;
   }
 
+  // Heroic Resolve: temporary surge (+2 attack, +3 damage)
+  if (hasCondition(conditions, attacker?.id, 'resolve')) {
+    hitBonus += 2;
+    dmgBonus += 3;
+  }
+
   // Optional stance modifiers (GWM / SS)
   if (stance === 'GWM / SS (-5/+10)') {
     hitBonus -= 5;
@@ -869,6 +875,10 @@ const resolveAttackRoll = ({
     if (defHasHAM && defArmor && defArmor.dexCap === 0 && !wMagic) {
       damage = Math.max(1, damage - 3);
     }
+    // Heroic Resolve: brief grit damage reduction (-2 incoming damage, min 1)
+    if (hasCondition(conditions, defender?.id, 'resolve')) {
+      damage = Math.max(1, damage - 2);
+    }
 
     // Feat hit / crit status effects (Crusher, Slasher, Sentinel)
     if (attackerHitBonusOverride === null && hasCrusher && dmgType === 'bludgeoning' && isCrit) {
@@ -1002,7 +1012,34 @@ const stepToward = (from, to, maxSteps = 1) => {
   return { x: Math.max(0, Math.min(11, x)), y: Math.max(0, Math.min(11, y)) };
 };
 
-const formatConditionText = (name) => CONDITION_LABELS[name] || name;
+const computeResolveTempHp = (level = 1) => Math.max(5, Math.min(10, 4 + Math.ceil((Number(level) || 1) / 2)));
+
+const parseResolveTagPayload = (payload = '') => {
+  const parts = String(payload || '').split('|').map(s => s.trim()).filter(Boolean);
+  const name = parts[0] || '';
+  let reason = '';
+  let rounds = 3;
+  for (let i = 1; i < parts.length; i++) {
+    const rm = parts[i].match(/^rounds?\s*=\s*(\d+)$/i);
+    if (rm) rounds = Math.max(1, Math.min(6, Number(rm[1]) || 3));
+    else if (!reason) reason = parts[i];
+  }
+  return { name, reason: reason || 'Stepped forward with fierce courage', rounds };
+};
+
+const applyResolveToConditions = (conditions = [], targetId, { rounds = 3, reason = '', level = 1 } = {}) => {
+  const filtered = (conditions || []).filter(c => !(c.targetId === targetId && c.name === 'resolve'));
+  const tempHp = computeResolveTempHp(level);
+  return {
+    conditions: [...filtered, { targetId, name: 'resolve', rounds, reason, tempHp, dmgReduction: 2 }],
+    tempHp,
+    atkBonus: 2,
+    dmgBonus: 3,
+    dmgReduction: 2
+  };
+};
+
+const formatConditionText = (name) => name === 'resolve' ? 'Resolve' : (CONDITION_LABELS[name] || name);
 
 const resolveBestiaryStats = (enemyToken, bestiary = [], options = {}) => {
   if (typeof enemyToken.hp === 'number' && typeof enemyToken.ac === 'number' && enemyToken.atk) {
@@ -2588,7 +2625,8 @@ const parseStoryTags = (reply = '', options = {}) => {
     companionsLeft: [],
     companionsReturned: [],
     companionsArrived: [],
-    companionsEvolved: []
+    companionsEvolved: [],
+    resolves: []
   };
 
   // Match all [TAG...] blocks for inspection & unknown/malformed detection
@@ -2799,6 +2837,15 @@ const parseStoryTags = (reply = '', options = {}) => {
         break;
       }
 
+      case 'RESOLVE':
+      case 'HEROIC_RESOLVE':
+      case 'SURGE_RESOLVE':
+      case 'HEROIC_SURGE': {
+        if (!payload) warnings.push(`Malformed ${tag} tag ignored: ${full}`);
+        else actions.resolves.push(payload);
+        break;
+      }
+
       case 'COMP_LEAVE':
       case 'COMPANION_LEAVE':
       case 'COMPANION_DEPART':
@@ -3006,7 +3053,7 @@ const DramaticArrivalOverlay = ({ arrival }) => {
 const stripStoryTags = (text = '') =>
   stripCombatPromptLeak(stripTacticalMapLeak(String(text || '')))
     .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|CHAPTER_ADVANCE|ADVANCE_CHAPTER|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|ENEMY|HP|XP|GOLD|MOVE|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMPANION_JOIN|COMPANION_LEAVE|COMPANION_DEPART|COMPANION_SEPARATE|PARTY_LEAVE|COMPANION_RETURN|COMPANION_REJOIN|COMPANION_ARRIVE|COMPANION_EVOLVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
+    .replace(/\[(?:BATTLE_START|COMBAT_START|COMBAT|ENEMY|HP|XP|GOLD|MOVE|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|PET_ADD|PET_HP|COMP_JOIN|COMP_LEAVE|COMPANION_JOIN|COMPANION_LEAVE|COMPANION_DEPART|COMPANION_SEPARATE|PARTY_LEAVE|COMPANION_RETURN|COMPANION_REJOIN|COMPANION_ARRIVE|COMPANION_EVOLVE|RESOLVE|HEROIC_RESOLVE|SURGE_RESOLVE|HEROIC_SURGE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD):[^\]]*\]/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -6088,7 +6135,7 @@ const stripHiddenTags = (text = '') =>
   stripTacticalMapLeak(String(text))
     .replace(/\[(HP|XP|GOLD|PET_HP):\s*[+-]?\d+\]/gi, '')
     .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|BATTLE_END|SHORT_REST|LONG_REST|BOOK_END|STORY_END|CAMPAIGN_END|CHAPTER_ADVANCE|ADVANCE_CHAPTER|SHOP_OPEN|SHOP_CLOSE|PET_REMOVE)\]/gi, '')
-    .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|ENEMY|PET_ADD|COMP_JOIN|COMP_LEAVE|COMPANION_JOIN|COMPANION_LEAVE|COMPANION_DEPART|COMPANION_SEPARATE|PARTY_LEAVE|COMPANION_RETURN|COMPANION_REJOIN|COMPANION_ARRIVE|COMPANION_EVOLVE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|MOVE):[^\]]+\]/gi, '')
+    .replace(/\[(BATTLE_START|COMBAT_START|COMBAT|ENEMY|PET_ADD|COMP_JOIN|COMP_LEAVE|COMPANION_JOIN|COMPANION_LEAVE|COMPANION_DEPART|COMPANION_SEPARATE|PARTY_LEAVE|COMPANION_RETURN|COMPANION_REJOIN|COMPANION_ARRIVE|COMPANION_EVOLVE|RESOLVE|HEROIC_RESOLVE|SURGE_RESOLVE|HEROIC_SURGE|COMP_GEAR_ADD|COMP_GEAR_REMOVE|COMP_GOLD|ITEM_ADD|ADD_ITEM|ITEM_GAIN|GAIN_ITEM|LOOT|ITEM_REMOVE|REMOVE_ITEM|ITEM_UPGRADE|UPGRADE_ITEM|CHAPTER|LOCATION|MOVE):[^\]]+\]/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -6895,6 +6942,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('story'); // 'story' | 'sheet' | 'gear' | 'dice' | 'saves'
   const [toast, setToast] = useState(null);
   const [dramaticArrival, setDramaticArrival] = useState(null);
+  const resolveTriggeredRef = useRef(new Set());
   const triggerDramaticArrival = (label, flashType = 'radiant') => {
     setDramaticArrival({ id: Date.now(), label, flashType });
     setTimeout(() => setDramaticArrival(prev => (prev && prev.label === label ? null : prev)), flashType === 'radiant' ? 1250 : 950);
@@ -7144,6 +7192,8 @@ export default function App() {
 
   // Clear transient battle UI/enemy state cleanly when ending or leaving battle
   const resetBattleTransientState = (clearEnemies = true) => {
+    setConditions(prev => (prev || []).filter(c => c.name !== 'resolve'));
+    resolveTriggeredRef.current = new Set();
     setDisplayHpById(null);
     playbackHpRef.current = null;
     setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null, effectState: null, projectileState: null });
@@ -8948,6 +8998,19 @@ export default function App() {
     setTurnMoveUsed(result.turnMoveUsed);
     setCombatOutcomes(result.outcomes);
 
+    if (!result.battleEnded && result.hero) {
+      const heroHpPct = (result.hero.hp || 0) / Math.max(1, result.hero.maxHp || 1);
+      if (heroHpPct > 0 && heroHpPct < 0.30) {
+        const loyal = (result.companions || []).find(c => c && (c.hp ?? 1) > 0 && c.unitType !== 'allied_squad' && !resolveTriggeredRef.current.has(c.id));
+        if (loyal) {
+          resolveTriggeredRef.current.add(loyal.id);
+          setConditions(prev => applyResolveToConditions(prev, loyal.id, { rounds: 3, reason: 'Protecting you in dire peril', level: loyal.level || char?.level || 1 }).conditions);
+          setStorybookEntries(prev => [...prev, { id: `res-${Date.now()}`, round: roundNumber, lines: [{ tone: 'crit', text: `Seeing you staggered, ${loyal.name} steps forward — fueled by fierce resolve!` }] }]);
+          triggerDramaticArrival(`✦ ${loyal.name} Finds Their Resolve! ✦`, 'shimmer');
+        }
+      }
+    }
+
     if (result.battleEnded) {
       setRoundNumber(1);
       setTurnResources(getInitialTurnResources(result.hero || char));
@@ -9043,6 +9106,7 @@ COMPANION BALANCE & TRADE RULES:
   - If a companion bursts in for a dramatic mid-battle rescue (e.g., Gandalf rescuing the party against the Great Goblin), emit [COMPANION_ARRIVE: FullName | heal=N | flash] (or omit heal if none) — triggers a blazing white-gold flash and drops them straight into battle!
   - If a companion canonically transforms/evolves (e.g., Gandalf the Grey -> Gandalf the White after the Balrog), emit [COMPANION_EVOLVE: Old Name -> New Name | brief note] — updates them in place with radiant power and a bright flash.
 - If the player gives or trades an item/gold with a companion, include [COMP_GEAR_ADD: CompanionName | ItemName], [COMP_GEAR_REMOVE: CompanionName | ItemName], or [COMP_GOLD: CompanionName | +/-amount].
+- HEROIC RESOLVE (clutch narrative surges): When a character finds fierce courage in a pivotal moment (e.g., Thorin charging Azog the Pale Orc, Bilbo stepping in to defend Thorin, or the hero rallying against overwhelming odds), emit [RESOLVE: Name | brief reason | rounds=3] so they receive a temporary battle surge and golden shimmer banner (zero dice/modifier leaks in prose!).
 - LOCATION & CHAPTER TRACKING: Whenever the party arrives at a new town, building, landmark, or area, emit [LOCATION: LocationName | Short 1-2 sentence description]. Whenever the party enters a new chapter region of the book, also emit [CHAPTER: N] (1-based chapter number matching the book's chapter path) so the header, World Atlas pin, and Chronicle stay in sync.
 AUTO-SHEET SYNC RULES:
 - Whenever the player takes damage, heals, earns XP, gains/spends gold, receives, loses, crafts, tempers, or enchants an item, you MUST emit concrete tags (never just narrate it in prose!): [HP: -6] (or +6), [XP: +50], [GOLD: +12] (or -10), [ITEM_ADD: Exact Item Name], [ITEM_REMOVE: Exact Item Name], or [ITEM_UPGRADE: Old Name -> New Name | effect] (e.g., [ITEM_UPGRADE: Steel Shield -> Elven-Tempered Steel Shield | +1 AC ward, lighter weight]). NEVER emit placeholder letters like N, X, or ? inside any tag.
@@ -9501,6 +9565,43 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
           const top = pendingArrivals[pendingArrivals.length - 1];
           triggerDramaticArrival(top.label, top.flashType);
         }
+      }
+
+      if (parsedActions.resolves && parsedActions.resolves.length > 0) {
+        parsedActions.resolves.forEach(entry => {
+          const { name: rawName, reason, rounds } = parseResolveTagPayload(entry);
+          if (!rawName) return;
+          const low = rawName.toLowerCase();
+          const heroNameLow = String(char?.name || '').toLowerCase();
+          let targetId = null;
+          let displayName = rawName;
+          let targetLevel = char?.level || 1;
+          if (low === 'hero' || low === heroNameLow || (heroNameLow && low.includes(heroNameLow))) {
+            targetId = 'hero';
+            displayName = char?.name || 'Hero';
+            targetLevel = char?.level || 1;
+          } else {
+            const key = getCanonicalCompanionKey(rawName) || low;
+            const match = (companions || []).map(getRichCompanion).find(c =>
+              (getCanonicalCompanionKey(c.name) || c.name.toLowerCase()) === key
+            );
+            if (match) {
+              targetId = match.id;
+              displayName = match.name;
+              targetLevel = match.level || char?.level || 1;
+            }
+          }
+          if (!targetId) return;
+          const res = applyResolveToConditions(conditions, targetId, { rounds, reason, level: targetLevel });
+          setConditions(prev => applyResolveToConditions(prev, targetId, { rounds, reason, level: targetLevel }).conditions);
+          if (targetId === 'hero') setTempHp(prev => Math.max(prev, res.tempHp));
+          resolveTriggeredRef.current.add(targetId);
+          setCampaign(prev => ({
+            ...prev,
+            history: [`${displayName} found their resolve (${reason}).`, ...(prev.history || [])]
+          }));
+          triggerDramaticArrival(`✦ ${displayName} Finds ${displayName === char?.name ? 'Their' : 'Their'} Resolve! ✦`, 'shimmer');
+        });
       }
       if (addGearMatches.length || remGearMatches.length || goldMatches.length) {
         setCampaign(prev => ({
@@ -15839,7 +15940,9 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                   const partyRectStyle = isSlamming
                     ? { transform: `translate(${turnPlayback.slamState.dx}px, ${turnPlayback.slamState.dy}px) scale(1.06)`, transition: 'transform 240ms cubic-bezier(0.32, 0, 0.2, 1)', zIndex: 40, position: 'relative' }
                     : { transform: `translateY(${shiftPx}px)${isActiveTurn ? ' scale(1.04)' : ''}`, transition: 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)', zIndex: isActiveTurn ? 30 : 1, position: 'relative' };
-                  const partyFxClass = impactTone === 'crit' ? 'rect-impact-crit' : impactTone === 'heavy' ? 'rect-impact-heavy' : impactTone === 'hit' ? 'rect-impact-hit' : impactTone === 'block' ? 'ring-2 ring-amber-300/80' : impactTone === 'whiff' ? 'ring-1 ring-slate-400/50' : pulseTone === 'heal' ? 'rect-pulse-heal' : pulseTone === 'buff' ? 'rect-pulse-buff' : pulseTone === 'whiff' ? 'opacity-90' : isActiveTurn ? 'ring-1 ring-amber-400/80' : '';
+                  const resolveCond = (conditions || []).find(c => c.targetId === u.id && c.name === 'resolve');
+                  const resolveRingClass = resolveCond ? 'ring-2 ring-amber-300/85 shadow-[0_0_12px_rgba(251,191,36,0.45)]' : '';
+                  const partyFxClass = (impactTone === 'crit' ? 'rect-impact-crit' : impactTone === 'heavy' ? 'rect-impact-heavy' : impactTone === 'hit' ? 'rect-impact-hit' : impactTone === 'block' ? 'ring-2 ring-amber-300/80' : impactTone === 'whiff' ? 'ring-1 ring-slate-400/50' : pulseTone === 'heal' ? 'rect-pulse-heal' : pulseTone === 'buff' ? 'rect-pulse-buff' : pulseTone === 'whiff' ? 'opacity-90' : isActiveTurn ? 'ring-1 ring-amber-400/80' : '') + (resolveRingClass ? ` ${resolveRingClass}` : '');
                   if (u.isHero) {
                     return (
                       <div
@@ -15869,7 +15972,17 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                           </button>
                         </div>
                         <div className="flex items-center justify-between gap-1.5 text-[9px] leading-none">
-                          <span className={`italic ${st.tone}`}>{st.label}</span>
+                          <span className="flex items-center gap-1">
+                            <span className={`italic ${st.tone}`}>{st.label}</span>
+                            {resolveCond && (
+                              <span
+                                className="px-1 py-0.2 rounded bg-amber-400/25 border border-amber-300/70 text-[7px] font-black uppercase tracking-wider text-amber-200 animate-pulse"
+                                title={`Resolve (${resolveCond.rounds} round${resolveCond.rounds === 1 ? '' : 's'} left)${resolveCond.reason ? ` — ${resolveCond.reason}` : ''}`}
+                              >
+                                Resolve
+                              </span>
+                            )}
+                          </span>
                           <span className="text-stone-300 font-medium">{u.hp}/{u.maxHp}</span>
                         </div>
                         <div className="w-full h-1 rounded-full bg-stone-800/90 overflow-hidden mt-0.5">
@@ -15909,6 +16022,14 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                           {isSquad && (
                             <span className="px-1 rounded bg-sky-900/80 border border-sky-400/40 text-[8px] text-sky-100 shrink-0">
                               {squadCount > 0 ? `×${squadCount}` : 'Broken'}
+                            </span>
+                          )}
+                          {resolveCond && (
+                            <span
+                              className="px-1 rounded bg-amber-400/25 border border-amber-300/70 text-[7px] font-black uppercase tracking-wider text-amber-200 shrink-0 animate-pulse"
+                              title={`Resolve (${resolveCond.rounds} round${resolveCond.rounds === 1 ? '' : 's'} left)${resolveCond.reason ? ` — ${resolveCond.reason}` : ''}`}
+                            >
+                              Resolve
                             </span>
                           )}
                         </span>
