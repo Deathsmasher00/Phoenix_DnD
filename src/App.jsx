@@ -6524,6 +6524,8 @@ export default function App() {
   });
   const [battleCat, setBattleCat] = useState('strike');
   const [turnResources, setTurnResources] = useState(() => getInitialTurnResources(campaign?.character));
+  const [selectedBonusAction, setSelectedBonusAction] = useState(null);
+  const [selectedMainAction, setSelectedMainAction] = useState(null);
   const [selectedAtlasChapter, setSelectedAtlasChapter] = useState(null);
 
   // Keep currentLocation, chapterIndex & Atlas pin synced from location OR recent DM story prose (including legacy saves stuck on "Opening Location")
@@ -6587,6 +6589,8 @@ export default function App() {
     setTurnMoveUsed(0);
     setRoundNumber(1);
     setTurnResources(getInitialTurnResources(campaign?.character));
+    setSelectedBonusAction(null);
+    setSelectedMainAction(null);
     setPartyCommands(prev => {
       if (!prev?.hero) return prev;
       return { ...prev, hero: { ...prev.hero, targetId: null, target: '' } };
@@ -6599,6 +6603,7 @@ export default function App() {
   // Defensive guard: if battle opens and all candidate enemies are dead (0 HP / Fallen), spawn a fresh living roster
   useEffect(() => {
     if (!inBattle) return;
+    setTurnResources(prev => (prev && prev.attacksMax >= 1 ? prev : getInitialTurnResources(char)));
     const enemies = (mapTokens || []).filter(t => t.type === 'enemy');
     const allDead = enemies.length > 0 && enemies.every(e => (e.hp ?? 0) <= 0);
     if (!allDead) return;
@@ -8152,7 +8157,7 @@ export default function App() {
     setTurnPlayback({ active: false, activeActorId: null, slamState: null, impactState: null, pulseState: null, effectState: null });
   };
 
-  const executeCombatRound = async (override = null) => {
+  const executeCombatRound = async (override = null, overrideTurnRes = null) => {
     const foes = mapTokens.filter(t => t.type === 'enemy' && (t.hp ?? 1) > 0);
     const equippedWeapon = (char.inventory || []).find(i => i.equipped && i.category === 'Weapon');
     const defaultAction = equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack';
@@ -8188,8 +8193,9 @@ export default function App() {
     };
 
     const activeComps = (companions || []).map(getRichCompanion);
-    const ecoCost = getActionEconomyCost(heroCmd.action);
-    const ecoCheck = applyTurnResourceSpend(turnResources, ecoCost);
+    const activeTurnRes = overrideTurnRes || turnResources || getInitialTurnResources(char);
+    const ecoCost = getActionEconomyCost(heroCommand.action);
+    const ecoCheck = applyTurnResourceSpend(activeTurnRes, ecoCost);
     if (ecoCheck.error) {
       showToast(ecoCheck.error);
       return;
@@ -8327,21 +8333,27 @@ export default function App() {
     if (result.battleEnded) {
       setRoundNumber(1);
       setTurnResources(getInitialTurnResources(result.hero || char));
+      setSelectedBonusAction(null);
+      setSelectedMainAction(null);
       setInBattle(false);
       setBattleModalMinimized(false);
       setMapMode('world');
       resetBattleTransientState(true);
       await sendStoryMessage(result.dmPrompt, preVictorySnap ? { preTurnSnapOverride: preVictorySnap } : undefined);
-      return;
+      return { battleEnded: true, nextTurnRes: null };
     }
     if (result.turnPartial || result.grantExtraAction) {
       setTurnResources(ecoCheck.next);
-      return;
+      return { battleEnded: false, turnEnded: false, nextTurnRes: ecoCheck.next };
     }
-    setTurnResources(getInitialTurnResources(result.hero || char));
+    const freshNext = getInitialTurnResources(result.hero || char);
+    setTurnResources(freshNext);
+    setSelectedBonusAction(null);
+    setSelectedMainAction(null);
     setRoundNumber(r => r + 1);
     // Send ONLY semantic outcomes (zero dice, d20s, modifiers, or AC numbers) to AI DM
     await sendStoryMessage(result.dmPrompt, preVictorySnap ? { preTurnSnapOverride: preVictorySnap } : undefined);
+    return { battleEnded: false, turnEnded: true, nextTurnRes: freshNext };
   };
 
   // ============================================================
@@ -8569,6 +8581,8 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
         setRoundNumber(1);
         setCombatOutcomes([]);
         setTurnResources(getInitialTurnResources(char));
+        setSelectedBonusAction(null);
+        setSelectedMainAction(null);
         setStorybookEntries([{ id: `start-${Date.now()}`, round: 0, isOpening: true, lines: [{ tone: 'dm', text: 'The moment breaks into open conflict. Choose your next move below.' }] }]);
       } else if (parsedActions.battleEnd) {
         setInBattle(false);
@@ -15354,28 +15368,145 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 ))}
               </div>
 
+              {/* Queued Two-Slot Summary + Execute Button */}
+              {(selectedBonusAction || selectedMainAction) && (() => {
+                const execLabel = (selectedBonusAction && selectedMainAction)
+                  ? `Execute (${selectedBonusAction.shortLabel} + ${selectedMainAction.shortLabel})`
+                  : selectedBonusAction
+                    ? `Execute Bonus: ${selectedBonusAction.shortLabel}`
+                    : `Execute: ${selectedMainAction.shortLabel}`;
+                const runQueued = async () => {
+                  let latestRes = turnResources;
+                  if (selectedBonusAction) {
+                    const b = selectedBonusAction;
+                    setSelectedBonusAction(null);
+                    const bOut = await executeCombatRound(b.cmd, latestRes);
+                    if (bOut?.battleEnded || bOut?.turnEnded) return;
+                    if (bOut?.nextTurnRes) latestRes = bOut.nextTurnRes;
+                  }
+                  if (selectedMainAction) {
+                    const m = selectedMainAction;
+                    setSelectedMainAction(null);
+                    await executeCombatRound(m.cmd, latestRes);
+                  }
+                };
+                return (
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-amber-500/45 bg-amber-950/35">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0 text-[10px]">
+                      {selectedBonusAction && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBonusAction(null)}
+                          className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/60 text-sky-200 font-semibold hover:bg-sky-500/30 truncate"
+                          title="Tap to clear queued Bonus Action"
+                        >
+                          Bonus: {selectedBonusAction.shortLabel} ×
+                        </button>
+                      )}
+                      {selectedMainAction && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMainAction(null)}
+                          className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 font-semibold hover:bg-emerald-500/30 truncate"
+                          title="Tap to clear queued Attack / Action"
+                        >
+                          Action: {selectedMainAction.shortLabel} ×
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isSending || turnPlayback.active}
+                      onClick={runQueued}
+                      className="px-3 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-stone-950 text-[11px] font-black uppercase tracking-wider shrink-0 transition disabled:opacity-45"
+                    >
+                      {execLabel.length > 34 ? 'Execute' : execLabel}
+                    </button>
+                  </div>
+                );
+              })()}
+
               {/* Gamebook Choice Rows */}
               <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
-                {choices.map((ch, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    disabled={isSending || turnPlayback.active || ch.disabled}
-                    onClick={ch.onClick}
-                    className="w-full text-left flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-stone-800 bg-stone-900/65 hover:bg-amber-500/10 hover:border-amber-400/50 text-[13px] text-[#ede4d3] transition disabled:opacity-45"
-                    style={serifFont}
-                  >
-                    <span className="truncate">
-                      <span className="text-amber-400 mr-1.5">›</span>
-                      {ch.label}
-                    </span>
-                    {ch.hint && (
-                      <span className="text-[10px] font-sans uppercase tracking-wider text-stone-400 shrink-0">
-                        {ch.hint}
+                {choices.map((ch, idx) => {
+                  const hintStr = String(ch.hint || '');
+                  const labelStr = String(ch.label || '');
+                  const isFree = /free/i.test(hintStr) || /action surge|unleash incarnation/i.test(labelStr);
+                  const isBonus = !isFree && (/\bbonus\b/i.test(hintStr) || /second wind|manifest echo|echo swap|rage|bardic inspiration|off-hand/i.test(labelStr));
+                  const isQueuedBonus = isBonus && selectedBonusAction?.label === labelStr;
+                  const isQueuedMain = !isFree && !isBonus && selectedMainAction?.label === labelStr;
+                  const shortLabel = labelStr
+                    .replace(/^(?:Attack with|Off-hand Strike \(|All-out blow with|Aimed shot with|Catch your breath \(|Push beyond your limits \(|Unleash primal fury \(|Manifest |Swap Places with )/, '')
+                    .replace(/\)$/, '')
+                    .slice(0, 18)
+                    .trim() || labelStr.slice(0, 18);
+
+                  const deriveCmdFromChoice = () => {
+                    if (/second wind/i.test(labelStr)) return { action: 'Second Wind', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/manifest.*echo/i.test(labelStr)) return { action: 'Manifest Echo', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/swap places with echo/i.test(labelStr)) return { action: 'Echo Swap', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/end rage/i.test(labelStr) || /\brage\b/i.test(labelStr)) return { action: 'Rage', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/bardic inspiration/i.test(labelStr)) return { action: 'Bardic Inspiration', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/off-hand strike/i.test(labelStr)) return { action: 'Bonus Attack', stance: 'Normal', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/all-out blow|aimed shot/i.test(labelStr)) return { action: equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack', stance: 'GWM / SS (-5/+10)', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/reckless/i.test(labelStr)) return { action: heroDefaultAct, stance: 'Reckless Attack', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/step back to the rear|advance into the front/i.test(labelStr)) return { action: heroDefaultAct, shift: 'Shift', stance: 'Normal', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/trip attack/i.test(labelStr)) return { action: 'Trip Attack', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/disarming attack/i.test(labelStr)) return { action: 'Disarming Attack', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/riposte/i.test(labelStr)) return { action: 'Riposte', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/divine smite/i.test(labelStr)) return { action: 'Divine Smite', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    if (/attack with|unarmed strike/i.test(labelStr)) return { action: equippedWeapon ? `Weapon: ${equippedWeapon.name}` : 'Attack', stance: 'Normal', targetId: selectedTarget?.id, target: selectedTarget?.name };
+                    return null;
+                  };
+
+                  const handleRowClick = () => {
+                    if (isFree) {
+                      ch.onClick();
+                      return;
+                    }
+                    const cmd = deriveCmdFromChoice();
+                    if (!cmd) {
+                      ch.onClick();
+                      return;
+                    }
+                    if (isBonus) {
+                      setSelectedBonusAction(prev => (prev?.label === labelStr ? null : { label: labelStr, shortLabel, cmd }));
+                    } else {
+                      setSelectedMainAction(prev => (prev?.label === labelStr ? null : { label: labelStr, shortLabel, cmd }));
+                    }
+                  };
+
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      disabled={isSending || turnPlayback.active || ch.disabled}
+                      onClick={handleRowClick}
+                      className={`w-full text-left flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-[13px] text-[#ede4d3] transition disabled:opacity-45 ${
+                        isQueuedBonus
+                          ? 'border-sky-400/80 bg-sky-500/20 shadow-[0_0_10px_rgba(56,189,248,0.2)]'
+                          : isQueuedMain
+                            ? 'border-emerald-400/80 bg-emerald-500/20 shadow-[0_0_10px_rgba(52,211,153,0.2)]'
+                            : 'border-stone-800 bg-stone-900/65 hover:bg-amber-500/10 hover:border-amber-400/50'
+                      }`}
+                      style={serifFont}
+                    >
+                      <span className="truncate">
+                        <span className={isQueuedBonus ? 'text-sky-300 mr-1.5' : isQueuedMain ? 'text-emerald-300 mr-1.5' : 'text-amber-400 mr-1.5'}>
+                          {isQueuedBonus || isQueuedMain ? '●' : '›'}
+                        </span>
+                        {ch.label}
                       </span>
-                    )}
-                  </button>
-                ))}
+                      {ch.hint && (
+                        <span className={`text-[10px] font-sans uppercase tracking-wider shrink-0 ${
+                          isBonus ? 'text-sky-300' : isFree ? 'text-amber-300' : 'text-stone-400'
+                        }`}>
+                          {ch.hint}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </footer>
           </div>
