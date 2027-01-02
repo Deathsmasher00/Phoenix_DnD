@@ -1914,11 +1914,19 @@ const resolveCombatRound = ({
       }
 
       const coverBonus = props.rangeType !== 'ranged' && target.row === 'back' && hasEnemyInFront() ? 2 : 0;
+      const heroRowNow = nextRows.hero || 'front';
+      const echoIsUp = Boolean(nextResources.echoActive);
+      const echoLaunchesMain = echoIsUp && heroRowNow !== 'front';
+      const mainAttacker = echoLaunchesMain
+        ? { ...nextHero, id: 'echo', name: `${nextHero.name}'s Echo` }
+        : nextHero;
+      const mainAttackerRow = echoLaunchesMain ? (nextResources.echoRow || 'front') : heroRowNow;
+
       const res = resolveAttackRoll({
-        attacker: nextHero,
+        attacker: mainAttacker,
         defender: target,
         weapon,
-        attackerRow: nextRows.hero || 'front',
+        attackerRow: mainAttackerRow,
         defenderRow: target.row,
         hasEnemyInFront: hasEnemyInFront(),
         coverBonus,
@@ -1930,7 +1938,30 @@ const resolveCombatRound = ({
         rng
       });
       if (res.usedLuck) nextResources.luckUsed += 1;
-      applyAttackEffects({ state, attacker: nextHero, target, result: res, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
+      applyAttackEffects({ state, attacker: mainAttacker, target, result: res, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
+
+      // Front-row Echo Knight bonus: automatic weaker (~50%, min 1) spectral Echo follow-up beat from Echo rectangle
+      if (echoIsUp && heroRowNow === 'front' && target.hp > 0) {
+        const echoActor = { ...nextHero, id: 'echo', name: `${nextHero.name}'s Echo` };
+        const echoRes = resolveAttackRoll({
+          attacker: echoActor,
+          defender: target,
+          weapon,
+          attackerRow: nextResources.echoRow || 'front',
+          defenderRow: target.row,
+          hasEnemyInFront: hasEnemyInFront(),
+          conditions: state.conditions,
+          roundNumber,
+          rng
+        });
+        if (echoRes.hit) {
+          echoRes.damage = Math.max(1, Math.round((echoRes.damage || 1) * 0.5));
+          echoRes.damageType = 'arcane';
+          echoRes.isEcho = true;
+        }
+        applyAttackEffects({ state, attacker: echoActor, target, result: echoRes, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
+        syncEnemyToken(target);
+      }
 
       // Two-Weapon Fighting / Nick offhand follow-up
       const offhand = getOffhandWeapon(nextHero, weapon);
@@ -2223,6 +2254,19 @@ const resolveCombatRound = ({
     const protectedByAlly = livingAllies.some(
       (a) => a.id !== chosenTarget.id && a.fightingStyle === 'Protection' && (a.inventory || []).some((i) => i.equipped && i.category === 'Shield')
     );
+
+    // Fragile 1-HP Echo: enemies swinging at the Front line have a 22% chance to disperse the Echo instead
+    if (nextResources.echoActive && targetRow === 'front' && (nextResources.echoRow || 'front') === 'front' && rng() < 0.22) {
+      nextResources.echoActive = false;
+      state.outcomes.push(
+        makeOutcome(enemy, 'hit', `${enemy.name} slashes through the spectral Echo—the Echo shatters into mist!`, {
+          targetId: 'echo',
+          damage: 1,
+          damageType: 'arcane'
+        })
+      );
+      continue;
+    }
 
     const res = resolveAttackRoll({
       attacker: { id: enemy.id, name: enemy.name, level: nextHero.level || 1, stats: { str: 14, dex: 12, con: 14 } },
@@ -14404,7 +14448,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
               const unleashLeft = Math.max(0, getMaxUnleashUses(char) - (combatResources.unleashUsed || 0));
               if (unleashLeft > 0 && selectedTarget) {
                 strikeList.push({
-                  label: 'Unleash Incarnation (Echo Attack)',
+                  label: 'Unleash Incarnation',
                   hint: `Free Extra • ${unleashLeft} left`,
                   onClick: () => executeCombatRound({ action: 'Unleash Incarnation', targetId: selectedTarget.id, target: selectedTarget.name })
                 });
@@ -14491,7 +14535,7 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                 const unleashLeft = Math.max(0, getMaxUnleashUses(char) - (combatResources.unleashUsed || 0));
                 if (unleashLeft > 0 && selectedTarget) {
                   list.push({
-                    label: 'Strike from Echo (Unleash Incarnation)',
+                    label: 'Unleash Incarnation',
                     hint: `${unleashLeft} left`,
                     onClick: () => executeCombatRound({ action: 'Unleash Incarnation', targetId: selectedTarget.id, target: selectedTarget.name })
                   });
