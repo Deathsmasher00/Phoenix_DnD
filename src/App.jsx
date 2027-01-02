@@ -1437,6 +1437,8 @@ const getInitialTurnResources = (hero) => {
     attacksMax,
     bonusRemaining: 1,
     bonusMax: 1,
+    reactionRemaining: 1,
+    reactionMax: 1,
     actionSurgeUsedThisTurn: false
   };
 };
@@ -1459,7 +1461,7 @@ const getActionEconomyCost = (action = '') => {
 const applyTurnResourceSpend = (turnRes, cost) => {
   const base = turnRes && typeof turnRes === 'object'
     ? { ...turnRes }
-    : { attacksRemaining: 1, attacksMax: 1, bonusRemaining: 1, bonusMax: 1, actionSurgeUsedThisTurn: false };
+    : { attacksRemaining: 1, attacksMax: 1, bonusRemaining: 1, bonusMax: 1, reactionRemaining: 1, reactionMax: 1, actionSurgeUsedThisTurn: false };
 
   if (cost === 'endTurn') {
     return { next: { ...base, attacksRemaining: 0, bonusRemaining: 0 }, shouldAutoEndTurn: true, error: null };
@@ -2354,9 +2356,47 @@ const resolveCombatRound = ({
   }
 
   // =========================================================================
-  // PHASE 3: DETERMINISTIC ENEMY TURNS (BESTIARY stats + grid proximity)
+  // PHASE 3: DETERMINISTIC ENEMY TURNS (Tactical Row-Switching + Reactions)
   // =========================================================================
   const partyAllies = [nextHero, ...nextCompanions].filter((a) => (a.hp ?? 0) > 0);
+  let heroReactionRemaining = (typeof (nextResources?.reactionRemaining) === 'number') ? nextResources.reactionRemaining : 1;
+  const companionReactionUsed = new Set();
+  const heroFeatsLower = (nextHero.feats || []).map(f => String(f || '').toLowerCase());
+  const heroHasSentinel = heroFeatsLower.some(f => f.includes('sentinel'));
+  const heroIsRogueL5 = String(nextHero.charClass || '').toLowerCase().includes('rogue') && (Number(nextHero.level) || 1) >= 5;
+  const heroKnowsSpell = (spellName) => {
+    const target = spellName.toLowerCase();
+    return (nextHero.spells || nextHero.preparedSpells || []).some(s => String(typeof s === 'string' ? s : s?.name || '').toLowerCase() === target);
+  };
+  const heroHasT1Slot = () => {
+    if (!nextSpellSlots || typeof nextSpellSlots !== 'object') return false;
+    const t1 = nextSpellSlots['1'] ?? nextSpellSlots[1];
+    if (typeof t1 === 'number') return t1 > 0;
+    if (t1 && typeof t1 === 'object') return ((t1.current ?? t1.max ?? 0) - (t1.used ?? 0)) > 0;
+    return false;
+  };
+  const spendHeroT1Slot = () => {
+    if (!nextSpellSlots || typeof nextSpellSlots !== 'object') return false;
+    const key = nextSpellSlots['1'] !== undefined ? '1' : (nextSpellSlots[1] !== undefined ? 1 : null);
+    if (key === null) return false;
+    const cur = nextSpellSlots[key];
+    if (typeof cur === 'number' && cur > 0) {
+      nextSpellSlots = { ...nextSpellSlots, [key]: cur - 1 };
+      return true;
+    }
+    if (cur && typeof cur === 'object' && ((cur.current ?? cur.max ?? 0) - (cur.used ?? 0)) > 0) {
+      if (typeof cur.current === 'number') nextSpellSlots = { ...nextSpellSlots, [key]: { ...cur, current: cur.current - 1 } };
+      else nextSpellSlots = { ...nextSpellSlots, [key]: { ...cur, used: (cur.used || 0) + 1 } };
+      return true;
+    }
+    return false;
+  };
+  const heroMeleeReady = () => {
+    const w = getWeaponForActor(nextHero);
+    const props = getWeaponProperties(w);
+    return props?.rangeType !== 'ranged';
+  };
+
   for (const enemy of enemies) {
     if (enemy.hp <= 0) {
       syncEnemyToken(enemy);
@@ -2365,9 +2405,96 @@ const resolveCombatRound = ({
     const livingAllies = partyAllies.filter((a) => (a.hp ?? 0) > 0);
     if (livingAllies.length === 0) break;
 
-    // Prefer Tanks in Protect Hero stance or closest party member
+    // --- TACTICAL ENEMY REPOSITIONING AI (triggers Opportunity Attacks!) ---
+    const enemyText = `${enemy.name || ''} ${enemy.atk || ''}`.toLowerCase();
+    const isRangedEnemy = /archer|bow|crossbow|slinger|caster|mage|wizard|shaman|warlock|sorcerer|necromancer|acolyte|cultist/.test(enemyText);
+    const isSkirmisher = /goblin|rogue|scout|bandit|thief|assassin|spider|warg/.test(enemyText);
+    const isWounded = enemy.hp < ((enemy.maxHp || enemy.hp || 1) * 0.35);
+    const hasFrontAlly = livingAllies.some((a) => (nextRows[a.id] || 'front') === 'front');
+    const hasBackAlly = livingAllies.some((a) => (nextRows[a.id] || 'front') === 'back');
+    const enemyIsPinned = hasCondition(state.conditions, enemy.id, 'pinned');
+
+    let intendedRow = null;
+    let isDivingBack = false;
+    if (!enemyIsPinned && enemy.row === 'front') {
+      if (isWounded && rng() < 0.40) {
+        intendedRow = 'back';
+      } else if (isRangedEnemy && rng() < 0.55) {
+        intendedRow = 'back';
+      } else if (!isRangedEnemy && hasFrontAlly && hasBackAlly && rng() < 0.25) {
+        isDivingBack = true; // Brute/assassin tries pushing past the Front line!
+      }
+    }
+
+    if (intendedRow || isDivingBack) {
+      const usedDisengage = isSkirmisher && rng() < 0.25;
+      if (usedDisengage) {
+        state.outcomes.push(makeOutcome(enemy, 'status', `${enemy.name} disengages cautiously, slipping ${isDivingBack ? 'past the front line' : 'back toward the rear'}!`));
+        if (intendedRow) enemy.row = intendedRow;
+        syncEnemyToken(enemy);
+      } else {
+        // Trigger Opportunity Attack (Hero first, then eligible Front-row companion)
+        let stoppedBySentinel = false;
+        const heroRowNow = nextRows.hero || 'front';
+        if ((nextHero.hp ?? 0) > 0 && heroRowNow === 'front' && heroReactionRemaining > 0 && heroMeleeReady()) {
+          heroReactionRemaining = 0;
+          const oaRes = resolveAttackRoll({
+            attacker: nextHero,
+            defender: enemy,
+            weapon: getWeaponForActor(nextHero),
+            attackerRow: 'front',
+            defenderRow: 'front',
+            hasEnemyInFront: true,
+            conditions: state.conditions,
+            roundNumber,
+            rng
+          });
+          state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} seizes an Opportunity Attack as ${enemy.name} tries to ${isDivingBack ? 'push past the front line' : 'fall back'}!`));
+          applyAttackEffects({ state, attacker: nextHero, target: enemy, result: oaRes, isEnemyTarget: true, targetToken: enemy, allEnemies: enemies });
+          if (oaRes.hit && heroHasSentinel && enemy.hp > 0) {
+            stoppedBySentinel = true;
+            state.conditions = addCondition(state.conditions, { targetId: enemy.id, name: 'pinned', rounds: 1 });
+            state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name}'s Sentinel strike halts ${enemy.name} dead in their tracks!`));
+          }
+          syncEnemyToken(enemy);
+          if (enemy.hp <= 0) continue;
+        } else {
+          const oaComp = livingAllies.find(a => !a.isHero && (nextRows[a.id] || 'front') === 'front' && !companionReactionUsed.has(a.id));
+          if (oaComp) {
+            companionReactionUsed.add(oaComp.id);
+            const oaRes = resolveAttackRoll({
+              attacker: oaComp,
+              defender: enemy,
+              weapon: getWeaponForActor(oaComp),
+              attackerRow: 'front',
+              defenderRow: 'front',
+              hasEnemyInFront: true,
+              conditions: state.conditions,
+              roundNumber,
+              rng
+            });
+            state.outcomes.push(makeOutcome(oaComp, 'status', `${oaComp.name} lashes out with an Opportunity Attack as ${enemy.name} breaks away!`));
+            applyAttackEffects({ state, attacker: oaComp, target: enemy, result: oaRes, isEnemyTarget: true, targetToken: enemy, allEnemies: enemies });
+            syncEnemyToken(enemy);
+            if (enemy.hp <= 0) continue;
+          }
+        }
+        if (!stoppedBySentinel) {
+          if (intendedRow) {
+            enemy.row = intendedRow;
+            state.outcomes.push(makeOutcome(enemy, 'status', `${enemy.name} retreats to the back line.`));
+          } else if (isDivingBack) {
+            state.outcomes.push(makeOutcome(enemy, 'status', `${enemy.name} forces a path toward the back line!`));
+          }
+          syncEnemyToken(enemy);
+        }
+      }
+    }
+
+    // Prefer Back-row target when diving, otherwise Tanks in Protect Hero stance or closest party member
+    const backRowPool = isDivingBack ? livingAllies.filter(a => (nextRows[a.id] || 'front') === 'back') : [];
     const protector = livingAllies.find((a) => !a.isHero && a.archetype === 'Tank' && a.stance === 'Protect Hero');
-    const chosenTarget = protector || [...livingAllies].sort((a, b) => {
+    const chosenTarget = (backRowPool.length > 0 ? backRowPool[0] : null) || protector || [...livingAllies].sort((a, b) => {
       const ta = nextTokens.find((t) => t.id === a.id) || heroToken;
       const tb = nextTokens.find((t) => t.id === b.id) || heroToken;
       return getGridDistFt(enemy, ta) - getGridDistFt(enemy, tb);
@@ -2440,6 +2567,26 @@ const resolveCombatRound = ({
       );
     }
 
+    // --- HERO DEFENSIVE REACTIONS: Shield spell & Rogue Uncanny Dodge ---
+    if (chosenTarget.id === 'hero' && res.hit && heroReactionRemaining > 0) {
+      // Shield spell (+5 AC, turns a narrow non-crit hit into a deflect)
+      const atkTotal = (res._internal?.d20 ?? 0) + (res._internal?.hitBonus ?? 0);
+      const tgtAc = res._internal?.targetAC ?? 10;
+      if (!res.isCrit && atkTotal < (tgtAc + 5) && heroKnowsSpell('Shield') && heroHasT1Slot()) {
+        if (spendHeroT1Slot()) {
+          heroReactionRemaining = 0;
+          res.hit = false;
+          res.damage = 0;
+          state.outcomes.push(makeOutcome(nextHero, 'status', `A shimmering arcane Shield flares around ${nextHero.name}, deflecting ${enemy.name}'s strike!`));
+        }
+      } else if (res.damage > 0 && heroIsRogueL5) {
+        // Rogue Uncanny Dodge (L5+): halve incoming attack damage using Reaction
+        heroReactionRemaining = 0;
+        res.damage = Math.max(1, Math.floor(res.damage / 2));
+        state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name} twists aside with Uncanny Dodge, blunting half the blow!`));
+      }
+    }
+
     if (chosenTarget.id === 'hero' && res.hit && nextResources.wildShapeHp > 0) {
       const absorbed = Math.min(nextResources.wildShapeHp, res.damage);
       nextResources.wildShapeHp -= absorbed;
@@ -2460,7 +2607,43 @@ const resolveCombatRound = ({
       targetToken: nextTokens.find((t) => t.id === chosenTarget.id),
       allEnemies: enemies
     });
-    if (chosenTarget.id === 'hero' && !res.hit && hasCondition(state.conditions, 'hero', 'riposte') && enemy.hp > 0) {
+    // Hellish Rebuke reaction (fire projectile back at attacker when hit)
+    if (chosenTarget.id === 'hero' && res.hit && enemy.hp > 0 && heroReactionRemaining > 0 && heroKnowsSpell('Hellish Rebuke') && heroHasT1Slot()) {
+      if (spendHeroT1Slot()) {
+        heroReactionRemaining = 0;
+        const rebateDmg = Math.max(1, rollDie(10, rng) + rollDie(10, rng));
+        enemy.hp = Math.max(0, enemy.hp - rebateDmg);
+        state.outcomes.push(makeOutcome(nextHero, 'hit', `${nextHero.name} answers in roaring crimson flame with Hellish Rebuke!`, {
+          targetId: enemy.id,
+          damage: rebateDmg,
+          damageType: 'fire',
+          projectile: 'fire'
+        }));
+        syncEnemyToken(enemy);
+      }
+    }
+
+    // Sentinel feat: punish an enemy swinging at an adjacent Front-row ally
+    if (chosenTarget.id !== 'hero' && heroHasSentinel && (nextHero.hp ?? 0) > 0 && (nextRows.hero || 'front') === 'front' && targetRow === 'front' && enemy.hp > 0 && heroReactionRemaining > 0 && heroMeleeReady()) {
+      heroReactionRemaining = 0;
+      const sentRes = resolveAttackRoll({
+        attacker: nextHero,
+        defender: enemy,
+        weapon: getWeaponForActor(nextHero),
+        attackerRow: 'front',
+        defenderRow: enemy.row,
+        hasEnemyInFront: true,
+        conditions: state.conditions,
+        roundNumber,
+        rng
+      });
+      state.outcomes.push(makeOutcome(nextHero, 'status', `${nextHero.name}'s Sentinel instinct triggers as ${enemy.name} strikes ${chosenTarget.name}!`));
+      applyAttackEffects({ state, attacker: nextHero, target: enemy, result: sentRes, isEnemyTarget: true, targetToken: enemy, allEnemies: enemies });
+      syncEnemyToken(enemy);
+    }
+
+    if (chosenTarget.id === 'hero' && !res.hit && hasCondition(state.conditions, 'hero', 'riposte') && enemy.hp > 0 && heroReactionRemaining > 0) {
+      heroReactionRemaining = 0;
       state.conditions = consumeCondition(state.conditions, 'hero', 'riposte');
       const ripRes = resolveAttackRoll({
         attacker: nextHero,
@@ -2534,6 +2717,7 @@ const finalizeResult = ({ state, nextHero, nextCompanions, nextTokens, nextRows,
   const summaryLines = orderedOutcomes.map((o) => o.text);
   const dmPrompt = buildNarrationPrompt({ summaryLines, roundNumber, battleEnded, victory });
 
+  nextResources.reactionRemaining = heroReactionRemaining;
   return {
     hero: nextHero,
     companions: nextCompanions,
@@ -2541,6 +2725,7 @@ const finalizeResult = ({ state, nextHero, nextCompanions, nextTokens, nextRows,
     partyRows: nextRows,
     spellSlots: nextSpellSlots,
     resources: nextResources,
+    reactionRemaining: heroReactionRemaining,
     conditions: state.conditions,
     deathSaves: state.deathSaves,
     turnMoveUsed: state.turnMoveUsed,
@@ -10252,7 +10437,7 @@ export default function App() {
       mapTokens,
       partyRows,
       spellSlots,
-      resources: combatResources,
+      resources: { ...combatResources, reactionRemaining: turnResources?.reactionRemaining ?? 1 },
       conditions,
       deathSaves,
       moveRemainingFt,
@@ -18028,6 +18213,16 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                         (turnResources?.bonusRemaining || 0) > 0
                           ? 'bg-sky-400 border-sky-200 shadow-[0_0_8px_rgba(56,189,248,0.8)]'
                           : 'bg-transparent border-sky-800/70'
+                      }`}
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5" title="Reaction remaining this round (Opportunity Attack, Sentinel, Riposte, Uncanny Dodge, Shield, Hellish Rebuke)">
+                    <span className="uppercase tracking-wider text-stone-400 font-semibold">React</span>
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full border transition ${
+                        (turnResources?.reactionRemaining ?? 1) > 0
+                          ? 'bg-amber-400 border-amber-200 shadow-[0_0_8px_rgba(251,191,36,0.85)]'
+                          : 'bg-transparent border-amber-800/70'
                       }`}
                     />
                   </div>
