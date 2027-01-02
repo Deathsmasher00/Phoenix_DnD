@@ -1235,7 +1235,12 @@ const applyAttackEffects = ({
         attacker,
         result.isCrit ? 'crit' : 'hit',
         `${baseText}${mobTail}`,
-        { targetId: target.id, damage: result.damage }
+        {
+          targetId: target.id,
+          damage: result.damage,
+          ...(result.damageType ? { damageType: result.damageType } : {}),
+          ...(result.isEcho || attacker?.id === 'echo' ? { isEcho: true } : {})
+        }
       )
     );
   } else if (result.grazed) {
@@ -1244,7 +1249,12 @@ const applyAttackEffects = ({
         attacker,
         'graze',
         `${attacker.name}'s strike glances off ${target.name} for ${result.damage} damage.`,
-        { targetId: target.id, damage: result.damage }
+        {
+          targetId: target.id,
+          damage: result.damage,
+          ...(result.damageType ? { damageType: result.damageType } : {}),
+          ...(result.isEcho || attacker?.id === 'echo' ? { isEcho: true } : {})
+        }
       )
     );
   } else {
@@ -1662,6 +1672,10 @@ const resolveCombatRound = ({
           roundNumber,
           rng
         });
+        if (res.hit || res.grazed) {
+          res.isEcho = true;
+          res.damageType = res.damageType || 'arcane';
+        }
         applyAttackEffects({ state, attacker: echoActor, target, result: res, isEnemyTarget: true, targetToken: target, allEnemies: enemies });
         syncEnemyToken(target);
       }
@@ -2126,7 +2140,7 @@ const resolveCombatRound = ({
           state.conditions = addCondition(state.conditions, { targetId: m.id, name: 'dodge', rounds: 1 });
         });
         const proseLine = sig.prose ? sig.prose(comp) : `${comp.name} unleashes ${sig.name} across the enemy line!`;
-        state.outcomes.push(makeOutcome(comp, 'spell', proseLine, { dmg: total, label: sig.name }));
+        state.outcomes.push(makeOutcome(comp, 'hit', proseLine, { damage: total, damageType: sig.dmgType || 'radiant', targetId: livingEnemies[0]?.id, spell: sig.name, label: sig.name }));
         continue;
       }
       if (sig && sig.kind === 'burst_single' && sigLeft > 0) {
@@ -2135,7 +2149,7 @@ const resolveCombatRound = ({
         focus.hp = Math.max(0, focus.hp - dmg);
         nextResources.companionSigUses[comp.id] = sigUsed + 1;
         const proseLine = sig.prose ? sig.prose(comp, focus) : `${comp.name} lands ${sig.name} on ${focus.name}!`;
-        state.outcomes.push(makeOutcome(comp, 'spell', proseLine, { dmg, targetId: focus.id, label: sig.name }));
+        state.outcomes.push(makeOutcome(comp, 'hit', proseLine, { damage: dmg, damageType: sig.dmgType || 'arcane', targetId: focus.id, spell: sig.name, label: sig.name }));
         continue;
       }
       if (aoeSpell && slotsLeft > 0) {
@@ -2146,26 +2160,39 @@ const resolveCombatRound = ({
           e.hp = Math.max(0, e.hp - dmg);
           total += dmg;
         });
-        state.outcomes.push(makeOutcome(comp, 'spell', `${comp.name} unleashes ${aoeSpell.name}, engulfing the foes in roaring force!`, { dmg: total, label: aoeSpell.name }));
+        state.outcomes.push(makeOutcome(comp, 'hit', `${comp.name} unleashes ${aoeSpell.name}, engulfing the foes in roaring force!`, { damage: total, damageType: aoeSpell.dmgType || 'fire', targetId: livingEnemies[0]?.id, spell: aoeSpell.name, label: aoeSpell.name }));
         continue;
       }
     }
 
-    // 3) SAVE MODE: Strictly conserve leveled slots & signature skills — use free cantrips or guard/weapons!
-    if (isSaveMode) {
-      if (comp.archetype === 'Tank') {
-        state.conditions = addCondition(state.conditions, { targetId: comp.id, name: 'dodge', rounds: 1 });
-        state.outcomes.push(makeOutcome(comp, 'status', `${comp.name} braces behind a tight guard, conserving strength and holding the line.`));
-        continue;
-      }
-      if (cantrips.length > 0) {
-        const cantrip = cantrips[0];
-        const target = livingEnemies.find((e) => e.row === 'front') || livingEnemies[0];
-        const dmg = Math.max(1, rollDiceExprCore(cantrip.dmgExpr || '1d6', { rng }).total);
-        target.hp = Math.max(0, target.hp - dmg);
-        state.outcomes.push(makeOutcome(comp, 'spell', `${comp.name} conserves power, casting ${cantrip.name} toward ${target.name}!`, { dmg, targetId: target.id, label: cantrip.name }));
-        continue;
-      }
+    // 3) SAVE MODE: Tanks hold guard; others conserve spell slots
+    if (isSaveMode && comp.archetype === 'Tank') {
+      state.conditions = addCondition(state.conditions, { targetId: comp.id, name: 'dodge', rounds: 1 });
+      state.outcomes.push(makeOutcome(comp, 'status', `${comp.name} braces behind a tight guard, conserving strength and holding the line.`));
+      continue;
+    }
+
+    // 3b) KIT CANTRIPS & RANGED SIGNATURES (All stances! Keeps Gandalf casting spells & Bilbo tossing stones instead of swinging melee weapons!)
+    if (cantrips.length > 0 && comp.unitType !== 'allied_squad') {
+      const cantrip = cantrips[(roundNumber - 1) % cantrips.length] || cantrips[0];
+      const cTarget = isAggroMode
+        ? [...livingEnemies].sort((a, b) => a.hp - b.hp)[0]
+        : (livingEnemies.find((e) => e.row === 'front') || livingEnemies[0]);
+      const dmg = Math.max(1, rollDiceExprCore(cantrip.dmgExpr || '1d6', { rng }).total);
+      cTarget.hp = Math.max(0, cTarget.hp - dmg);
+      const isThrow = /stone|rock|pebble|toss|sling/i.test(cantrip.name);
+      const verb = isThrow
+        ? `${comp.name} hurls a ${cantrip.name} from cover at ${cTarget.name} for ${dmg} damage!`
+        : `${comp.name} casts ${cantrip.name} at ${cTarget.name} for ${dmg} damage!`;
+      state.outcomes.push(makeOutcome(comp, 'hit', verb, {
+        damage: dmg,
+        damageType: cantrip.dmgType || 'arcane',
+        targetId: cTarget.id,
+        spell: cantrip.name,
+        label: cantrip.name
+      }));
+      syncEnemyToken(cTarget);
+      continue;
     }
 
     // Select target: Aggressive picks lowest HP enemy to finish off; Protect Hero picks front-line threat
@@ -8184,7 +8211,7 @@ export default function App() {
       const isEchoMelee = Boolean(outcome.isEcho) || outcome.actorId === 'echo';
       const isRangedWeapon = !isEchoMelee && (
         opts.actorWeaponRangeType === 'ranged'
-        || /\b(?:longbow|shortbow|crossbow|bow|arrow|sling|dart|javelin|thrown\s+(?:dagger|handaxe|spear))\b/i.test(actionText)
+        || /\b(?:longbow|shortbow|crossbow|bow|arrow|sling|stone toss|hurls a stone|pebble|thrown\s+(?:rock|stone|dagger|handaxe|spear)|dart|javelin)\b/i.test(actionText)
       );
       const isSpellProjectile = !isEchoMelee && (
         ['fire', 'cold', 'lightning', 'radiant', 'arcane', 'necrotic', 'poison'].includes(effect)
@@ -15167,11 +15194,11 @@ UNIQUENESS + CANON RULE: Every playthrough must feel unique and reactive to ${ch
                           {hasCond && <span className="w-1.5 h-1.5 rounded-full bg-violet-400" title="Afflicted" />}
                         </span>
                       </div>
-                      {isAlive && foe.maxHp > 0 && !shouldHideEnemyHp(foe) && (
+                      {isAlive && foe.maxHp > 0 && !shouldHideEnemyHp(foeDisp) && (
                         <div className="w-full h-1 rounded-full bg-stone-800/90 overflow-hidden mt-0.5">
                           <div
-                            className={`h-full transition-all ${foe.hp / foe.maxHp > 0.5 ? 'bg-rose-500/80' : foe.hp / foe.maxHp > 0.25 ? 'bg-amber-500/90' : 'bg-rose-400'}`}
-                            style={{ width: `${Math.max(0, Math.min(100, Math.round(((foe.hp ?? 0) / foe.maxHp) * 100)))}%` }}
+                            className={`h-full transition-all ${liveHp / foe.maxHp > 0.5 ? 'bg-rose-500/80' : liveHp / foe.maxHp > 0.25 ? 'bg-amber-500/90' : 'bg-rose-400'}`}
+                            style={{ width: `${Math.max(0, Math.min(100, Math.round((Math.max(0, liveHp) / foe.maxHp) * 100)))}%` }}
                           />
                         </div>
                       )}
